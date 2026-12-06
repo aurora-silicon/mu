@@ -24,6 +24,7 @@
 
 [Sources]
   AcpiPlatform.c
+  AuraAcpiPatchHelpers.h
   AuraJ516cGpuDevice.c
   AuraJ516cGpuDevice.h
   NtasiGpuReservationGuard.h

@@ -21,21 +21,17 @@
 #include <Library/PcdLib.h>
 #include <Library/PrintLib.h>
 #include "AuraJ516cGpuDevice.h"
+#include "AuraAcpiPatchHelpers.h"
 
 #define G15C_REGIONS            7
-#define G15C_UNIFIED_MAXIMUM    0x1000000ULL
-#define G15C_PAGE               0x4000ULL
-#define G15C_PHYS_LIMIT         (1ULL << 42)
-#define G15C_DRAM_BASE          0x10000000000ULL
+#define G15C_UNIFIED_MAXIMUM    AURA_GPU_UNIFIED_MAXIMUM
+#define G15C_PAGE               AURA_GPU_PAGE_SIZE
+#define G15C_PHYS_LIMIT         AURA_GPU_PHYS_LIMIT
+#define G15C_DRAM_BASE          AURA_GPU_DRAM_BASE
 #define G15C_PLACEHOLDER(n)     (0xA603000000000000ULL | ((UINT64)(n) << 36))
 #define G15C_TEXT_SIZE          0x60000ULL
 #define G15C_DATA_SIZE          0x12C000ULL
 #define G15C_DATA_RO_SIZE       0x8000ULL
-#define QWORD_TAG               0x8A
-#define QWORD_LENGTH            0x2B
-#define QWORD_MIN_OFFSET        14
-#define QWORD_MAX_OFFSET        22
-#define QWORD_LEN_OFFSET        38
 
 #pragma pack(1)
 typedef struct {
@@ -67,45 +63,6 @@ STATIC CONST BOOLEAN  mExact[G15C_REGIONS] = {
 
 STATIC
 BOOLEAN
-ReadU32 (
-  IN  CONST CHAR8  *Node,
-  IN  CONST CHAR8  *Name,
-  OUT UINT32       *Value
-  )
-{
-  CONST VOID  *Property;
-  size_t      Length;
-
-  Property = dt_get_prop (Node, Name, &Length);
-  if ((Property == NULL) || (Length != sizeof (*Value))) {
-    return FALSE;
-  }
-
-  CopyMem (Value, Property, sizeof (*Value));
-  return TRUE;
-}
-
-STATIC
-BOOLEAN
-ReadSgxU64 (
-  IN  CONST CHAR8  *Name,
-  OUT UINT64       *Value
-  )
-{
-  CONST VOID  *Property;
-  size_t      Length;
-
-  Property = dt_get_prop ("/arm-io/sgx", Name, &Length);
-  if ((Property == NULL) || (Length != sizeof (*Value))) {
-    return FALSE;
-  }
-
-  CopyMem (Value, Property, sizeof (*Value));
-  return TRUE;
-}
-
-STATIC
-BOOLEAN
 ReadUnifiedMarker (
   VOID
   )
@@ -129,83 +86,6 @@ ReadUnifiedMarker (
 
   CopyMem (&Value, Property, sizeof (Value));
   return (BOOLEAN)(Value == 1);
-}
-
-STATIC
-BOOLEAN
-OverlapsSystemMemory (
-  IN UINT64  Base,
-  IN UINT64  Size
-  )
-{
-  EFI_GCD_MEMORY_SPACE_DESCRIPTOR  *Map;
-  UINTN                            Count;
-  UINTN                            Index;
-  BOOLEAN                          Overlap = FALSE;
-
-  if (EFI_ERROR (gDS->GetMemorySpaceMap (&Count, &Map))) {
-    return TRUE;
-  }
-
-  for (Index = 0; Index < Count; Index++) {
-    if ((Map[Index].GcdMemoryType != EfiGcdMemoryTypeSystemMemory) &&
-        (Map[Index].GcdMemoryType != EfiGcdMemoryTypeMoreReliable) &&
-        (Map[Index].GcdMemoryType != EfiGcdMemoryTypePersistent))
-    {
-      continue;
-    }
-
-    if ((Base < Map[Index].BaseAddress + Map[Index].Length) &&
-        (Map[Index].BaseAddress < Base + Size))
-    {
-      Overlap = TRUE;
-      break;
-    }
-  }
-
-  FreePool (Map);
-  return Overlap;
-}
-
-STATIC
-BOOLEAN
-PatchDescriptor (
-  IN OUT UINT8   *Bytes,
-  IN     UINTN   Size,
-  IN     UINTN   Index,
-  IN     UINT64  Base,
-  IN     UINT64  Length
-  )
-{
-  UINT64  Placeholder = G15C_PLACEHOLDER (Index);
-  UINT64  Value;
-  UINT64  Max;
-  UINTN   Offset;
-  UINTN   Found      = 0;
-  UINTN   Descriptor = 0;
-
-  for (Offset = sizeof (EFI_ACPI_DESCRIPTION_HEADER) + QWORD_MIN_OFFSET;
-       Offset + sizeof (UINT64) <= Size; Offset++)
-  {
-    CopyMem (&Value, Bytes + Offset, sizeof (Value));
-    if (Value == Placeholder) {
-      Found++;
-      Descriptor = Offset - QWORD_MIN_OFFSET;
-    }
-  }
-
-  if ((Found != 1) || (Descriptor + 3 + QWORD_LENGTH > Size) ||
-      (Bytes[Descriptor] != QWORD_TAG) || (Bytes[Descriptor + 1] != QWORD_LENGTH) ||
-      (Bytes[Descriptor + 2] != 0) || (Bytes[Descriptor + 3] != 0))
-  {
-    return FALSE;
-  }
-
-  Max = Base + Length - 1;
-  CopyMem (Bytes + Descriptor + QWORD_MIN_OFFSET, &Base, sizeof (Base));
-  CopyMem (Bytes + Descriptor + QWORD_MAX_OFFSET, &Max, sizeof (Max));
-  CopyMem (Bytes + Descriptor + QWORD_LEN_OFFSET, &Length, sizeof (Length));
-  return TRUE;
 }
 
 BOOLEAN
@@ -240,8 +120,8 @@ AppleJ516cGpuTableAdmitted (
     return FALSE;
   }
 
-  if (!ReadU32 ("/chosen", "chip-id", &Chip) ||
-      !ReadU32 ("/chosen", "board-id", &Board) ||
+  if (!AuraDtReadU32 ("/chosen", "chip-id", &Chip) ||
+      !AuraDtReadU32 ("/chosen", "board-id", &Board) ||
       (Chip != 0x6031) || (Board != 0x46))
   {
     DEBUG ((DEBUG_WARN, "Aura J516c GPU: chip/board mismatch; withholding AURA6031\n"));
@@ -269,13 +149,13 @@ AppleJ516cGpuTableAdmitted (
       Length[Index] = (UINT64)Seg0.Size;
     } else {
       AsciiSPrint (Name, sizeof (Name), "%a-base", mSgxNames[Index]);
-      if (!ReadSgxU64 (Name, &Base[Index])) {
+      if (!AuraDtReadU64 ("/arm-io/sgx", Name, &Base[Index])) {
         DEBUG ((DEBUG_WARN, "Aura J516c GPU: missing /arm-io/sgx/%a\n", Name));
         return FALSE;
       }
 
       AsciiSPrint (Name, sizeof (Name), "%a-size", mSgxNames[Index]);
-      if (!ReadSgxU64 (Name, &Length[Index])) {
+      if (!AuraDtReadU64 ("/arm-io/sgx", Name, &Length[Index])) {
         DEBUG ((DEBUG_WARN, "Aura J516c GPU: missing /arm-io/sgx/%a\n", Name));
         return FALSE;
       }
@@ -288,7 +168,7 @@ AppleJ516cGpuTableAdmitted (
         (Length[Index] < mMinimum[Index]) ||
         (mExact[Index] && (Length[Index] != mMinimum[Index])) ||
         (!mExact[Index] && (Length[Index] > G15C_UNIFIED_MAXIMUM)) ||
-        OverlapsSystemMemory (Base[Index], Length[Index]))
+        AuraAcpiOverlapsSystemMemory (Base[Index], Length[Index]))
     {
       DEBUG ((
         DEBUG_WARN,
@@ -311,7 +191,7 @@ AppleJ516cGpuTableAdmitted (
   }
 
   for (Index = 0; Index < G15C_REGIONS; Index++) {
-    if (!PatchDescriptor ((UINT8 *)Table, Table->Length, Index, Base[Index], Length[Index])) {
+    if (!AuraAcpiPatchQwordDescriptor ((UINT8 *)Table, Table->Length, G15C_PLACEHOLDER (Index), Base[Index], Length[Index])) {
       DEBUG ((DEBUG_WARN, "Aura J516c GPU: failed to patch placeholder %u; withholding AURA6031\n", (UINT32)Index));
       return FALSE;
     }

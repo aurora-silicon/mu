@@ -179,7 +179,7 @@ PACKAGE_HEADERS = {'IndustryStandard/AuraJ813GpuPool.h':
 
 def revision_sources(rev):
     """{file name: text} for AcpiPlatform.c and the DXE helper sources."""
-    names = ['AcpiPlatform.c'] + list(UNITS.values()) + \
+    names = ['AcpiPlatform.c', 'AuraAcpiPatchHelpers.h'] + list(UNITS.values()) + \
             [n.replace('.c', '.h') for n in UNITS.values()] + list(PACKAGE_HEADERS)
     out = {}
     for name in names:
@@ -212,7 +212,9 @@ def flatten(text, sources):
 
 def extract(source):
     """Cut the device-table loop and the helpers it calls, verbatim."""
-    anchor = source.index('Status = LocateFvInstanceWithDeviceTables (&FwVol);')
+    anchor = (source.index('LocateFvInstanceWithTables ((EFI_GUID *)PcdGetPtr (PcdDeviceAcpiTableStorageFile), &FwVol);')
+              if 'LocateFvInstanceWithTables' in source
+              else source.index('Status = LocateFvInstanceWithDeviceTables (&FwVol);'))
     start = source.index('  while (Status == EFI_SUCCESS) {', anchor)
     end = source.index('\n  Instance     = 0;\n', start)
     loop = source[start:end] + '\n'

@@ -31,18 +31,14 @@
 #include <Library/PrintLib.h>
 #include "AuraG17GpuDevice.h"
 #include "AuraJ813UnifiedDisplay.h"
+#include "AuraAcpiPatchHelpers.h"
 
 #define G17_REGIONS          6
-#define G17_UNIFIED_MAXIMUM  0x1000000ULL   /* agxw_j813_resources.c: ranges 3-6 */
-#define G17_PAGE             0x4000ULL
-#define G17_PHYS_LIMIT       (1ULL << 42)
-#define G17_DRAM_BASE        0x10000000000ULL
+#define G17_UNIFIED_MAXIMUM  AURA_GPU_UNIFIED_MAXIMUM /* agxw_unified_resources.c: ranges 3-6 */
+#define G17_PAGE             AURA_GPU_PAGE_SIZE
+#define G17_PHYS_LIMIT       AURA_GPU_PHYS_LIMIT
+#define G17_DRAM_BASE        AURA_GPU_DRAM_BASE
 #define G17_PLACEHOLDER(n)   (0xA170000000000000ULL | ((UINT64)(n) << 36))
-#define QWORD_TAG            0x8A
-#define QWORD_LENGTH         0x2B
-#define QWORD_MIN_OFFSET     14
-#define QWORD_MAX_OFFSET     22
-#define QWORD_LEN_OFFSET     38
 
 STATIC CONST CHAR8  *mNames[G17_REGIONS] = {
   "gfx-handoff",          "gpu-region", "gfx-shared-region",
@@ -51,81 +47,6 @@ STATIC CONST CHAR8  *mNames[G17_REGIONS] = {
 /* Linux m5: handoff >= 0x648, ttbs >= 0x400, pagetables >= 0x44000; DATA exact. */
 STATIC CONST UINT64  mMinimum[G17_REGIONS] = { 0x648, 0x400, 0x44000, G17_PAGE, 0x134000, 0x130000 };
 STATIC CONST BOOLEAN  mExact[G17_REGIONS]   = { FALSE, FALSE, FALSE, FALSE, TRUE, TRUE };
-
-STATIC
-BOOLEAN
-ReadU32 (
-  IN  CONST CHAR8  *Node,
-  IN  CONST CHAR8  *Name,
-  OUT UINT32       *Value
-  )
-{
-  CONST VOID  *Property;
-  size_t      Length;
-
-  Property = dt_get_prop (Node, Name, &Length);
-  if ((Property == NULL) || (Length != sizeof (*Value))) {
-    return FALSE;
-  }
-
-  CopyMem (Value, Property, sizeof (*Value));
-  return TRUE;
-}
-
-STATIC
-BOOLEAN
-ReadU64 (
-  IN  CONST CHAR8  *Name,
-  OUT UINT64       *Value
-  )
-{
-  CONST VOID  *Property;
-  size_t      Length;
-
-  Property = dt_get_prop ("/arm-io/sgx", Name, &Length);
-  if ((Property == NULL) || (Length != sizeof (*Value))) {
-    return FALSE;
-  }
-
-  CopyMem (Value, Property, sizeof (*Value));
-  return TRUE;
-}
-
-STATIC
-BOOLEAN
-OverlapsSystemMemory (
-  IN UINT64  Base,
-  IN UINT64  Size
-  )
-{
-  EFI_GCD_MEMORY_SPACE_DESCRIPTOR  *Map;
-  UINTN                            Count;
-  UINTN                            Index;
-  BOOLEAN                          Overlap = FALSE;
-
-  if (EFI_ERROR (gDS->GetMemorySpaceMap (&Count, &Map))) {
-    return TRUE;
-  }
-
-  for (Index = 0; Index < Count; Index++) {
-    if ((Map[Index].GcdMemoryType != EfiGcdMemoryTypeSystemMemory) &&
-        (Map[Index].GcdMemoryType != EfiGcdMemoryTypeMoreReliable) &&
-        (Map[Index].GcdMemoryType != EfiGcdMemoryTypePersistent))
-    {
-      continue;
-    }
-
-    if ((Base < Map[Index].BaseAddress + Map[Index].Length) &&
-        (Map[Index].BaseAddress < Base + Size))
-    {
-      Overlap = TRUE;
-      break;
-    }
-  }
-
-  FreePool (Map);
-  return Overlap;
-}
 
 /* Every byte of [Base, Base + Size) is GCD Reserved memory: what MemoryPeim's
  * EFI_RESOURCE_MEMORY_RESERVED HOB becomes, and what the memory map Windows
@@ -164,48 +85,6 @@ WhollyReservedMemory (
 
   FreePool (Map);
   return (BOOLEAN)(Covered >= Base + Size);
-}
-
-/* Replace the single descriptor whose minimum is placeholder n. */
-STATIC
-BOOLEAN
-PatchDescriptor (
-  IN OUT UINT8  *Bytes,
-  IN     UINTN  Size,
-  IN     UINTN  Index,
-  IN     UINT64 Base,
-  IN     UINT64 Length
-  )
-{
-  UINT64  Placeholder = G17_PLACEHOLDER (Index);
-  UINT64  Value;
-  UINT64  Max;
-  UINTN   Offset;
-  UINTN   Found = 0;
-  UINTN   Descriptor = 0;
-
-  for (Offset = sizeof (EFI_ACPI_DESCRIPTION_HEADER) + QWORD_MIN_OFFSET;
-       Offset + sizeof (UINT64) <= Size; Offset++)
-  {
-    CopyMem (&Value, Bytes + Offset, sizeof (Value));
-    if (Value == Placeholder) {
-      Found++;
-      Descriptor = Offset - QWORD_MIN_OFFSET;
-    }
-  }
-
-  if ((Found != 1) || (Descriptor + 3 + QWORD_LENGTH > Size) ||
-      (Bytes[Descriptor] != QWORD_TAG) || (Bytes[Descriptor + 1] != QWORD_LENGTH) ||
-      (Bytes[Descriptor + 2] != 0) || (Bytes[Descriptor + 3] != 0))
-  {
-    return FALSE;
-  }
-
-  Max = Base + Length - 1;
-  CopyMem (Bytes + Descriptor + QWORD_MIN_OFFSET, &Base, sizeof (Base));
-  CopyMem (Bytes + Descriptor + QWORD_MAX_OFFSET, &Max, sizeof (Max));
-  CopyMem (Bytes + Descriptor + QWORD_LEN_OFFSET, &Length, sizeof (Length));
-  return TRUE;
 }
 
 /* The G17 local-memory pool MemoryPeim reserved: exactly one HOB, of the v1
@@ -306,8 +185,8 @@ AppleG17GpuTableAdmitted (
     return FALSE;
   }
 
-  if (!ReadU32 ("/chosen", "chip-id", &Value) || (Value != 0x8142) ||
-      !ReadU32 ("/chosen", "board-id", &Value) || (Value != 0x24))
+  if (!AuraDtReadU32 ("/chosen", "chip-id", &Value) || (Value != 0x8142) ||
+      !AuraDtReadU32 ("/chosen", "board-id", &Value) || (Value != 0x24))
   {
     DEBUG ((DEBUG_ERROR, "Aura G17 GPU: not J813; %a withheld\n", Hid));
     return FALSE;
@@ -317,13 +196,13 @@ AppleG17GpuTableAdmitted (
     CHAR8  Name[48];
 
     AsciiSPrint (Name, sizeof (Name), "%a-base", mNames[Index]);
-    if (!ReadU64 (Name, &Base[Index])) {
+    if (!AuraDtReadU64 ("/arm-io/sgx", Name, &Base[Index])) {
       DEBUG ((DEBUG_ERROR, "Aura G17 GPU: %a missing; %a withheld\n", Name, Hid));
       return FALSE;
     }
 
     AsciiSPrint (Name, sizeof (Name), "%a-size", mNames[Index]);
-    if (!ReadU64 (Name, &Length[Index])) {
+    if (!AuraDtReadU64 ("/arm-io/sgx", Name, &Length[Index])) {
       DEBUG ((DEBUG_ERROR, "Aura G17 GPU: %a missing; %a withheld\n", Name, Hid));
       return FALSE;
     }
@@ -334,7 +213,7 @@ AppleG17GpuTableAdmitted (
         (((Base[Index] | Length[Index]) & (G17_PAGE - 1)) != 0) ||
         (Base[Index] < G17_DRAM_BASE) || (Base[Index] >= G17_PHYS_LIMIT) ||
         (Length[Index] > G17_PHYS_LIMIT - Base[Index]) ||
-        OverlapsSystemMemory (Base[Index], Length[Index]))
+        AuraAcpiOverlapsSystemMemory (Base[Index], Length[Index]))
     {
       DEBUG ((
         DEBUG_ERROR,
@@ -368,7 +247,7 @@ AppleG17GpuTableAdmitted (
    * Windows is given, all of it must be Reserved.  The six regions lie
    * outside system memory too, so the pool is also compared with them. */
   if (Pooled &&
-      (OverlapsSystemMemory (PoolBase, PoolSize) || !WhollyReservedMemory (PoolBase, PoolSize)))
+      (AuraAcpiOverlapsSystemMemory (PoolBase, PoolSize) || !WhollyReservedMemory (PoolBase, PoolSize)))
   {
     DEBUG ((DEBUG_ERROR, "Aura G17 GPU: pool 0x%lx+0x%lx is not wholly reserved memory; %a withheld\n",
             PoolBase, PoolSize, Hid));
@@ -383,14 +262,14 @@ AppleG17GpuTableAdmitted (
   }
 
   for (Index = 0; Index < G17_REGIONS; Index++) {
-    if (!PatchDescriptor ((UINT8 *)Table, Table->Length, Index, Base[Index], Length[Index])) {
+    if (!AuraAcpiPatchQwordDescriptor ((UINT8 *)Table, Table->Length, G17_PLACEHOLDER (Index), Base[Index], Length[Index])) {
       DEBUG ((DEBUG_ERROR, "Aura G17 GPU: template descriptor %u malformed\n", (UINT32)Index));
       return FALSE;
     }
   }
 
   /* The pool is the template's seventeenth descriptor, placeholder 6. */
-  if (Pooled && !PatchDescriptor ((UINT8 *)Table, Table->Length, G17_REGIONS, PoolBase, PoolSize)) {
+  if (Pooled && !AuraAcpiPatchQwordDescriptor ((UINT8 *)Table, Table->Length, G17_PLACEHOLDER (G17_REGIONS), PoolBase, PoolSize)) {
     DEBUG ((DEBUG_ERROR, "Aura G17 GPU: pool descriptor malformed; %a withheld\n", Hid));
     return FALSE;
   }
