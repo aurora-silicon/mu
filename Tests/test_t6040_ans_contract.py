@@ -32,7 +32,7 @@ ACPI = (
     / "AppleSiliconPkg"
     / "Drivers"
     / "AcpiPlatformDxe"
-    / "AcpiPlatform.c"
+    / "AcpiAnsPublisher.c"
 )
 
 

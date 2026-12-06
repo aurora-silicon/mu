@@ -9,7 +9,7 @@ import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = Path('Silicon/Apple/AppleSiliconPkg/Drivers/AcpiPlatformDxe/AcpiPlatform.c')
+SOURCE = Path('Silicon/Apple/AppleSiliconPkg/Drivers/AcpiPlatformDxe/AcpiAnsPublisher.c')
 EXPECTED = [[0x481600000, 0x88000], [0x485cc0000, 0x60000], [0x485c50000, 0xc000]]
 
 def main():
@@ -19,7 +19,7 @@ def main():
     args = parser.parse_args(); out = args.output.resolve(); out.mkdir(parents=True, exist_ok=False)
     include = out/'include'; include.mkdir()
     source = (ROOT/SOURCE).read_text()
-    start = source.index('STATIC\nEFI_STATUS\nAcpiPlatformInstallAppleAnsTable (')
+    start = source.index('EFI_STATUS\nAcpiPlatformInstallAppleAnsTable (')
     end = source.index('\n}\n', start) + 3
     (include/'publication.inc').write_text(source[start:end])
     (include/'Uefi.h').write_text('#include "memory-peim-host.h"\n')

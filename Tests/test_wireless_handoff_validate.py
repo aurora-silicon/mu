@@ -82,7 +82,7 @@ class TestWirelessHandoffValidate(unittest.TestCase):
             / "AppleSiliconPkg"
             / "Drivers"
             / "AcpiPlatformDxe"
-            / "AcpiPlatform.c"
+            / "AcpiMediaBatteryPublisher.c"
         ).read_text(encoding="utf-8")
 
         self.assertIn("NtasiValidateWirelessHandoffV2", pei)
@@ -104,7 +104,7 @@ class TestWirelessHandoffValidate(unittest.TestCase):
             / "AppleSiliconPkg"
             / "Drivers"
             / "AcpiPlatformDxe"
-            / "AcpiPlatform.c"
+            / "AcpiMediaBatteryPublisher.c"
         ).read_text(encoding="utf-8")
         self.assertIn("NTASI_WIRELESS_DART_RESERVATION_HOB_GUID", dxe)
         self.assertIn("GetFirstGuidHob", dxe)

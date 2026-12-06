@@ -24,6 +24,10 @@
 
 [Sources]
   AcpiPlatform.c
+  AcpiPlatformInternal.h
+  AcpiDisplayGpuPublisher.c
+  AcpiMediaBatteryPublisher.c
+  AcpiAnsPublisher.c
   AuraAcpiPatchHelpers.h
   AuraJ516cGpuDevice.c
   AuraJ516cGpuDevice.h
