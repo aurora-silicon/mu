@@ -30,6 +30,7 @@
 #include <Library/AppleDTLib.h>
 
 #include <AppendedRamdisk.h>
+#include <IndustryStandard/WirelessHandoff.h>
 
 //Device memory map configuration file for UEFI (this is to help with pagetable initialization)
 #include <Library/T6030FamilyVirtualMemoryMapDefines.h>
@@ -46,6 +47,100 @@
 
 STATIC CONST EFI_GUID  mNtasiAppendedRamdiskLocationHobGuid =
   NTASI_APPENDED_RAMDISK_LOCATION_HOB_GUID;
+
+#if NTASI_ENABLE_WIRELESS_DART_HANDOFF
+STATIC CONST EFI_GUID  mNtasiWirelessDartReservationHobGuid =
+  NTASI_WIRELESS_DART_RESERVATION_HOB_GUID;
+
+STATIC
+BOOLEAN
+NtasiDeriveWirelessReservation (
+  IN  EFI_PHYSICAL_ADDRESS  SystemMemoryBase,
+  IN  EFI_PHYSICAL_ADDRESS  SystemMemoryTop,
+  OUT EFI_PHYSICAL_ADDRESS  *ReservationBase,
+  OUT UINT32                *ReservationSize
+  )
+{
+  CONST struct boot_args  *BootArgs;
+  UINT64                   MemSizeActual;
+  UINT64                   PhysTop;
+  UINT64                   GuestTopWithMargin;
+  UINT64                   CandidateBase;
+
+  *ReservationBase = 0;
+  *ReservationSize = 0;
+
+  BootArgs = (CONST struct boot_args *)(UINTN)FixedPcdGet64 (PcdBootArgsPointer);
+  if (BootArgs == NULL) {
+    DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: wireless: no boot_args at PcdBootArgsPointer; wireless withheld\n"));
+    return FALSE;
+  }
+
+  MemSizeActual = 0;
+  switch (BootArgs->revision) {
+    case 1:
+      MemSizeActual = BootArgs->rv1.mem_size_actual;
+      break;
+    case 2:
+      MemSizeActual = BootArgs->rv2.mem_size_actual;
+      break;
+    case 3:
+      MemSizeActual = BootArgs->rv3.mem_size_actual;
+      break;
+    default:
+      DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: wireless: unknown boot_args revision %u; wireless withheld\n", BootArgs->revision));
+      return FALSE;
+  }
+
+  if ((MemSizeActual == 0) || (MemSizeActual > (1ULL << 40))) {
+    DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: wireless: boot_args mem_size_actual unusable (0x%lx); wireless withheld\n", MemSizeActual));
+    return FALSE;
+  }
+
+  PhysTop = (SystemMemoryBase & ~(SIZE_4GB - 1)) + MemSizeActual;
+  if (PhysTop <= NTASI_WIRELESS_HANDOFF_V2_RESERVATION_SIZE) {
+    DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: wireless: computed PhysTop 0x%lx too small; wireless withheld\n", PhysTop));
+    return FALSE;
+  }
+
+  CandidateBase = (PhysTop - NTASI_WIRELESS_HANDOFF_V2_RESERVATION_SIZE) &
+                  ~(NTASI_WIRELESS_HANDOFF_V2_PAGE_SIZE - 1);
+  GuestTopWithMargin = SystemMemoryTop + SIZE_16KB;
+
+  if (CandidateBase < GuestTopWithMargin) {
+    DEBUG ((
+      DEBUG_ERROR,
+      "MemoryInitPeiLib: wireless: derived base 0x%lx is below guest_top+16KiB 0x%lx; wireless withheld\n",
+      CandidateBase,
+      GuestTopWithMargin
+      ));
+    return FALSE;
+  }
+
+  if ((CandidateBase & (NTASI_WIRELESS_HANDOFF_V2_PAGE_SIZE - 1)) != 0) {
+    DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: wireless: derived base 0x%lx is not 16KiB-aligned; wireless withheld\n", CandidateBase));
+    return FALSE;
+  }
+
+  if (CandidateBase + NTASI_WIRELESS_HANDOFF_V2_RESERVATION_SIZE > PhysTop) {
+    DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: wireless: derived reservation 0x%lx/+0x%lx exceeds PhysTop 0x%lx; wireless withheld\n", CandidateBase, NTASI_WIRELESS_HANDOFF_V2_RESERVATION_SIZE, PhysTop));
+    return FALSE;
+  }
+
+  *ReservationBase = CandidateBase;
+  *ReservationSize = (UINT32)NTASI_WIRELESS_HANDOFF_V2_RESERVATION_SIZE;
+  DEBUG ((
+    DEBUG_INFO,
+    "MemoryInitPeiLib: wireless: derived reservation 0x%lx/+0x%x (guest_top=0x%lx, mem_size_actual=0x%lx, PhysTop=0x%lx)\n",
+    *ReservationBase,
+    *ReservationSize,
+    SystemMemoryTop,
+    MemSizeActual,
+    PhysTop
+    ));
+  return TRUE;
+}
+#endif // NTASI_ENABLE_WIRELESS_DART_HANDOFF
 
 VOID BuildMemoryTypeInformationHob(VOID);
 
@@ -164,6 +259,27 @@ EFI_STATUS EFIAPI MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 U
   UINT64                              AppendedReservationSize;
   EFI_PHYSICAL_ADDRESS                AppendedTop;
   NTASI_APPENDED_RAMDISK_LOCATION     AppendedLocation;
+
+#if NTASI_ENABLE_WIRELESS_DART_HANDOFF
+  {
+    EFI_PHYSICAL_ADDRESS  EarlySystemMemoryTop;
+    EFI_PHYSICAL_ADDRESS  EarlyWirelessDartBase;
+    UINT32                EarlyWirelessDartSize;
+
+    EarlySystemMemoryTop = (EFI_PHYSICAL_ADDRESS)PcdGet64 (PcdSystemMemoryBase) +
+                           (EFI_PHYSICAL_ADDRESS)PcdGet64 (PcdSystemMemorySize);
+    if (NtasiDeriveWirelessReservation (
+          PcdGet64 (PcdSystemMemoryBase),
+          EarlySystemMemoryTop,
+          &EarlyWirelessDartBase,
+          &EarlyWirelessDartSize
+          ))
+    {
+      PatchPcdSet64 (PcdAppleWirelessDartPageTableBase, EarlyWirelessDartBase);
+      PatchPcdSet32 (PcdAppleWirelessDartPageTableSize, EarlyWirelessDartSize);
+    }
+  }
+#endif // NTASI_ENABLE_WIRELESS_DART_HANDOFF
 
   // build up virtual memory map
   BuildVirtualMemoryMap(&MemoryTable);
@@ -351,6 +467,71 @@ EFI_STATUS EFIAPI MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 U
     DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: no appended ramdisk header at FdTop 0x%lx\n", FdTop));
   }
 
+#if NTASI_ENABLE_WIRELESS_DART_HANDOFF
+  {
+    EFI_PHYSICAL_ADDRESS  WirelessDartBase;
+    UINT32                WirelessDartSize;
+
+    WirelessDartBase = PcdGet64 (PcdAppleWirelessDartPageTableBase);
+    WirelessDartSize = PcdGet32 (PcdAppleWirelessDartPageTableSize);
+    if (WirelessDartBase != 0) {
+      if (!NtasiValidateWirelessHandoffV2 (
+             WirelessDartBase,
+             WirelessDartSize,
+             SystemMemoryTop
+             ))
+      {
+        DEBUG ((
+          DEBUG_ERROR,
+          "MemoryInitPeiLib: wireless: invalid ABI v2 descriptor at derived 0x%lx/+0x%x; wireless withheld\n",
+          WirelessDartBase,
+          WirelessDartSize
+          ));
+        PatchPcdSet64 (PcdAppleWirelessDartPageTableBase, 0);
+        PatchPcdSet32 (PcdAppleWirelessDartPageTableSize, 0);
+      } else {
+        NTASI_WIRELESS_DART_RESERVATION_HOB  Reservation;
+
+        BuildResourceDescriptorHob (
+          EFI_RESOURCE_SYSTEM_MEMORY,
+          ResourceAttributes,
+          WirelessDartBase,
+          WirelessDartSize
+          );
+        BuildMemoryAllocationHob (
+          WirelessDartBase,
+          WirelessDartSize,
+          EfiReservedMemoryType
+          );
+        DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: wireless: authenticated and reserved ABI v2 at 0x%lx (0x%x bytes)\n", WirelessDartBase, WirelessDartSize));
+
+        Reservation.Signature       = NTASI_WIRELESS_DART_RESERVATION_HOB_SIGNATURE;
+        Reservation.Version         = NTASI_WIRELESS_DART_RESERVATION_HOB_VERSION;
+        Reservation.StructureSize   = sizeof (Reservation);
+        Reservation.ReservationBase = WirelessDartBase;
+        Reservation.ReservationSize = WirelessDartSize;
+        Reservation.GuestMemoryTop  = SystemMemoryTop;
+        if (BuildGuidDataHob (
+              &mNtasiWirelessDartReservationHobGuid,
+              &Reservation,
+              sizeof (Reservation)
+              ) == NULL)
+        {
+          DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: wireless: could not publish reservation HOB; DRT0 withheld\n"));
+        } else {
+          DEBUG ((
+            DEBUG_INFO,
+            "MemoryInitPeiLib: wireless: published reservation HOB 0x%lx/+0x%x (guest_top 0x%lx) for AcpiPlatformDxe\n",
+            WirelessDartBase,
+            WirelessDartSize,
+            SystemMemoryTop
+            ));
+        }
+      }
+    }
+  }
+#endif // NTASI_ENABLE_WIRELESS_DART_HANDOFF
+
   //
   // MTP carveout, 2 MiB: [1 MiB firmware staging | 1 MiB RTKit grant pool].
   // Only boards that set PcdAppleMtpStagingBase have one (J514s: 0x10100000000,
@@ -532,6 +713,28 @@ VOID BuildVirtualMemoryMap(OUT ARM_MEMORY_REGION_DESCRIPTOR **VirtualMemoryMap)
   Index--;
 
   //System DRAM
+#if NTASI_ENABLE_WIRELESS_DART_HANDOFF
+  {
+    EFI_PHYSICAL_ADDRESS  WirelessDartBase;
+    UINT32                WirelessDartSize;
+    EFI_PHYSICAL_ADDRESS  MapSystemTop;
+
+    WirelessDartBase = PcdGet64 (PcdAppleWirelessDartPageTableBase);
+    WirelessDartSize = PcdGet32 (PcdAppleWirelessDartPageTableSize);
+    MapSystemTop     = PcdGet64 (PcdSystemMemoryBase) + PcdGet64 (PcdSystemMemorySize);
+    if ((WirelessDartBase != 0) && (WirelessDartSize != 0) &&
+        ((WirelessDartBase < PcdGet64 (PcdSystemMemoryBase)) ||
+         (WirelessDartBase + WirelessDartSize > MapSystemTop)))
+    {
+      ASSERT ((Index + 3) <= MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS);
+      VirtualMemoryTable[++Index].PhysicalBase = WirelessDartBase;
+      VirtualMemoryTable[Index].VirtualBase    = WirelessDartBase;
+      VirtualMemoryTable[Index].Length         = WirelessDartSize;
+      VirtualMemoryTable[Index].Attributes     = CacheAttributes;
+    }
+  }
+#endif // NTASI_ENABLE_WIRELESS_DART_HANDOFF
+
   VirtualMemoryTable[++Index].PhysicalBase = PcdGet64(PcdSystemMemoryBase);
   VirtualMemoryTable[Index].VirtualBase    = PcdGet64(PcdSystemMemoryBase);
   VirtualMemoryTable[Index].Length         = PcdGet64(PcdSystemMemorySize);

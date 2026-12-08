@@ -19,7 +19,7 @@
 [Defines]
   DEFINE T6030_SYSTEM_MEMORY_SIZE = 0x200000000
   PLATFORM_NAME                  = MacBookPro14M3Pro
-  DEFINE NTASI_ENABLE_WIRELESS_DART_HANDOFF = 0
+  DEFINE NTASI_ENABLE_WIRELESS_DART_HANDOFF = 1
   DEFINE NTASI_ENABLE_XHC2 = 1
   # The PIPE switch is a firmware capability, selected per build.
   # With xhc2 on the switch finishes port 2; with it off, phase 1 finishes only

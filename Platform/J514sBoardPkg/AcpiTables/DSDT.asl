@@ -26,6 +26,48 @@ DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", "J514s", 0x6030)
         Name (X2EN, Zero)
 
         //
+        // PCI0 -- /arm-io/apcie (T6030 PCIe root complex).
+        //   ADT reg[0]: ECAM 0x580000000 (size 0x10000000)
+        //   ADT ranges:
+        //     0x02000000 bus 0xC0000000 -> CPU 0x5C0000000 size 0x40000000 (_TRA 0x500000000)
+        //     0x43000000 bus 0x5A0000000 -> CPU 0x5A0000000 size 0x20000000 (_TRA 0)
+        //   Port 0 (00:00.0 -> bus 1): BCM4388 C0 Wi-Fi (14e4:4434) & Bluetooth (14e4:5f72)
+        //   Port 1 (00:01.0 -> bus 2): Genesys Logic GL9755 SDXC (17a0:9755)
+        //   MSI bank: AIC3 [1342, 1374) @ doorbell IOVA 0xFFFFF000
+        //
+        Device (PCI0)
+        {
+            Name (_HID, EISAID ("PNP0A08"))
+            Name (_CID, EISAID ("PNP0A03"))
+            Name (_SEG, Zero)
+            Name (_BBN, Zero)
+            Name (_UID, "PCI0")
+            Name (_CCA, One)
+
+            Method (_CBA, 0, NotSerialized)
+            {
+                Return (FixedPcdGet64 (PcdPciExpressBaseAddress))
+            }
+
+            Name (_CRS, ResourceTemplate ()
+            {
+                WordBusNumber (ResourceProducer, MinFixed, MaxFixed, PosDecode,
+                    0, 0, 4, 0, 5)
+                QWordMemory (ResourceProducer, PosDecode, MinFixed, MaxFixed,
+                    NonCacheable, ReadWrite, 0,
+                    0xC0000000, 0xFFFFFFFF, 0x500000000, 0x40000000)
+                QWordMemory (ResourceProducer, PosDecode, MinFixed, MaxFixed,
+                    Prefetchable, ReadWrite, 0,
+                    0x00000005A0000000, 0x00000005BFFFFFFF, 0, 0x20000000)
+            })
+
+            Method (_STA)
+            {
+                Return (0x0F)
+            }
+        }
+
+        //
         // XHC0 -- /arm-io/usb-drd0 (Type-C port 1, left-rear).
         //   ADT reg[0] = 0x702280000, size = 0x11800
         //   ADT interrupts[0] = 1087 -> published GSIV 997 via CSRT ALI2 & Aura

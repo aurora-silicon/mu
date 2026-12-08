@@ -17,6 +17,7 @@
   DSDT.asl
   FADT.aslc
   KBL.asl
+  MCFG.aslc
   MTP.asl
   PBTN.asl
   SENS.asl
@@ -37,3 +38,4 @@
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemTableId         ## CONSUMES
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemRevision        ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUartBase
+  gEfiMdePkgTokenSpaceGuid.PcdPciExpressBaseAddress

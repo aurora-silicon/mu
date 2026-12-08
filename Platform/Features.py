@@ -318,7 +318,7 @@ DEVICES = {
         "platform": "MacBookPro14M3Pro",
         "description": "MacBook Pro (14-inch, M3 Pro, Nov 2023)",
         "fd": "MACBOOKPRO14M3PRO_EFI.fd",
-        "on": ("storage", "battery"),
+        "on": ("storage", "wireless", "battery"),
     },
     "j516s": {
         "platform": "MacBookPro16M3Pro",
