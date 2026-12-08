@@ -81,6 +81,11 @@
   # AppleNvme can take its explicit warm-adoption path. Only internal-storage
   # boot builds may enable this together with DXE bring-up and Block I/O.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPreserveForOs|FALSE|BOOLEAN|0x00004722
+  # Also allow ESP-range writes to Microsoft Basic Data partitions of at most
+  # 1 GiB whose first sector is a FAT32 boot sector. FALSE (default) allows
+  # writes to EFI System Partitions only. A board that boots Windows from a
+  # small FAT32 data partition opts in from its BoardPkg .dsc.inc.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsAllowSmallFat32DataWrites|FALSE|BOOLEAN|0x00004791
   # Exact four-byte PMGR power-state registers, exported to NTAS2003's ACPI
   # _CRS. RETRACTED 2026-07-30: earlier comments here and on Mu's own ANS
   # bring-up code claimed touching ANS/SART/mailbox MMIO before this PMGR

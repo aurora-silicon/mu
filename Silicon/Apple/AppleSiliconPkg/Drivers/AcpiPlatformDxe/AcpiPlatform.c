@@ -407,7 +407,8 @@ AppleApplyUsbDisabledPolicy (
   // Other platform tables retain their existing publication policy.
   if ((Header->Signature != SIGNATURE_32 ('D', 'S', 'D', 'T')) ||
       ((CompareMem (&Header->OemTableId, "J813", 4) != 0) &&
-       (CompareMem (&Header->OemTableId, "J516", 4) != 0)))
+       (CompareMem (&Header->OemTableId, "J516", 4) != 0) &&
+       (CompareMem (&Header->OemTableId, "J514", 4) != 0)))
   {
     return EFI_SUCCESS;
   }
@@ -552,7 +553,8 @@ AppleMtpTableAdmitted (
   }
   if ((Table->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')) ||
       ((CompareMem (&Table->OemTableId, "J813MTP", 8) != 0) &&
-       (CompareMem (&Table->OemTableId, "J516MTP", 8) != 0)))
+       (CompareMem (&Table->OemTableId, "J516MTP", 8) != 0) &&
+       (CompareMem (&Table->OemTableId, "J514MTP", 8) != 0)))
   {
     return TRUE;
   }

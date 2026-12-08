@@ -1600,16 +1600,42 @@ AnsScanEspWriteRanges (
         EntryBlocks * BlockSize
         ) == 0)
   {
-    for (Index = 0; Index < Hdr->NumberOfPartitionEntries; Index++) {
+    STATIC CONST EFI_GUID  MsBasicDataGuid = {
+      0xEBD0A0A2, 0xB9E5, 0x4433, { 0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7 }
+    };
+    UINT32  NumEntries  = Hdr->NumberOfPartitionEntries;
+    UINT32  EntrySize   = Hdr->SizeOfPartitionEntry;
+    UINT64  FirstUsable = Hdr->FirstUsableLBA;
+    UINT64  LastUsable  = Hdr->LastUsableLBA;
+
+    for (Index = 0; Index < NumEntries; Index++) {
       EFI_PARTITION_ENTRY  *Entry;
-      Entry = (EFI_PARTITION_ENTRY *)(EntryBuf + Index * Hdr->SizeOfPartitionEntry);
-      if (!CompareGuid (&Entry->PartitionTypeGUID, &gEfiPartTypeSystemPartGuid)) {
+      BOOLEAN              AllowWrite;
+
+      Entry = (EFI_PARTITION_ENTRY *)(EntryBuf + Index * EntrySize);
+      if ((Entry->StartingLBA < FirstUsable) ||
+          (Entry->EndingLBA < Entry->StartingLBA) ||
+          (Entry->EndingLBA > LastUsable))
+      {
         continue;
       }
-      if ((Entry->StartingLBA < Hdr->FirstUsableLBA) ||
-          (Entry->EndingLBA < Entry->StartingLBA) ||
-          (Entry->EndingLBA > Hdr->LastUsableLBA))
+
+      AllowWrite = CompareGuid (&Entry->PartitionTypeGUID, &gEfiPartTypeSystemPartGuid);
+      if (!AllowWrite &&
+          PcdGetBool (PcdAppleAnsAllowSmallFat32DataWrites) &&
+          CompareGuid (&Entry->PartitionTypeGUID, &MsBasicDataGuid) &&
+          (((Entry->EndingLBA - Entry->StartingLBA + 1ULL) * BlockSize) <= SIZE_1GB))
       {
+        if ((ntasi_ans_block_read (&Device->BlockDevice, Entry->StartingLBA, 1ULL, BlockBuf, BlockSize) == 0) &&
+            (BlockBuf[510] == 0x55) &&
+            (BlockBuf[511] == 0xAA) &&
+            (CompareMem (&BlockBuf[82], "FAT32   ", 8) == 0))
+        {
+          AllowWrite = TRUE;
+        }
+      }
+
+      if (!AllowWrite) {
         continue;
       }
       if (Device->EspWriteRangeCount < ARRAY_SIZE (Device->EspWriteStartLba)) {

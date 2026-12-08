@@ -40,10 +40,14 @@
   # supplies the value and AcpiPlatform.c rejects anything else
   # at compile time.
   DEFINE NTASI_GPU_ACPI_HID = 23
+  DEFINE NTASI_ENABLE_ANS = FALSE
   DEFINE NTASI_ANS_DXE_BRINGUP = FALSE
   DEFINE NTASI_ANS_PUBLISH_BLOCK_IO = FALSE
   DEFINE NTASI_ANS_PRESERVE_FOR_OS = FALSE
   DEFINE NTASI_ANS_PUBLISH_ACPI = FALSE
+  DEFINE MTP_HID_BUILD = FALSE
+  DEFINE NTASI_PLATFORM_BOOT_TIMEOUT = 0
+  DEFINE NTASI_DEBUG_PRINT_ERROR_LEVEL = 0xFFFFEF4F
   # Media features: publish MCA0 (NTAS0080), AOPA (NTAS0081) and ISP0
   # (NTAS0090) from AcpiPlatformDxe. OFF by default, and off means
   # preprocessor-excluded, so a build without it produces byte-identical
@@ -98,9 +102,8 @@
   # Turn this on only for a boot whose purpose is to test interrupt delivery,
   # and expect to lose the display if the answer is no.
   DEFINE NTASI_ENABLE_DISPLAY_INTERRUPTS = 0
-  # Publish NTAS0070 from AcpiPlatformDxe so its _CRS can include the live,
-  # boot-specific framebuffer interval. A static ASL table cannot express it.
-  DEFINE NTASI_ENABLE_DISPLAY_ACPI_PUBLICATION = 1
+  # Leave GOP framebuffer owned by Windows BasicDisplay during J514s bring-up.
+  DEFINE NTASI_ENABLE_DISPLAY_ACPI_PUBLICATION = 0
   # WinPE deploy-verdict echo (BootRamdiskHelperDxe). OFF by default: it adds a
   # participant to the ReadyToBoot event group and opens every attached FAT
   # volume microseconds before the OS loader starts, on a machine whose boot disk
@@ -157,9 +160,10 @@
   # element boots \EFI\Microsoft\Boot\bootmgfw.efi exclusively and skips every
   # filesystem that lacks it. Set FALSE to restore stock selection.
   gAppleSiliconPkgTokenSpaceGuid.PcdForceWindowsBootManager|TRUE
-  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModel|"MacBook Pro (14-inch, M3 Pro, Nov 2023)"
-  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber|"J514s"
-  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku|"MacBook Pro (14-inch, M3 Pro, Nov 2023) (J514s)"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModel|"MacBook Pro (14-inch, Nov 2023)"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber|"Mac15,6"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku|"MacBook Pro (Mac15,6)"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosLiftAdtIdentity|TRUE
   #
   # Finish exactly the deferred USB3 PIPE selected by the sealed build:
   # 0x2 = left boot-volume port for phase-1 no-XHC2 isolation;
@@ -178,6 +182,9 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPerformDxeBringUp|$(NTASI_ANS_DXE_BRINGUP)
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPublishBlockIo|$(NTASI_ANS_PUBLISH_BLOCK_IO)
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPreserveForOs|$(NTASI_ANS_PRESERVE_FOR_OS)
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectUsbKeyboardConsole|FALSE
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectAllForInternalShell|FALSE
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleUartMmioEnabled|TRUE
   # CORRECTED 2026-07-30 (hardware-confirmed): these four were resolved
   # against the wrong PMGR register block. /arm-io/pmgr's "ps-regs" table
   # has multiple blocks (reg tuples); ANS2/APCIE_ST/APCIE_ST_SYS/
@@ -192,10 +199,13 @@
 
 [Components.common]
 
-  GenericBoardPkg/AcpiTables/DeviceAcpiTables.inf
+  J514sBoardPkg/AcpiTables/DeviceAcpiTables.inf
 
-!include GenericBoardPkg/GenericBoardPkg.dsc.inc
+!include J514sBoardPkg/J514sBoardPkg.dsc.inc
 !include MacBookProFamilyPkg/MacBookProFamilyPkg.dsc.inc
 !include T6030FamilyPkg/T6030FamilyPkg.dsc.inc
 !include AppleSiliconPkg/AppleSiliconPkg.dsc.inc
 !include AppleSiliconPkg/FrontpageDsc.inc
+
+[PcdsFixedAtBuild.common]
+  gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor|1

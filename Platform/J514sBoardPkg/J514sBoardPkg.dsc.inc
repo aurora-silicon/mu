@@ -1,0 +1,37 @@
+#
+# Board values measured on J514s (MacBook Pro 14-inch, M3 Pro, T6030, Board-ID 0x04).
+# Provenance: live macOS 27.3 J514s ADT and live Aura boot log.
+#
+# Copyright (c) 2026 Aurora Silicon
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+#
+
+[PcdsFixedAtBuild.common]
+  # Three Type-C / Thunderbolt DWC3 controllers (usb-drd0..2) behind six DARTs.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Controllers|3
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Darts|6
+
+  #
+  # 2 MiB MTP carveout at DRAM + 4 GiB (T6030 MemoryInitPeiLib reserves it only
+  # when this is non-zero), and the ANS write scan's small FAT32 data partition.
+  #
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase|0x10100000000
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsAllowSmallFat32DataWrites|TRUE
+
+  #
+  # 851 is /arm-io/ans interrupts[4] (< 1020, identity-mapped; no CSRT alias needed).
+  #
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPublishedInterrupt|851
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsExpectedPhysicalInterrupt|851
+
+  #
+  # Live J514s /arm-io/pmgr reg[0] = 0x350700000:
+  #   ANS           : 0x350700510
+  #   APCIE_ST      : 0x350700568
+  #   APCIE_SYS_ST  : 0x3507005b0
+  #   APCIE_SYS_ST1 : absent (0)
+  #
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrResetBase|0x350700510
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieStBase|0x350700568
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieStSysBase|0x3507005b0
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieSt1SysBase|0x0

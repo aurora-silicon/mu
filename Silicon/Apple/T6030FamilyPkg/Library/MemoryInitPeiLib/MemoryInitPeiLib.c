@@ -20,6 +20,7 @@
 
 #include <Library/ArmMmuLib.h>
 #include <Library/ArmPlatformLib.h>
+#include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/HobLib.h>
 #include <Library/MemoryAllocationLib.h>
@@ -38,7 +39,7 @@
 // framebuffer + terminator = 8 descriptors, plus headroom.
 // Generated alongside the window list above -- keep the two in step.
 //
-#define MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS 12
+#define MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS 24
 
 #define DDR_ATTRIBUTES_CACHED           ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK
 #define DDR_ATTRIBUTES_UNCACHED         ARM_MEMORY_REGION_ATTRIBUTE_UNCACHED_UNBUFFERED
@@ -350,6 +351,50 @@ EFI_STATUS EFIAPI MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 U
     DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: no appended ramdisk header at FdTop 0x%lx\n", FdTop));
   }
 
+  //
+  // MTP carveout, 2 MiB: [1 MiB firmware staging | 1 MiB RTKit grant pool].
+  // Only boards that set PcdAppleMtpStagingBase have one (J514s: 0x10100000000,
+  // DRAM + 4 GiB, clear of Mu FD and an appended WinPE ramdisk at guest_base).
+  // The first MiB backs J514sBoardPkg MTP0's 4th _CRS memory resource (bus
+  // 0x1800000 via dart-mtp stream 1); the second MiB keeps the preboot RTKit
+  // buffer pool out of UEFI and Windows allocations. Reserve when
+  // /chosen/aura,windows-mtp-disabled is 0 or absent.
+  //
+  if (FixedPcdGet64 (PcdAppleMtpStagingBase) != 0) {
+    dt_node_t  *ChosenNode = dt_get ("/chosen");
+    BOOLEAN    ReserveMtp  = TRUE;
+
+    if (ChosenNode != NULL) {
+      size_t      PropLen  = 0;
+      CONST VOID  *PropPtr = dt_node_prop (ChosenNode, "aura,windows-mtp-disabled", &PropLen);
+
+      if (PropPtr != NULL) {
+        UINT32  Disabled = 1;
+
+        if (PropLen != sizeof (Disabled)) {
+          DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: malformed aura,windows-mtp-disabled (len=%lu)\n", (UINT64)PropLen));
+          return EFI_COMPROMISED_DATA;
+        }
+
+        CopyMem (&Disabled, PropPtr, sizeof (Disabled));
+        if (Disabled == 1) {
+          ReserveMtp = FALSE;
+        } else if (Disabled != 0) {
+          DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: invalid aura,windows-mtp-disabled (%u)\n", Disabled));
+          return EFI_COMPROMISED_DATA;
+        }
+      }
+    }
+
+    if (ReserveMtp) {
+      ReserveMemoryRegion (FixedPcdGet64 (PcdAppleMtpStagingBase), 0x200000);
+      DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: reserved MTP carveout at 0x%lx (0x200000 bytes)\n",
+              FixedPcdGet64 (PcdAppleMtpStagingBase)));
+    } else {
+      DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: MTP disabled by Aura; skipping MTP carveout\n"));
+    }
+  }
+
   //reserve secondary stacks carveouts passed into cpm-impl-reg
   for(int i = 0; i < PcdGet32(PcdCoreCount); i++){
     CHAR8 CpuNodeName[14];
@@ -465,6 +510,12 @@ VOID BuildVirtualMemoryMap(OUT ARM_MEMORY_REGION_DESCRIPTOR **VirtualMemoryMap)
   MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_2_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_2_SIZE);
   MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_3_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_3_SIZE);
   MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_4_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_4_SIZE);
+  MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_5_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_5_SIZE);
+  MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_6_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_6_SIZE);
+  MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_7_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_7_SIZE);
+  MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_8_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_8_SIZE);
+  MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_9_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_9_SIZE);
+  MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_10_BASE, APPLE_CORE_SYSTEM_MMIO_RANGE_10_SIZE);
 
   //
   // PCIe: config space, then the BAR windows decoded from `ranges`. Without

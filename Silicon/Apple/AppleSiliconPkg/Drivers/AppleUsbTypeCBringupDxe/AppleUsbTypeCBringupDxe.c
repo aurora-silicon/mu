@@ -42,6 +42,9 @@
 
 #include <Drivers/AppleUsbTypeCBringupDxe.h>
 
+// T6030 (M3 Pro) eUSB2 host quirks below; other SoCs keep the shared path.
+#define USBC_SOC_IS_T6030()  (PcdGet32(PcdAppleSocIdentifier) == 0x6030U)
+
 //
 // This driver is just a stub to bringup register the DWC3 controller(s) as a non-discoverable XHCI controller(s), which
 // the built-in XHCI DXE driver should be able to bring up more or less normally.
@@ -97,6 +100,7 @@
 //
 #define DWC3_GUSB3PIPECTL_SUSPHY  BIT17
 #define DWC3_GUSB2PHYCFG_SUSPHY   BIT6
+#define DWC3_GUSB2PHYCFG_ENBLSLPM BIT8
 
 // Current Asahi dwc3_core_soft_reset() device-side reset contract.
 #define DWC3_DCTL_RUN_STOP         BIT31
@@ -124,6 +128,7 @@
 #define ATCPHY_EVT_USB2_CTL         0x00
 #define ATCPHY_EVT_USB2_CTL_EVT_EN  BIT0
 #define ATCPHY_EVT_USB2_CTL_LOAD    BIT3
+#define ATCPHY_EVT_USB2_CNT         0x20
 
 #define ATCPHY_USB2PHY_USBCTL                 0x00
 #define ATCPHY_USB2PHY_USBCTL_MODE_MASK       0x7
@@ -135,6 +140,8 @@
 #define ATCPHY_USB2PHY_CTL_SIDDQ              BIT3
 #define ATCPHY_USB2PHY_SIG                    0x08
 #define ATCPHY_USB2PHY_SIG_VBUS               (BIT0 | BIT1 | BIT2 | BIT3)
+#define ATCPHY_USB2PHY_SIG_VBUS_HOST          (BIT0 | BIT1)
+#define ATCPHY_USB2PHY_SIG_VBUS_DEV           (BIT2 | BIT3)
 #define ATCPHY_USB2PHY_MISCTUNE               0x1C
 #define ATCPHY_USB2PHY_MISCTUNE_APB_GATE_OFF  BIT29
 #define ATCPHY_USB2PHY_MISCTUNE_REF_GATE_OFF  BIT30
@@ -571,7 +578,15 @@ STATIC EFI_STATUS AtcPhyPowerOnUsb2AfterDwc3Release(IN UINT32 PortIndex,
                                                     IN BOOLEAN UseUsb2Evt) {
   UINT32 Ctl;
 
-  MmioOr32(Usb2Phy + ATCPHY_USB2PHY_SIG, ATCPHY_USB2PHY_SIG_VBUS);
+  if (UseUsb2Evt && USBC_SOC_IS_T6030()) {
+    // T6030 eUSB2 host mode: force VBUSDET (BIT0|BIT1) and clear the
+    // device-only VBUSVLDEXT force bits (BIT2|BIT3).
+    MmioAndThenOr32(Usb2Phy + ATCPHY_USB2PHY_SIG,
+                    ~(UINT32)ATCPHY_USB2PHY_SIG_VBUS_DEV,
+                    ATCPHY_USB2PHY_SIG_VBUS_HOST);
+  } else {
+    MmioOr32(Usb2Phy + ATCPHY_USB2PHY_SIG, ATCPHY_USB2PHY_SIG_VBUS);
+  }
   MicroSecondDelay(10);
   MmioAnd32(Usb2Phy + ATCPHY_USB2PHY_CTL, ~(UINT32)ATCPHY_USB2PHY_CTL_SIDDQ);
   MicroSecondDelay(10);
@@ -609,7 +624,15 @@ STATIC EFI_STATUS AtcPhyPowerOnUsb2AfterDwc3Release(IN UINT32 PortIndex,
   }
 
   DEBUG((DEBUG_INFO, "AtcPhyPowerOnUsb2AfterDwc3Release: port %d USB2 PHY live "
-                     "after DWC3 release (CTL=0x%x)\n", PortIndex, Ctl));
+                     "after DWC3 release (USBCTL=0x%x CTL=0x%x SIG=0x%x MISCTUNE=0x%x "
+                     "EVT_CTL=0x%x EVT_CNT=0x%x)\n",
+                     PortIndex,
+                     MmioRead32(Usb2Phy + ATCPHY_USB2PHY_USBCTL),
+                     Ctl,
+                     MmioRead32(Usb2Phy + ATCPHY_USB2PHY_SIG),
+                     MmioRead32(Usb2Phy + ATCPHY_USB2PHY_MISCTUNE),
+                     (Usb2Evt != 0) ? MmioRead32(Usb2Evt + ATCPHY_EVT_USB2_CTL) : 0,
+                     (Usb2Evt != 0) ? MmioRead32(Usb2Evt + ATCPHY_EVT_USB2_CNT) : 0));
   return EFI_SUCCESS;
 }
 
@@ -1428,6 +1451,19 @@ AppleUsbTypeCBringupDxeInitializeUsbController(IN UINT32 PortIndex,
       MmioAnd32((UINTN)&Dwc3Controller->GUsb3PipeCtl[0], ~(UINT32)DWC3_GUSB3PIPECTL_SUSPHY);
       MmioOr32((UINTN)&Dwc3Controller->GUsb2PhyCfg[0], DWC3_GUSB2PHYCFG_SUSPHY);
       MemoryFence();
+    } else if (USBC_SOC_IS_T6030()) {
+      // T6030: keep USB3 SUSPHY set for the PIPE switch, but keep
+      // USB2 SUSPHY and ENBLSLPM clear so Windows usbxhci.sys does not park or
+      // L1-sleep the eUSB2 PHY (tunable_DRD_USB31_GBL_HOST sets ENBLSLPM=BIT8).
+      UINT32 Usb3Before = MmioRead32((UINTN)&Dwc3Controller->GUsb3PipeCtl[0]);
+      UINT32 Usb2Before = MmioRead32((UINTN)&Dwc3Controller->GUsb2PhyCfg[0]);
+      MmioOr32((UINTN)&Dwc3Controller->GUsb3PipeCtl[0], DWC3_GUSB3PIPECTL_SUSPHY);
+      MmioAnd32((UINTN)&Dwc3Controller->GUsb2PhyCfg[0],
+                ~(UINT32)(DWC3_GUSB2PHYCFG_SUSPHY | DWC3_GUSB2PHYCFG_ENBLSLPM));
+      MemoryFence();
+      DEBUG((DEBUG_INFO, "Dwc3Susphy(T6030): GUSB3PIPECTL 0x%x -> 0x%x, GUSB2PHYCFG 0x%x -> 0x%x\n",
+             Usb3Before, MmioRead32((UINTN)&Dwc3Controller->GUsb3PipeCtl[0]),
+             Usb2Before, MmioRead32((UINTN)&Dwc3Controller->GUsb2PhyCfg[0])));
     } else {
       // T8122 / T6031 enables both USB3 and USB2 SUSPHY.
       Dwc3EnableSusphy(Dwc3Controller);
