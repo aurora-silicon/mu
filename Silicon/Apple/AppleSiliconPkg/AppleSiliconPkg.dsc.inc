@@ -278,6 +278,7 @@
 
   # Apple Device Tree (ADT) access library
   AppleDTLib|AppleSiliconPkg/Library/AppleDTLib/AppleDTLib.inf
+  NtasiWirelessReservationLib|AppleSiliconPkg/Library/NtasiWirelessReservationLib/NtasiWirelessReservationLib.inf
   AcpiHelperLib|DynamicTablesPkg/Library/Common/AcpiHelperLib/AcpiHelperLib.inf
   AmlLib|DynamicTablesPkg/Library/Common/AmlLib/AmlLib.inf
 
