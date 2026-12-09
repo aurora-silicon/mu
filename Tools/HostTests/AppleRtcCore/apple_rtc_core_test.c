@@ -515,6 +515,107 @@ TestGregorianCalendarAndMonotonic (
   assert (AppleRtcComputeNow (1796796000ULL, 0ULL, 100ULL, 0u, &EpochOut, &NsOut) == APPLE_RTC_ERR_INVALID);
 }
 
+static void
+TestTimeZoneAndDaylightRoundTrip (
+  void
+  )
+{
+  MOCK_SPMI             M;
+  APPLE_RTC_PMU_CONFIG  J813Cfg = {
+    .SpmiGen        = 4,
+    .SlaveId        = 0x0Eu,
+    .RtcCounterReg  = 0x2002u,
+    .ClockOffsetReg = 0x2100u,
+    .ClockOffsetLen = 6u
+  };
+  APPLE_RTC_TIME        LocalIn;
+  APPLE_RTC_TIME        LocalOut;
+  uint64_t              LocalEpoch = 0;
+  uint64_t              UtcEpoch   = 0;
+  uint64_t              PmuUtc     = 0;
+  uint64_t              LocalBack  = 0;
+
+  // Validation checks
+  assert (AppleRtcIsValidTimeZone (APPLE_RTC_UNSPECIFIED_TIMEZONE));
+  assert (AppleRtcIsValidTimeZone (0));
+  assert (AppleRtcIsValidTimeZone (-1440));
+  assert (AppleRtcIsValidTimeZone (1440));
+  assert (!AppleRtcIsValidTimeZone (-1441));
+  assert (!AppleRtcIsValidTimeZone (1441));
+  assert (!AppleRtcIsValidTimeZone (2046));
+  assert (AppleRtcIsValidDaylight (0u));
+  assert (AppleRtcIsValidDaylight (APPLE_RTC_DAYLIGHT_ADJUST));
+  assert (AppleRtcIsValidDaylight (APPLE_RTC_DAYLIGHT_IN_DAYLIGHT));
+  assert (AppleRtcIsValidDaylight (APPLE_RTC_DAYLIGHT_ADJUST | APPLE_RTC_DAYLIGHT_IN_DAYLIGHT));
+  assert (!AppleRtcIsValidDaylight (0x04u));
+  assert (!AppleRtcIsValidDaylight (0xFFu));
+
+  // Case 1: SetTime with non-zero TimeZone (-300 min = -5h) writes true UTC to PMU,
+  // and GetTime with the same TimeZone returns the original local calendar time.
+  // Local: 2026-12-09 01:00:00 at TZ=-300 -> UTC: 2026-12-09 06:00:00 (1796796000)
+  memset (&M, 0, sizeof (M));
+  M.Gen = 4;
+  WriteLe48Test ((1000000ULL << 16) + 0x4321ULL, &M.SlaveRegs[0xE][0x2002]);
+
+  memset (&LocalIn, 0, sizeof (LocalIn));
+  LocalIn.Year   = 2026;
+  LocalIn.Month  = 12;
+  LocalIn.Day    = 9;
+  LocalIn.Hour   = 1;
+  LocalIn.Minute = 0;
+  LocalIn.Second = 0;
+
+  assert (AppleRtcTimeToEpoch (&LocalIn, &LocalEpoch) == APPLE_RTC_OK);
+  assert (AppleRtcLocalToUtcEpoch (LocalEpoch, -300, 0u, &UtcEpoch) == APPLE_RTC_OK);
+  assert (UtcEpoch == 1796796000ULL);
+  assert (AppleRtcSpmiWriteEpoch (&kMockOps, &M, &J813Cfg, UtcEpoch) == APPLE_RTC_OK);
+  assert (AppleRtcSpmiReadEpoch (&kMockOps, &M, &J813Cfg, &PmuUtc) == APPLE_RTC_OK);
+  assert (PmuUtc == 1796796000ULL);
+  assert (AppleRtcUtcToLocalEpoch (PmuUtc, -300, 0u, &LocalBack) == APPLE_RTC_OK);
+  assert (AppleRtcEpochToTime (LocalBack, 0u, &LocalOut) == APPLE_RTC_OK);
+  assert (LocalOut.Year == 2026 && LocalOut.Month == 12 && LocalOut.Day == 9 &&
+          LocalOut.Hour == 1 && LocalOut.Minute == 0 && LocalOut.Second == 0);
+
+  // Case 2: Positive TimeZone (+540 min = +9h) across date boundary, with IN_DAYLIGHT set
+  // (matching PL031RealTimeClockLib: TimeZone already reflects DST, so no double +1h shift).
+  // UTC: 2026-12-09 20:30:00 (1796848200) -> Local: 2026-12-10 05:30:00
+  const uint64_t  UtcCrossDay = 1796848200ULL;
+  const uint8_t   DstFlags    = APPLE_RTC_DAYLIGHT_ADJUST | APPLE_RTC_DAYLIGHT_IN_DAYLIGHT;
+  assert (AppleRtcUtcToLocalEpoch (UtcCrossDay, 540, DstFlags, &LocalBack) == APPLE_RTC_OK);
+  assert (AppleRtcEpochToTime (LocalBack, 0u, &LocalOut) == APPLE_RTC_OK);
+  assert (LocalOut.Year == 2026 && LocalOut.Month == 12 && LocalOut.Day == 10 &&
+          LocalOut.Hour == 5 && LocalOut.Minute == 30 && LocalOut.Second == 0);
+  assert (AppleRtcTimeToEpoch (&LocalOut, &LocalEpoch) == APPLE_RTC_OK);
+  assert (AppleRtcLocalToUtcEpoch (LocalEpoch, 540, DstFlags, &UtcEpoch) == APPLE_RTC_OK);
+  assert (UtcEpoch == UtcCrossDay);
+
+  // Case 3: Unspecified TimeZone + EFI_TIME_IN_DAYLIGHT applies +/- 1 hour symmetrically
+  // UTC: 2026-07-04 12:00:00 (1783166400) -> Local: 2026-07-04 13:00:00
+  const uint64_t  UtcSummer = 1783166400ULL;
+  assert (AppleRtcUtcToLocalEpoch (UtcSummer, APPLE_RTC_UNSPECIFIED_TIMEZONE, DstFlags, &LocalBack) == APPLE_RTC_OK);
+  assert (AppleRtcEpochToTime (LocalBack, 0u, &LocalOut) == APPLE_RTC_OK);
+  assert (LocalOut.Year == 2026 && LocalOut.Month == 7 && LocalOut.Day == 4 &&
+          LocalOut.Hour == 13 && LocalOut.Minute == 0 && LocalOut.Second == 0);
+  assert (AppleRtcTimeToEpoch (&LocalOut, &LocalEpoch) == APPLE_RTC_OK);
+  assert (AppleRtcLocalToUtcEpoch (LocalEpoch, APPLE_RTC_UNSPECIFIED_TIMEZONE, DstFlags, &UtcEpoch) == APPLE_RTC_OK);
+  assert (UtcEpoch == UtcSummer);
+
+  // Case 4: Unspecified TimeZone without IN_DAYLIGHT is identity (no offset)
+  assert (AppleRtcUtcToLocalEpoch (UtcSummer, APPLE_RTC_UNSPECIFIED_TIMEZONE, APPLE_RTC_DAYLIGHT_ADJUST, &LocalBack) == APPLE_RTC_OK);
+  assert (LocalBack == UtcSummer);
+  assert (AppleRtcLocalToUtcEpoch (UtcSummer, APPLE_RTC_UNSPECIFIED_TIMEZONE, 0u, &UtcEpoch) == APPLE_RTC_OK);
+  assert (UtcEpoch == UtcSummer);
+
+  // Case 5: Range underflow/overflow & invalid parameter guards
+  assert (AppleRtcUtcToLocalEpoch (0ULL, -60, 0u, &LocalBack) == APPLE_RTC_ERR_RANGE);
+  assert (AppleRtcUtcToLocalEpoch (APPLE_RTC_MAX_EPOCH, 60, 0u, &LocalBack) == APPLE_RTC_ERR_RANGE);
+  assert (AppleRtcLocalToUtcEpoch (0ULL, 60, 0u, &UtcEpoch) == APPLE_RTC_ERR_RANGE);
+  assert (AppleRtcLocalToUtcEpoch (1800ULL, APPLE_RTC_UNSPECIFIED_TIMEZONE, APPLE_RTC_DAYLIGHT_IN_DAYLIGHT, &UtcEpoch) == APPLE_RTC_ERR_RANGE);
+  assert (AppleRtcLocalToUtcEpoch (APPLE_RTC_MAX_EPOCH, -60, 0u, &UtcEpoch) == APPLE_RTC_ERR_RANGE);
+  assert (AppleRtcUtcToLocalEpoch (UtcSummer, 2000, 0u, &LocalBack) == APPLE_RTC_ERR_INVALID);
+  assert (AppleRtcLocalToUtcEpoch (UtcSummer, 0, 0x80u, &UtcEpoch) == APPLE_RTC_ERR_INVALID);
+}
+
 int
 main (
   void
@@ -523,6 +624,7 @@ main (
   TestSpmiProfilesAndErrors ();
   TestOffset6And8MathAndSpmi ();
   TestGregorianCalendarAndMonotonic ();
+  TestTimeZoneAndDaylightRoundTrip ();
   printf ("apple_rtc_core_test: ALL PASS\n");
   return 0;
 }

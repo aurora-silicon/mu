@@ -22,6 +22,7 @@ typedef UINT8   uint8_t;
 typedef UINT16  uint16_t;
 typedef UINT32  uint32_t;
 typedef UINT64  uint64_t;
+typedef INT16   int16_t;
 typedef INT32   int32_t;
 typedef INT64   int64_t;
 typedef UINTN   size_t;
@@ -50,6 +51,15 @@ extern "C" {
 #define APPLE_RTC_MIN_HW_EPOCH    1577836800ULL   // 2020-01-01 00:00:00 UTC
 #define APPLE_RTC_MAX_EPOCH       253402300799ULL // 9999-12-31 23:59:59 UTC
 #define APPLE_RTC_FALLBACK_EPOCH  1767225600ULL   // 2026-01-01 00:00:00 UTC
+
+//
+// UEFI EFI_TIME TimeZone and Daylight constants (UEFI Spec 8.3).
+//
+#define APPLE_RTC_UNSPECIFIED_TIMEZONE  2047
+#define APPLE_RTC_MIN_TIMEZONE          (-1440)
+#define APPLE_RTC_MAX_TIMEZONE          1440
+#define APPLE_RTC_DAYLIGHT_ADJUST       0x01u
+#define APPLE_RTC_DAYLIGHT_IN_DAYLIGHT  0x02u
 
 //
 // Apple SPMI controller register layouts (matches Aura src/spmi.c and Linux spmi-apple-controller).
@@ -238,6 +248,32 @@ APPLE_RTC_STATUS
 AppleRtcTimeToEpoch (
   const APPLE_RTC_TIME  *Time,
   uint64_t              *OutEpochSeconds
+  );
+
+bool
+AppleRtcIsValidTimeZone (
+  int16_t  TimeZone
+  );
+
+bool
+AppleRtcIsValidDaylight (
+  uint8_t  Daylight
+  );
+
+APPLE_RTC_STATUS
+AppleRtcUtcToLocalEpoch (
+  uint64_t  UtcEpochSeconds,
+  int16_t   TimeZone,
+  uint8_t   Daylight,
+  uint64_t  *OutLocalEpochSeconds
+  );
+
+APPLE_RTC_STATUS
+AppleRtcLocalToUtcEpoch (
+  uint64_t  LocalEpochSeconds,
+  int16_t   TimeZone,
+  uint8_t   Daylight,
+  uint64_t  *OutUtcEpochSeconds
   );
 
 APPLE_RTC_STATUS

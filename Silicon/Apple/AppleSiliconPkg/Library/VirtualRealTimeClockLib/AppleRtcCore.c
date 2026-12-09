@@ -795,6 +795,96 @@ AppleRtcTimeToEpoch (
   return APPLE_RTC_OK;
 }
 
+bool
+AppleRtcIsValidTimeZone (
+  int16_t  TimeZone
+  )
+{
+  return (TimeZone == APPLE_RTC_UNSPECIFIED_TIMEZONE) ||
+         ((TimeZone >= APPLE_RTC_MIN_TIMEZONE) && (TimeZone <= APPLE_RTC_MAX_TIMEZONE));
+}
+
+bool
+AppleRtcIsValidDaylight (
+  uint8_t  Daylight
+  )
+{
+  return (Daylight & (uint8_t)~(APPLE_RTC_DAYLIGHT_ADJUST | APPLE_RTC_DAYLIGHT_IN_DAYLIGHT)) == 0u;
+}
+
+APPLE_RTC_STATUS
+AppleRtcUtcToLocalEpoch (
+  uint64_t  UtcEpochSeconds,
+  int16_t   TimeZone,
+  uint8_t   Daylight,
+  uint64_t  *OutLocalEpochSeconds
+  )
+{
+  int64_t  Adjusted;
+
+  if ((OutLocalEpochSeconds == NULL) ||
+      (UtcEpochSeconds > APPLE_RTC_MAX_EPOCH) ||
+      !AppleRtcIsValidTimeZone (TimeZone) ||
+      !AppleRtcIsValidDaylight (Daylight))
+  {
+    return APPLE_RTC_ERR_INVALID;
+  }
+
+  Adjusted = (int64_t)UtcEpochSeconds;
+
+  //
+  // Match ArmPlatformPkg/Library/PL031RealTimeClockLib:
+  // TimeZone already reflects DST when specified; apply the 1-hour DST
+  // shift only when TimeZone is EFI_UNSPECIFIED_TIMEZONE.
+  //
+  if (TimeZone != APPLE_RTC_UNSPECIFIED_TIMEZONE) {
+    Adjusted += (int64_t)TimeZone * 60LL;
+  } else if ((Daylight & APPLE_RTC_DAYLIGHT_IN_DAYLIGHT) != 0u) {
+    Adjusted += 3600LL;
+  }
+
+  if ((Adjusted < 0) || ((uint64_t)Adjusted > APPLE_RTC_MAX_EPOCH)) {
+    return APPLE_RTC_ERR_RANGE;
+  }
+
+  *OutLocalEpochSeconds = (uint64_t)Adjusted;
+  return APPLE_RTC_OK;
+}
+
+APPLE_RTC_STATUS
+AppleRtcLocalToUtcEpoch (
+  uint64_t  LocalEpochSeconds,
+  int16_t   TimeZone,
+  uint8_t   Daylight,
+  uint64_t  *OutUtcEpochSeconds
+  )
+{
+  int64_t  Adjusted;
+
+  if ((OutUtcEpochSeconds == NULL) ||
+      (LocalEpochSeconds > APPLE_RTC_MAX_EPOCH) ||
+      !AppleRtcIsValidTimeZone (TimeZone) ||
+      !AppleRtcIsValidDaylight (Daylight))
+  {
+    return APPLE_RTC_ERR_INVALID;
+  }
+
+  Adjusted = (int64_t)LocalEpochSeconds;
+
+  if (TimeZone != APPLE_RTC_UNSPECIFIED_TIMEZONE) {
+    Adjusted -= (int64_t)TimeZone * 60LL;
+  } else if ((Daylight & APPLE_RTC_DAYLIGHT_IN_DAYLIGHT) != 0u) {
+    Adjusted -= 3600LL;
+  }
+
+  if ((Adjusted < 0) || ((uint64_t)Adjusted > APPLE_RTC_MAX_EPOCH)) {
+    return APPLE_RTC_ERR_RANGE;
+  }
+
+  *OutUtcEpochSeconds = (uint64_t)Adjusted;
+  return APPLE_RTC_OK;
+}
+
 APPLE_RTC_STATUS
 AppleRtcComputeNow (
   uint64_t  BaseEpochSeconds,

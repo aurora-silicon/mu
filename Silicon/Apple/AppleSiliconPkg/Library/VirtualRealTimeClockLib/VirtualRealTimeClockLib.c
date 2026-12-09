@@ -485,7 +485,8 @@ LibGetTime (
   )
 {
   UINT32          Freq;
-  UINT64          EpochSeconds;
+  UINT64          UtcEpochSeconds;
+  UINT64          LocalEpochSeconds;
   UINT32          Nanosecond;
   APPLE_RTC_TIME  RtcTime;
 
@@ -509,14 +510,32 @@ LibGetTime (
         mBaseCounter,
         GetPerformanceCounter (),
         Freq,
-        &EpochSeconds,
+        &UtcEpochSeconds,
         &Nanosecond
         ) != APPLE_RTC_OK)
   {
     return EFI_DEVICE_ERROR;
   }
 
-  if (AppleRtcEpochToTime (EpochSeconds, Nanosecond, &RtcTime) != APPLE_RTC_OK) {
+  if (!AppleRtcIsValidTimeZone (Time->TimeZone)) {
+    Time->TimeZone = EFI_UNSPECIFIED_TIMEZONE;
+  }
+
+  if (!AppleRtcIsValidDaylight (Time->Daylight)) {
+    Time->Daylight = 0;
+  }
+
+  if (AppleRtcUtcToLocalEpoch (
+        UtcEpochSeconds,
+        Time->TimeZone,
+        Time->Daylight,
+        &LocalEpochSeconds
+        ) != APPLE_RTC_OK)
+  {
+    return EFI_DEVICE_ERROR;
+  }
+
+  if (AppleRtcEpochToTime (LocalEpochSeconds, Nanosecond, &RtcTime) != APPLE_RTC_OK) {
     return EFI_DEVICE_ERROR;
   }
 
@@ -537,9 +556,9 @@ LibGetTime (
 /**
   Sets the current date and time.
 
-  Updates the live monotonic anchor immediately and, while still in Boot
-  Services, writes the new clock offset back to the Apple SPMI PMU RTC when
-  hardware SPMI access was admitted during LibRtcInitialize().
+  Converts local time (using Time->TimeZone / Time->Daylight, matching
+  PL031RealTimeClockLib) to UTC before updating the monotonic anchor and,
+  while still in Boot Services, writing the shared Apple SPMI PMU offset.
 **/
 EFI_STATUS
 EFIAPI
@@ -548,10 +567,17 @@ LibSetTime (
   )
 {
   APPLE_RTC_TIME       RtcTime;
-  UINT64               NewEpoch;
+  UINT64               LocalEpoch;
+  UINT64               UtcEpoch;
   APPLE_SPMI_MMIO_CTX  MmioCtx;
 
   if (Time == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  if (!AppleRtcIsValidTimeZone (Time->TimeZone) ||
+      !AppleRtcIsValidDaylight (Time->Daylight))
+  {
     return EFI_INVALID_PARAMETER;
   }
 
@@ -563,16 +589,26 @@ LibSetTime (
   RtcTime.Second     = Time->Second;
   RtcTime.Nanosecond = Time->Nanosecond;
 
-  if (AppleRtcTimeToEpoch (&RtcTime, &NewEpoch) != APPLE_RTC_OK) {
+  if (AppleRtcTimeToEpoch (&RtcTime, &LocalEpoch) != APPLE_RTC_OK) {
     return EFI_INVALID_PARAMETER;
   }
 
-  mBaseEpochSeconds = NewEpoch;
+  if (AppleRtcLocalToUtcEpoch (
+        LocalEpoch,
+        Time->TimeZone,
+        Time->Daylight,
+        &UtcEpoch
+        ) != APPLE_RTC_OK)
+  {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  mBaseEpochSeconds = UtcEpoch;
   mBaseCounter      = GetPerformanceCounter ();
 
   if (!EfiAtRuntime () && mSpmiReady && (mSpmiMmioBase != 0)) {
     MmioCtx.Base = mSpmiMmioBase;
-    (VOID)AppleRtcSpmiWriteEpoch (&mSpmiMmioOps, &MmioCtx, &mSpmiPmuConfig, NewEpoch);
+    (VOID)AppleRtcSpmiWriteEpoch (&mSpmiMmioOps, &MmioCtx, &mSpmiPmuConfig, UtcEpoch);
   }
 
   return EFI_SUCCESS;
