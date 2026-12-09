@@ -16,7 +16,7 @@
 #include <Acpi/AcpiHeader.h>
 #include "T6030Topology.h"
 
-#define T6030_PMU_IRQ_UNKNOWN 23
+#define T6030_PMU_IRQ 23 /* PMU PPI, as on T6031 */
 
 STATIC_ASSERT (
   T6030_GICD_CARRIER_BASE == FixedPcdGet64 (PcdGicDistributorBase) &&
@@ -57,44 +57,44 @@ MULTIPLE_APIC_DESCRIPTION_TABLE  Madt = {
     // Bootstrap CPU: cluster 1 P-core 0 (cpu6, smp_id=6)
     EFI_ACPI_6_3_GICC_STRUCTURE_INIT(
         6, 6, GET_MPIDR(0, 1, 1, 0), EFI_ACPI_6_3_GIC_ENABLED,
-        T6030_PMU_IRQ_UNKNOWN, 0, 0, 0, 25, 0 /* GicRBase */, 1, 0),
+        T6030_PMU_IRQ, 0, 0, 0, 25, 0 /* GicRBase */, 1, 0),
 
     // Cluster 0 E-cores (cpu0..5)
     EFI_ACPI_6_3_GICC_STRUCTURE_INIT(
         0, 0, GET_MPIDR(0, 0, 0, 0), EFI_ACPI_6_3_GIC_ENABLED,
-        T6030_PMU_IRQ_UNKNOWN, 0, 0, 0, 25, 0 /* GicRBase */, 0, 0),
+        T6030_PMU_IRQ, 0, 0, 0, 25, 0 /* GicRBase */, 0, 0),
     EFI_ACPI_6_3_GICC_STRUCTURE_INIT(
         1, 1, GET_MPIDR(0, 0, 0, 1), EFI_ACPI_6_3_GIC_ENABLED,
-        T6030_PMU_IRQ_UNKNOWN, 0, 0, 0, 25, 0 /* GicRBase */, 0, 0),
+        T6030_PMU_IRQ, 0, 0, 0, 25, 0 /* GicRBase */, 0, 0),
     EFI_ACPI_6_3_GICC_STRUCTURE_INIT(
         2, 2, GET_MPIDR(0, 0, 0, 2), EFI_ACPI_6_3_GIC_ENABLED,
-        T6030_PMU_IRQ_UNKNOWN, 0, 0, 0, 25, 0 /* GicRBase */, 0, 0),
+        T6030_PMU_IRQ, 0, 0, 0, 25, 0 /* GicRBase */, 0, 0),
     EFI_ACPI_6_3_GICC_STRUCTURE_INIT(
         3, 3, GET_MPIDR(0, 0, 0, 3), EFI_ACPI_6_3_GIC_ENABLED,
-        T6030_PMU_IRQ_UNKNOWN, 0, 0, 0, 25, 0 /* GicRBase */, 0, 0),
+        T6030_PMU_IRQ, 0, 0, 0, 25, 0 /* GicRBase */, 0, 0),
     EFI_ACPI_6_3_GICC_STRUCTURE_INIT(
         4, 4, GET_MPIDR(0, 0, 0, 4), EFI_ACPI_6_3_GIC_ENABLED,
-        T6030_PMU_IRQ_UNKNOWN, 0, 0, 0, 25, 0 /* GicRBase */, 0, 0),
+        T6030_PMU_IRQ, 0, 0, 0, 25, 0 /* GicRBase */, 0, 0),
     EFI_ACPI_6_3_GICC_STRUCTURE_INIT(
         5, 5, GET_MPIDR(0, 0, 0, 5), EFI_ACPI_6_3_GIC_ENABLED,
-        T6030_PMU_IRQ_UNKNOWN, 0, 0, 0, 25, 0 /* GicRBase */, 0, 0),
+        T6030_PMU_IRQ, 0, 0, 0, 25, 0 /* GicRBase */, 0, 0),
 
     // Remaining Cluster 1 P-cores (cpu7..11)
     EFI_ACPI_6_3_GICC_STRUCTURE_INIT(
         7, 7, GET_MPIDR(0, 1, 1, 1), EFI_ACPI_6_3_GIC_ENABLED,
-        T6030_PMU_IRQ_UNKNOWN, 0, 0, 0, 25, 0 /* GicRBase */, 1, 0),
+        T6030_PMU_IRQ, 0, 0, 0, 25, 0 /* GicRBase */, 1, 0),
     EFI_ACPI_6_3_GICC_STRUCTURE_INIT(
         8, 8, GET_MPIDR(0, 1, 1, 2), EFI_ACPI_6_3_GIC_ENABLED,
-        T6030_PMU_IRQ_UNKNOWN, 0, 0, 0, 25, 0 /* GicRBase */, 1, 0),
+        T6030_PMU_IRQ, 0, 0, 0, 25, 0 /* GicRBase */, 1, 0),
     EFI_ACPI_6_3_GICC_STRUCTURE_INIT(
         9, 9, GET_MPIDR(0, 1, 1, 3), EFI_ACPI_6_3_GIC_ENABLED,
-        T6030_PMU_IRQ_UNKNOWN, 0, 0, 0, 25, 0 /* GicRBase */, 1, 0),
+        T6030_PMU_IRQ, 0, 0, 0, 25, 0 /* GicRBase */, 1, 0),
     EFI_ACPI_6_3_GICC_STRUCTURE_INIT(
         10, 10, GET_MPIDR(0, 1, 1, 4), EFI_ACPI_6_3_GIC_ENABLED,
-        T6030_PMU_IRQ_UNKNOWN, 0, 0, 0, 25, 0 /* GicRBase */, 1, 0),
+        T6030_PMU_IRQ, 0, 0, 0, 25, 0 /* GicRBase */, 1, 0),
     EFI_ACPI_6_3_GICC_STRUCTURE_INIT(
         11, 11, GET_MPIDR(0, 1, 1, 5), EFI_ACPI_6_3_GIC_ENABLED,
-        T6030_PMU_IRQ_UNKNOWN, 0, 0, 0, 25, 0 /* GicRBase */, 1, 0),
+        T6030_PMU_IRQ, 0, 0, 0, 25, 0 /* GicRBase */, 1, 0),
   },
   EFI_ACPI_6_0_GIC_DISTRIBUTOR_INIT (0, T6030_GICD_CARRIER_BASE, 0, 3),
   MADT_GICR_INIT ()
