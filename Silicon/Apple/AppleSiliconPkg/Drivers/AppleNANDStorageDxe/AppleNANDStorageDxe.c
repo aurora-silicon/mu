@@ -749,6 +749,17 @@ AscMailboxWritePair (
 }
 
 STATIC VOID
+AscMailboxWrite32 (
+  IN VOID   *Opaque,
+  IN UINT32 Offset,
+  IN UINT32 Value
+  )
+{
+  APPLE_ANS_DEVICE  *Device = Opaque;
+  MmioWrite32 (Device->MailboxBase + Offset, Value);
+}
+
+STATIC VOID
 DmaBarrier (
   IN VOID *Opaque
   )
@@ -3583,6 +3594,7 @@ AppleNANDStorageDxeInitialize (
     .cpu_read32         = AscCpuRead32,
     .cpu_write32        = AscCpuWrite32,
     .mailbox_read32     = AscMailboxRead32,
+    .mailbox_write32    = AscMailboxWrite32,
     .mailbox_read64     = AscMailboxRead64,
     .mailbox_write64    = AscMailboxWrite64,
     .mailbox_read_pair  = AscMailboxReadPair,
@@ -3894,6 +3906,17 @@ AppleNANDStorageDxeInitialize (
   Device->Rtkit.boot_mode = Device->InheritedCoprocessor
                                 ? NTASI_RTKIT_BOOT_MODE_WAKE
                                 : NTASI_RTKIT_BOOT_MODE_COLD;
+  //
+  // T8142 (selected at runtime from the ADT; the J813 DSC defines no
+  // SILICON_PLATFORM): the previous owner may have idled ANS (I2A disabled) or powered it
+  // off; aura re-enables I2A before every start and its cold start sends INIT.
+  // A WAKE of iBoot's session finds I2A already enabled, so this is a no-op
+  // there.
+  //
+  if (Device->NvmeHw == &ntasi_ans_hw_t8142) {
+    Device->Rtkit.enable_i2a         = true;
+    Device->Rtkit.cold_init_fallback = true;
+  }
 
 #if !defined (APPLE_ANS_QEMU_TEST)
   if (!Device->InheritedCoprocessor) {
@@ -3945,6 +3968,18 @@ AppleNANDStorageDxeInitialize (
   AnsCheckpoint (0x290);
   ANS_DEBUG ((DEBUG_INFO, "AppleANS: stage \"%a\" (bounded at %u polls per wait)\n", Stage, (UINT32)APPLE_ANS_POLL_LIMIT));
   Result = ntasi_rtkit_runtime_boot (&Device->Rtkit);
+  ANS_DEBUG ((
+    (Result != 0) ? DEBUG_ERROR : DEBUG_INFO,
+    "AppleANS: rtkit-boot %a: result=%d I2A %a (control 0x%08x) stale-drained=%u HELLO %a CPU_CONTROL=0x%08x CPU_STATUS=0x%08x\n",
+    Device->InheritedCoprocessor ? "WAKE" : "COLD",
+    Result,
+    Device->Rtkit.i2a_enabled ? "enabled" : "untouched",
+    AscMailboxRead32 (Device, Device->Asc.hw->i2a_control),
+    Device->Rtkit.stale_drained,
+    Device->Rtkit.cold_hello_after_init ? "after INIT" : "unprompted-or-wake",
+    AscCpuRead32 (Device, NTASI_ASC_CPU_CONTROL),
+    AscCpuRead32 (Device, 0x48)
+    ));
   if (Result != 0) {
     ANS_DEBUG ((DEBUG_ERROR, "AppleANS: stage \"%a\" failed: %d\n", Stage, Result));
     Status = EFI_DEVICE_ERROR;
