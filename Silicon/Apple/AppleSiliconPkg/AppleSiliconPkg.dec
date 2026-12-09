@@ -101,6 +101,20 @@
   # AppleNvme can take its explicit warm-adoption path. Only internal-storage
   # boot builds may enable this together with DXE bring-up and Block I/O.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPreserveForOs|FALSE|BOOLEAN|0x00004722
+  # TRUE lets the published Block I/O write inside partitions of GPT type EFI
+  # System Partition, and in the FAT32 data partition that
+  # PcdAppleAnsFat32DataWriteVolumeLabel names; every other LBA is always
+  # write-protected. FALSE makes the Block I/O read-only for the whole
+  # internal disk, whatever that label is.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsAllowEspWrite|TRUE|BOOLEAN|0x0000473C
+  # FALSE closes every SART entry at ExitBootServices, iBoot's included. TRUE
+  # closes only the grants Mu added and leaves iBoot's armed, for an OS driver
+  # that restarts the ANS firmware cold: on J704 that firmware runs from DRAM
+  # behind an iBoot SART entry. Every range iBoot granted must be outside the
+  # UEFI memory map, or free RAM that Mu then reserves. If a range is over
+  # memory in use, runtime services and ACPI NVS included, Mu closes every
+  # entry as with FALSE. Ignored when PcdAppleAnsPreserveForOs is TRUE.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsKeepIbootSart|FALSE|BOOLEAN|0x0000473D
   # Also allow ESP-range writes to one Microsoft Basic Data partition: one of
   # at most 1 GiB whose first sector is a FAT32 boot sector with this volume
   # label (BS_VolLab, compared space-padded to 11 bytes). Empty (default)

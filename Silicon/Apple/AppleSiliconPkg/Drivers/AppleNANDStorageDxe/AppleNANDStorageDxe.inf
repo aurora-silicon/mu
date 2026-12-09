@@ -81,6 +81,8 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPublishBlockIo    ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPerformDxeBringUp ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPreserveForOs     ## CONSUMES
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsAllowEspWrite     ## CONSUMES
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsKeepIbootSart     ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsFat32DataWriteVolumeLabel ## CONSUMES
   # Hardware-confirmed expectations for the four pmgr_east power-state words.
   # Consumed ONLY as a corroboration check against the live-ADT resolution in
