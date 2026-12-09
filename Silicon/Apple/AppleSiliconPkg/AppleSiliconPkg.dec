@@ -28,6 +28,9 @@
   # preboot handoff record for Windows AppleMtpHid.sys.
   gAppleMtpConsoleControlProtocolGuid = { 0x4b91d8e6, 0x3c52, 0x4a7f, { 0x81, 0x2d, 0x6e, 0x90, 0x4a, 0x1c, 0x7b, 0x3e } }
 
+  # Persistent non-volatile UEFI variable synchronization backed by the GPT ESP.
+  gAppleEspNvramProtocolGuid = { 0x9c4e7b21, 0x6f18, 0x4b93, { 0xa5, 0x3d, 0x22, 0x80, 0x4f, 0xc1, 0x9e, 0x67 } }
+
 [PcdsFixedAtBuild.common]
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier|0|UINT32|0x0000389e
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUartBase|0|UINT64|0x00003900

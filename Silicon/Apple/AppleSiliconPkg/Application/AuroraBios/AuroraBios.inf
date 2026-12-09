@@ -60,6 +60,7 @@
   gEfiGlobalVariableGuid
 
 [Protocols]
+  gAppleEspNvramProtocolGuid
   gAppleMtpConsoleControlProtocolGuid
   gEfiAbsolutePointerProtocolGuid
   gEfiBlockIoProtocolGuid

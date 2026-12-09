@@ -628,8 +628,9 @@
   EmbeddedPkg/MetronomeDxe/MetronomeDxe.inf
   AppleSiliconPkg/Drivers/AppleDartIoMmuDxe/AppleDartIoMmuDxe.inf
 
-  # Fake Variable Services
+  # Variable Services + ESP-backed non-volatile persistence
   MdeModulePkg/Universal/Variable/RuntimeDxe/VariableRuntimeDxe.inf
+  AppleSiliconPkg/Drivers/AppleEspNvramDxe/AppleEspNvramDxe.inf
 
   # Security Stub
   MdeModulePkg/Universal/SecurityStubDxe/SecurityStubDxe.inf {

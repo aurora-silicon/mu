@@ -33,6 +33,7 @@
 #include <Library/UefiLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
 #include <Protocol/AbsolutePointer.h>
+#include <Protocol/AppleEspNvram.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/LoadedImage.h>
@@ -384,6 +385,15 @@ SaveBiosConfig (
     EspSt
     ));
   CommitBootOrderVariable (Host);
+  {
+    APPLE_ESP_NVRAM_PROTOCOL  *EspNvram = NULL;
+    if (!EFI_ERROR (gBS->LocateProtocol (&gAppleEspNvramProtocolGuid, NULL, (VOID **)&EspNvram)) &&
+        (EspNvram != NULL) &&
+        (EspNvram->Flush != NULL))
+    {
+      (VOID)EspNvram->Flush (EspNvram, NULL);
+    }
+  }
   CopyMem (&Host->State.SavedConfig, &Host->State.Config, sizeof (AURORA_BIOS_CONFIG));
 }
 

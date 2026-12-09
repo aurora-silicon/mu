@@ -22,6 +22,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <IndustryStandard/Acpi.h>
 #include <Protocol/AcpiSystemDescriptionTable.h>
 #include <Protocol/AcpiTable.h>
+#include <Protocol/AppleEspNvram.h>
 #include <Protocol/AppleMtpConsoleControl.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/FirmwareVolume2.h>
@@ -1017,6 +1018,53 @@ AddAppleMtpKeyboardToConIn (
     ));
 }
 
+STATIC
+VOID
+AuroraConnectBlockIoForEsp (
+  VOID
+  );
+
+STATIC
+VOID
+AuroraLoadPersistentNvramFromEsp (
+  VOID
+  )
+{
+  APPLE_ESP_NVRAM_PROTOCOL  *EspNvram = NULL;
+  UINTN                     Restored  = 0;
+  EFI_STATUS                Status;
+
+  AuroraConnectBlockIoForEsp ();
+  Status = gBS->LocateProtocol (&gAppleEspNvramProtocolGuid, NULL, (VOID **)&EspNvram);
+  if (!EFI_ERROR (Status) && (EspNvram != NULL) && (EspNvram->Load != NULL)) {
+    Status = EspNvram->Load (EspNvram, &Restored);
+    DEBUG ((
+      DEBUG_INFO,
+      "%a: ESP NVRAM load status=%r restored=%u\n",
+      __FUNCTION__,
+      Status,
+      (UINT32)Restored
+      ));
+  }
+}
+
+STATIC
+VOID
+AuroraFlushPersistentNvramToEsp (
+  VOID
+  )
+{
+  APPLE_ESP_NVRAM_PROTOCOL  *EspNvram = NULL;
+  BOOLEAN                   Wrote     = FALSE;
+
+  if (!EFI_ERROR (gBS->LocateProtocol (&gAppleEspNvramProtocolGuid, NULL, (VOID **)&EspNvram)) &&
+      (EspNvram != NULL) &&
+      (EspNvram->Flush != NULL))
+  {
+    (VOID)EspNvram->Flush (EspNvram, &Wrote);
+  }
+}
+
 EFI_HANDLE
 EFIAPI
 DeviceBootManagerBeforeConsole (
@@ -1025,6 +1073,8 @@ DeviceBootManagerBeforeConsole (
   )
 {
   EFI_TIME  RtcNow;
+
+  AuroraLoadPersistentNvramFromEsp ();
 
   if ((gRT != NULL) && !EFI_ERROR (gRT->GetTime (&RtcNow, NULL))) {
     DEBUG ((
@@ -1122,6 +1172,8 @@ RebootToFrontPage (
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "Unable to set OsIndications\n"));
   }
+
+  AuroraFlushPersistentNvramToEsp ();
 
   DEBUG ((DEBUG_INFO, "%a Resetting system.\n", __FUNCTION__));
   gRT->ResetSystem (EfiResetWarm, EFI_SUCCESS, 0, NULL);
