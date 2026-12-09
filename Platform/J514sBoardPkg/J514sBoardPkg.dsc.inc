@@ -13,10 +13,17 @@
 
   #
   # 2 MiB MTP carveout at DRAM + 4 GiB (T6030 MemoryInitPeiLib reserves it only
-  # when this is non-zero), and the ANS write scan's small FAT32 data partition.
+  # when this is non-zero).
   #
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase|0x10100000000
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsAllowSmallFat32DataWrites|TRUE
+
+  #
+  # Windows' boot partition on J514s is the 512 MiB FAT32 volume WINESP that
+  # the install kit creates with diskutil: Basic Data type, empty GPT name
+  # (J514s boot log, ReadyToBoot GPT HD(5)). bootmgr writes to it through the
+  # firmware's Block I/O. Only that label is admitted next to the ESPs.
+  #
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsFat32DataWriteVolumeLabel|"WINESP"
 
   #
   # 851 is /arm-io/ans interrupts[4] (< 1020, identity-mapped; no CSRT alias needed).

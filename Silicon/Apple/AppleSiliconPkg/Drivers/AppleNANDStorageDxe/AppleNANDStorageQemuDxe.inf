@@ -64,7 +64,7 @@
 [Pcd]
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPublishBlockIo    ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPreserveForOs     ## CONSUMES
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsAllowSmallFat32DataWrites ## CONSUMES
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsFat32DataWriteVolumeLabel ## CONSUMES
 
 [Depex]
   TRUE

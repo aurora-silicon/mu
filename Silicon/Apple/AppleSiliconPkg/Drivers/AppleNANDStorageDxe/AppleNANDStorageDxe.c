@@ -1531,6 +1531,103 @@ AnsLbaRangeInEsp (
   return FALSE;
 }
 
+
+#define ANS_FAT_LABEL_LEN  11u
+
+/**
+  TRUE when Buffer[0..Length) has CRC32 Expected.
+**/
+STATIC
+BOOLEAN
+AnsCrc32Matches (
+  IN CONST VOID  *Buffer,
+  IN UINTN       Length,
+  IN UINT32      Expected
+  )
+{
+  UINT32  Crc = 0;
+
+  return (BOOLEAN)(!EFI_ERROR (gBS->CalculateCrc32 ((VOID *)Buffer, Length, &Crc)) && (Crc == Expected));
+}
+
+/**
+  TRUE when the GPT header's own CRC32 (over HeaderSize bytes, the CRC field
+  taken as zero) matches. The caller checked HeaderSize against the block.
+**/
+STATIC
+BOOLEAN
+AnsGptHeaderCrcValid (
+  IN EFI_PARTITION_TABLE_HEADER  *Hdr
+  )
+{
+  UINT32   Stored = Hdr->Header.CRC32;
+  BOOLEAN  Valid;
+
+  Hdr->Header.CRC32 = 0;
+  Valid             = AnsCrc32Matches (Hdr, Hdr->Header.HeaderSize, Stored);
+  Hdr->Header.CRC32 = Stored;
+  return Valid;
+}
+
+/**
+  The board's FAT32 data-partition volume label, space-padded to 11 bytes as
+  BS_VolLab holds it. FALSE (no data partition is writable) when
+  PcdAppleAnsFat32DataWriteVolumeLabel is empty or longer than 11 bytes.
+**/
+STATIC
+BOOLEAN
+AnsFat32DataWriteLabel (
+  OUT CHAR8  Label[ANS_FAT_LABEL_LEN]
+  )
+{
+  CONST CHAR8  *Pcd = (CONST CHAR8 *)PcdGetPtr (PcdAppleAnsFat32DataWriteVolumeLabel);
+  UINTN        Len;
+
+  SetMem (Label, ANS_FAT_LABEL_LEN, ' ');
+  if (Pcd == NULL) {
+    return FALSE;
+  }
+
+  Len = AsciiStrnLenS (Pcd, ANS_FAT_LABEL_LEN + 1u);
+  if ((Len == 0u) || (Len > ANS_FAT_LABEL_LEN)) {
+    return FALSE;
+  }
+
+  CopyMem (Label, Pcd, Len);
+  return TRUE;
+}
+
+/**
+  TRUE when entry Index's LBA range shares a block with any other in-use entry
+  (nonzero type GUID) of the array.
+**/
+STATIC
+BOOLEAN
+AnsGptEntryOverlapsAnother (
+  IN CONST UINT8  *EntryBuf,
+  IN UINT32       EntrySize,
+  IN UINT32       NumEntries,
+  IN UINTN        Index
+  )
+{
+  CONST EFI_PARTITION_ENTRY  *Entry = (CONST EFI_PARTITION_ENTRY *)(EntryBuf + Index * EntrySize);
+  UINTN                      Other;
+
+  for (Other = 0; Other < NumEntries; Other++) {
+    CONST EFI_PARTITION_ENTRY  *Peer = (CONST EFI_PARTITION_ENTRY *)(EntryBuf + Other * EntrySize);
+
+    if ((Other == Index) || IsZeroGuid (&Peer->PartitionTypeGUID)) {
+      continue;
+    }
+
+    if ((Peer->StartingLBA <= Entry->EndingLBA) && (Entry->StartingLBA <= Peer->EndingLBA)) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
 STATIC VOID
 AnsScanEspWriteRanges (
   IN OUT APPLE_ANS_DEVICE  *Device
@@ -1571,7 +1668,10 @@ AnsScanEspWriteRanges (
       (Hdr->PartitionEntryLBA < 2ULL) ||
       (Hdr->FirstUsableLBA < 2ULL) ||
       (Hdr->FirstUsableLBA > Hdr->LastUsableLBA) ||
-      (Hdr->LastUsableLBA >= BlockCount))
+      (Hdr->LastUsableLBA >= BlockCount) ||
+      (Hdr->Header.HeaderSize < sizeof (EFI_PARTITION_TABLE_HEADER)) ||
+      (Hdr->Header.HeaderSize > BlockSize) ||
+      !AnsGptHeaderCrcValid (Hdr))
   {
     FreePool (BlockBuf);
     return;
@@ -1592,17 +1692,20 @@ AnsScanEspWriteRanges (
     return;
   }
 
-  if (ntasi_ans_block_read (
-        &Device->BlockDevice,
-        Hdr->PartitionEntryLBA,
-        EntryBlocks,
-        EntryBuf,
-        EntryBlocks * BlockSize
-        ) == 0)
+  if ((ntasi_ans_block_read (
+         &Device->BlockDevice,
+         Hdr->PartitionEntryLBA,
+         EntryBlocks,
+         EntryBuf,
+         EntryBlocks * BlockSize
+         ) == 0) &&
+      AnsCrc32Matches (EntryBuf, EntryBytes, Hdr->PartitionEntryArrayCRC32))
   {
     STATIC CONST EFI_GUID  MsBasicDataGuid = {
       0xEBD0A0A2, 0xB9E5, 0x4433, { 0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7 }
     };
+    CHAR8   DataLabel[ANS_FAT_LABEL_LEN];
+    BOOLEAN DataWrites  = AnsFat32DataWriteLabel (DataLabel);
     UINT32  NumEntries  = Hdr->NumberOfPartitionEntries;
     UINT32  EntrySize   = Hdr->SizeOfPartitionEntry;
     UINT64  FirstUsable = Hdr->FirstUsableLBA;
@@ -1622,20 +1725,35 @@ AnsScanEspWriteRanges (
 
       AllowWrite = CompareGuid (&Entry->PartitionTypeGUID, &gEfiPartTypeSystemPartGuid);
       if (!AllowWrite &&
-          PcdGetBool (PcdAppleAnsAllowSmallFat32DataWrites) &&
+          DataWrites &&
           CompareGuid (&Entry->PartitionTypeGUID, &MsBasicDataGuid) &&
           (((Entry->EndingLBA - Entry->StartingLBA + 1ULL) * BlockSize) <= SIZE_1GB))
       {
+        //
+        // FAT32 boot sector: 55 AA, BS_FilSysType "FAT32   " at 82 and the
+        // board's volume label in BS_VolLab at 71.
+        //
         if ((ntasi_ans_block_read (&Device->BlockDevice, Entry->StartingLBA, 1ULL, BlockBuf, BlockSize) == 0) &&
             (BlockBuf[510] == 0x55) &&
             (BlockBuf[511] == 0xAA) &&
-            (CompareMem (&BlockBuf[82], "FAT32   ", 8) == 0))
+            (CompareMem (&BlockBuf[82], "FAT32   ", 8) == 0) &&
+            (CompareMem (&BlockBuf[71], DataLabel, ANS_FAT_LABEL_LEN) == 0))
         {
           AllowWrite = TRUE;
         }
       }
 
       if (!AllowWrite) {
+        continue;
+      }
+      if (AnsGptEntryOverlapsAnother (EntryBuf, EntrySize, NumEntries, Index)) {
+        ANS_DEBUG ((
+          DEBUG_WARN,
+          "AppleANS: partition %u LBA [0x%Lx..0x%Lx] overlaps another GPT entry; not writable\n",
+          (UINT32)(Index + 1),
+          (UINT64)Entry->StartingLBA,
+          (UINT64)Entry->EndingLBA
+          ));
         continue;
       }
       if (Device->EspWriteRangeCount < ARRAY_SIZE (Device->EspWriteStartLba)) {
