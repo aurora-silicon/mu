@@ -52,6 +52,7 @@ typedef struct { UINT32 a; UINT16 b, c; UINT8 d[8]; } EFI_GUID;
 #define EFI_ACPI_1_0_FIXED_ACPI_DESCRIPTION_TABLE_SIGNATURE       SIGNATURE_32 ('F', 'A', 'C', 'P')
 #define EFI_ACPI_6_3_SECONDARY_SYSTEM_DESCRIPTION_TABLE_SIGNATURE SIGNATURE_32 ('S', 'S', 'D', 'T')
 #define OFFSET_OF(t, m)            offsetof (t, m)
+#define ARRAY_SIZE(a)              (sizeof (a) / sizeof ((a)[0]))
 #define CompareMem(a, b, n)        memcmp ((a), (b), (n))
 #define CopyMem(d, s, n)           memcpy ((d), (s), (n))
 
@@ -73,7 +74,12 @@ extern BOOLEAN  HostPcd_PcdAppleJ813UnifiedDisplay;
 extern BOOLEAN  HostPcd_PcdAppleN1BusHandoff;
 extern BOOLEAN  HostPcd_PcdAppleJ813GpuLocalPool;
 extern BOOLEAN  HostPcd_PcdAppleJ516cUnifiedDisplay;
+extern BOOLEAN  HostPcd_PcdAppleUsbDisabledAcpiPolicy;
+extern BOOLEAN  HostPcd_PcdAppleCpuFreqAcpiPolicy;
+extern BOOLEAN  HostPcd_PcdAppleMtpAcpiPolicy;
+extern UINT32   HostPcd_PcdAppleSocIdentifier;
 #define FixedPcdGetBool(x)  (HostPcd_##x)
+#define FixedPcdGet32(x)    (HostPcd_##x)
 #define STATIC_ASSERT(x, m) _Static_assert (x, m)
 
 /* HobLib's GUID-HOB walk, over the HOB list the host loads (hobs=FILE). */

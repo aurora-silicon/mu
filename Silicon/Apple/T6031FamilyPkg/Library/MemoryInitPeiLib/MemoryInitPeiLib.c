@@ -602,7 +602,7 @@ EFI_STATUS EFIAPI MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 U
     BOOLEAN    ReserveMtp  = TRUE;
 
     if (ChosenNode != NULL) {
-      size_t      PropLen  = 0;
+      UINTN      PropLen  = 0;
       CONST VOID  *PropPtr = dt_node_prop (ChosenNode, "aura,windows-mtp-disabled", &PropLen);
 
       if (PropPtr != NULL) {

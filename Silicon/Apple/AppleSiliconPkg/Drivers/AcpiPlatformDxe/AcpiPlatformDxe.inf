@@ -87,6 +87,9 @@
   # this unit actually has.
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount                       ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ516cUnifiedDisplay        ## CONSUMES
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsbDisabledAcpiPolicy      ## CONSUMES
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleCpuFreqAcpiPolicy          ## CONSUMES
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpAcpiPolicy              ## CONSUMES
 
 [Pcd]
   gAppleSiliconPkgTokenSpaceGuid.PcdDeviceAcpiTableStorageFile    ## CONSUMES

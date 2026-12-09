@@ -36,8 +36,6 @@
 
 
 #include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
 
 
 
@@ -45,30 +43,30 @@ EFI_STATUS EFIAPI AppleDTLibInitialize(VOID) {
     return EFI_SUCCESS;
 }
 
-static void get_cells(uint64_t *dst, const uint32_t **src, int cells)
+static void get_cells(UINT64 *dst, const UINT32 **src, int cells)
 {
     *dst = 0;
     for (int i = 0; i < cells; i++)
-        *dst |= ((uint64_t) * ((*src)++)) << (32 * i);
+        *dst |= ((UINT64) * ((*src)++)) << (32 * i);
 }
 
-int dt_check(void *mem, size_t size, size_t *offp)
+int dt_check(void *mem, UINTN size, UINTN *offp)
 {
     if(size < sizeof(dt_node_t)) return -1;
     dt_node_t *node = mem;
-    size_t off = sizeof(dt_node_t);
-    for(size_t i = 0, max = node->nprop; i < max; ++i)
+    UINTN off = sizeof(dt_node_t);
+    for(UINTN i = 0, max = node->nprop; i < max; ++i)
     {
         if(size < off + sizeof(dt_prop_t)) return -1;
-        dt_prop_t *prop = (dt_prop_t*)((uintptr_t)mem + off);
-        size_t l = prop->len & 0xffffff;
+        dt_prop_t *prop = (dt_prop_t*)((UINTN)mem + off);
+        UINTN l = prop->len & 0xffffff;
         off += sizeof(dt_prop_t) + ((l + 0x3) & ~0x3);
         if(size < off) return -1;
     }
-    for(size_t i = 0, max = node->nchld; i < max; ++i)
+    for(UINTN i = 0, max = node->nchld; i < max; ++i)
     {
-        size_t add = 0;
-        int r = dt_check((void*)((uintptr_t)mem + off), size - off, &add);
+        UINTN add = 0;
+        int r = dt_check((void*)((UINTN)mem + off), size - off, &add);
         if(r != 0) return r;
         off += add;
     }
@@ -76,7 +74,7 @@ int dt_check(void *mem, size_t size, size_t *offp)
     return 0;
 }
 
-int dt_parse(dt_node_t *node, int depth, size_t *offp, int (*cb_node)(void*, dt_node_t*, int), void *cbn_arg, int (*cb_prop)(void*, dt_node_t*, int, const char*, void*, size_t), void *cbp_arg)
+int dt_parse(dt_node_t *node, int depth, UINTN *offp, int (*cb_node)(void*, dt_node_t*, int), void *cbn_arg, int (*cb_prop)(void*, dt_node_t*, int, const char*, void*, UINTN), void *cbp_arg)
 {
     //
     // A NULL node is normal, not a programming error: m1n1's hypervisor strips
@@ -98,11 +96,11 @@ int dt_parse(dt_node_t *node, int depth, size_t *offp, int (*cb_node)(void*, dt_
     }
     if(depth >= 0 || cb_prop)
     {
-        size_t off = sizeof(dt_node_t);
-        for(size_t i = 0, max = node->nprop; i < max; ++i)
+        UINTN off = sizeof(dt_node_t);
+        for(UINTN i = 0, max = node->nprop; i < max; ++i)
         {
-            dt_prop_t *prop = (dt_prop_t*)((uintptr_t)node + off);
-            size_t l = prop->len & 0xffffff;
+            dt_prop_t *prop = (dt_prop_t*)((UINTN)node + off);
+            UINTN l = prop->len & 0xffffff;
             off += sizeof(dt_prop_t) + ((l + 0x3) & ~0x3);
             if(cb_prop)
             {
@@ -112,10 +110,10 @@ int dt_parse(dt_node_t *node, int depth, size_t *offp, int (*cb_node)(void*, dt_
         }
         if(depth >= 0)
         {
-            for(size_t i = 0, max = node->nchld; i < max; ++i)
+            for(UINTN i = 0, max = node->nchld; i < max; ++i)
             {
-                size_t add = 0;
-                int r = dt_parse((dt_node_t*)((uintptr_t)node + off), depth + 1, &add, cb_node, cbn_arg, cb_prop, cbp_arg);
+                UINTN add = 0;
+                int r = dt_parse((dt_node_t*)((UINTN)node + off), depth + 1, &add, cb_node, cbn_arg, cb_prop, cbp_arg);
                 if(r != 0) return r;
                 off += add;
             }
@@ -132,7 +130,7 @@ typedef struct
     int matchdepth;
 } dt_find_cb_t;
 
-static int dt_find_cb(void *a, dt_node_t *node, int depth, const char *key, void *val, size_t len)
+static int dt_find_cb(void *a, dt_node_t *node, int depth, const char *key, void *val, UINTN len)
 {
     dt_find_cb_t *arg = a;
     if(AsciiStrCmp(key, "name") != 0)
@@ -162,7 +160,7 @@ static int dt_find_cb(void *a, dt_node_t *node, int depth, const char *key, void
         const char *end = AsciiStrStr(name, "/");
         if(end) // Handle non-leaf segment
         {
-            size_t size = end - name;
+            UINTN size = end - name;
             if(AsciiStrnCmp(name, val, size) == 0 && size + 1 == len && ((const char*)val)[size] == '\0')
             {
                 arg->name = end;
@@ -192,10 +190,10 @@ typedef struct
 {
     const char *key;
     void *val;
-    size_t len;
+    UINTN len;
 } dt_prop_cb_t;
 
-static int dt_prop_cb(void *a, dt_node_t *node, int depth, const char *key, void *val, size_t len)
+static int dt_prop_cb(void *a, dt_node_t *node, int depth, const char *key, void *val, UINTN len)
 {
     dt_prop_cb_t *arg = a;
     if(AsciiStrnCmp(arg->key, key, DT_KEY_LEN) == 0)
@@ -207,7 +205,7 @@ static int dt_prop_cb(void *a, dt_node_t *node, int depth, const char *key, void
     return 0;
 }
 
-void* dt_prop(dt_node_t *node, const char *key, size_t *lenp)
+void* dt_prop(dt_node_t *node, const char *key, UINTN *lenp)
 {
     dt_prop_cb_t arg = { key, NULL, 0 };
     dt_parse(node, -1, NULL, NULL, NULL, &dt_prop_cb, &arg);
@@ -220,37 +218,37 @@ typedef struct
 {
     const char *name;
     const char *prop;
-    size_t size;
+    UINTN size;
 } dt_arg_t;
 
 
 // ========== Legacy/Compat ==========
 
-int dt_check_32(void *mem, uint32_t size, uint32_t *offp) __asm__("_dt_check$32");
-int dt_parse_32(dt_node_t *node, int depth, uint32_t *offp, int (*cb_node)(void*, dt_node_t*, int), void *cbn_arg, int (*cb_prop)(void*, dt_node_t*, int, const char*, void*, uint32_t), void *cbp_arg) __asm__("_dt_parse$32");
-void* dt_prop_32(dt_node_t *node, const char *key, uint32_t *lenp) __asm__("_dt_prop$32");
+int dt_check_32(void *mem, UINT32 size, UINT32 *offp) __asm__("_dt_check$32");
+int dt_parse_32(dt_node_t *node, int depth, UINT32 *offp, int (*cb_node)(void*, dt_node_t*, int), void *cbn_arg, int (*cb_prop)(void*, dt_node_t*, int, const char*, void*, UINT32), void *cbp_arg) __asm__("_dt_parse$32");
+void* dt_prop_32(dt_node_t *node, const char *key, UINT32 *lenp) __asm__("_dt_prop$32");
 
-int dt_check_32(void *mem, uint32_t size, uint32_t *offp)
+int dt_check_32(void *mem, UINT32 size, UINT32 *offp)
 {
-    size_t off = 0;
+    UINTN off = 0;
     int r = dt_check(mem, size, &off);
-    if(offp) *offp = (uint32_t)off;
+    if(offp) *offp = (UINT32)off;
     return r;
 }
 
 typedef struct
 {
-    int (*cb)(void *a, dt_node_t *node, int depth, const char *key, void *val, uint32_t len);
+    int (*cb)(void *a, dt_node_t *node, int depth, const char *key, void *val, UINT32 len);
     void *arg;
 } dt_parse_32_cbp_t;
 
-static int dt_parse_32_cbp(void *a, dt_node_t *node, int depth, const char *key, void *val, size_t len)
+static int dt_parse_32_cbp(void *a, dt_node_t *node, int depth, const char *key, void *val, UINTN len)
 {
     dt_parse_32_cbp_t *args = a;
-    return args->cb(args->arg, node, depth, key, val, (uint32_t)len);
+    return args->cb(args->arg, node, depth, key, val, (UINT32)len);
 }
 
-int dt_parse_32(dt_node_t *node, int depth, uint32_t *offp, int (*cb_node)(void*, dt_node_t*, int), void *cbn_arg, int (*cb_prop)(void*, dt_node_t*, int, const char*, void*, uint32_t), void *cbp_arg)
+int dt_parse_32(dt_node_t *node, int depth, UINT32 *offp, int (*cb_node)(void*, dt_node_t*, int), void *cbn_arg, int (*cb_prop)(void*, dt_node_t*, int, const char*, void*, UINT32), void *cbp_arg)
 {
     //
     // A NULL node is normal, not a programming error: m1n1's hypervisor strips
@@ -270,24 +268,24 @@ int dt_parse_32(dt_node_t *node, int depth, uint32_t *offp, int (*cb_node)(void*
         .cb  = cb_prop,
         .arg = cbp_arg,
     };
-    int (*cb_prop_32)(void*, dt_node_t*, int, const char*, void*, size_t) = dt_parse_32_cbp;
+    int (*cb_prop_32)(void*, dt_node_t*, int, const char*, void*, UINTN) = dt_parse_32_cbp;
     cbp_arg = &cbp_arg_32;
     if(!cb_prop)
     {
         cb_prop_32 = NULL;
         cbp_arg = NULL;
     }
-    size_t off = 0;
+    UINTN off = 0;
     int r = dt_parse(node, depth, &off, cb_node, cbn_arg, cb_prop_32, cbp_arg);
-    if(offp) *offp = (uint32_t)off;
+    if(offp) *offp = (UINT32)off;
     return r;
 }
 
-void* dt_prop_32(dt_node_t *node, const char *key, uint32_t *lenp)
+void* dt_prop_32(dt_node_t *node, const char *key, UINT32 *lenp)
 {
-    size_t len = 0;
+    UINTN len = 0;
     void *val = dt_prop(node, key, &len);
-    if(lenp) *lenp = (uint32_t)len;
+    if(lenp) *lenp = (UINT32)len;
     return val;
 }
 
@@ -370,7 +368,7 @@ dt_node_t* dt_get(const char *name)
     return dt_node((dt_node_t*)FixedPcdGet64(PcdAdtPointer), name);
 }
 
-void* dt_node_prop(dt_node_t *node, const char *prop, size_t *size)
+void* dt_node_prop(dt_node_t *node, const char *prop, UINTN *size)
 {
     void *val = dt_prop(node, prop, size);
     if(!val)
@@ -380,15 +378,15 @@ void* dt_node_prop(dt_node_t *node, const char *prop, size_t *size)
     return val;
 }
 
-void* dt_get_prop(const char *device, const char *prop, size_t *size)
+void* dt_get_prop(const char *device, const char *prop, UINTN *size)
 {
     return dt_node_prop(dt_get(device), prop, size);
 }
 
-uint32_t dt_node_u32(dt_node_t *node, const char *prop, uint32_t idx)
+UINT32 dt_node_u32(dt_node_t *node, const char *prop, UINT32 idx)
 {
-    size_t len = 0;
-    uint32_t *val = dt_node_prop(node, prop, &len);
+    UINTN len = 0;
+    UINT32 *val = dt_node_prop(node, prop, &len);
     //
     // val is NULL for a missing node or a missing property. Returning 0 keeps
     // the old behaviour for present-but-short properties while making the
@@ -404,15 +402,15 @@ uint32_t dt_node_u32(dt_node_t *node, const char *prop, uint32_t idx)
     return val[idx];
 }
 
-uint32_t dt_get_u32(const char *device, const char *prop, uint32_t idx)
+UINT32 dt_get_u32(const char *device, const char *prop, UINT32 idx)
 {
     return dt_node_u32(dt_get(device), prop, idx);
 }
 
-uint64_t dt_node_u64(dt_node_t *node, const char *prop, uint32_t idx)
+UINT64 dt_node_u64(dt_node_t *node, const char *prop, UINT32 idx)
 {
-    size_t len = 0;
-    uint64_t *val = dt_node_prop(node, prop, &len);
+    UINTN len = 0;
+    UINT64 *val = dt_node_prop(node, prop, &len);
     //
     // val is NULL for a missing node or a missing property. Returning 0 keeps
     // the old behaviour for present-but-short properties while making the
@@ -428,22 +426,22 @@ uint64_t dt_node_u64(dt_node_t *node, const char *prop, uint32_t idx)
     return val[idx];
 }
 
-uint64_t dt_get_u64(const char *device, const char *prop, uint32_t idx)
+UINT64 dt_get_u64(const char *device, const char *prop, UINT32 idx)
 {
     return dt_node_u64(dt_get(device), prop, idx);
 }
 
-void* dt_get_prop_32(const char *device, const char *prop, uint32_t *size) __asm__("_dt_get_prop$32");
-void* dt_get_prop_32(const char *device, const char *prop, uint32_t *size)
+void* dt_get_prop_32(const char *device, const char *prop, UINT32 *size) __asm__("_dt_get_prop$32");
+void* dt_get_prop_32(const char *device, const char *prop, UINT32 *size)
 {
-    size_t len = 0;
+    UINTN len = 0;
     void *val = dt_get_prop(device, prop, &len);
-    if(size) *size = (uint32_t)len;
+    if(size) *size = (UINT32)len;
     return val;
 }
 
 //borrowed from m1n1
-int dt_node_reg(dt_node_t *node, uint32_t idx, uint64_t *paddr, uint64_t *psize)
+int dt_node_reg(dt_node_t *node, UINT32 idx, UINT64 *paddr, UINT64 *psize)
 {
     //
     // Callers pass the result of dt_get() straight in; a stripped node arrives
@@ -457,8 +455,8 @@ int dt_node_reg(dt_node_t *node, uint32_t idx, uint64_t *paddr, uint64_t *psize)
     dt_node_t *parent = dt_node_parent(node);
     dt_node_t *cur = node;
 
-    uint32_t a_cells = dt_node_u32(parent, "#address-cells", 0);
-    uint32_t s_cells = dt_node_u32(parent, "#size-cells", 0);
+    UINT32 a_cells = dt_node_u32(parent, "#address-cells", 0);
+    UINT32 s_cells = dt_node_u32(parent, "#size-cells", 0);
 
     if (a_cells < 1 || a_cells > 2 || s_cells > 2)
     {
@@ -466,8 +464,8 @@ int dt_node_reg(dt_node_t *node, uint32_t idx, uint64_t *paddr, uint64_t *psize)
         return 1;
     }
 
-    size_t reg_len = 0;
-    const uint32_t *reg = dt_node_prop(node, "reg", &reg_len);
+    UINTN reg_len = 0;
+    const UINT32 *reg = dt_node_prop(node, "reg", &reg_len);
 
     if (!reg || !reg_len)
     {
@@ -483,7 +481,7 @@ int dt_node_reg(dt_node_t *node, uint32_t idx, uint64_t *paddr, uint64_t *psize)
 
     reg += idx * (a_cells + s_cells);
 
-    uint64_t addr, size = 0;
+    UINT64 addr, size = 0;
     get_cells(&addr, &reg, a_cells);
     get_cells(&size, &reg, s_cells);
 
@@ -504,12 +502,12 @@ int dt_node_reg(dt_node_t *node, uint32_t idx, uint64_t *paddr, uint64_t *psize)
         // showed up 3 times during one AppleNANDStorageDxe boot -- once per
         // dt_node_reg() call, each hitting this exact, expected exit) was
         // just noise, not a diagnostic.
-        size_t ranges_len;
-        const uint32_t *ranges = dt_prop(cur, "ranges", &ranges_len);
+        UINTN ranges_len;
+        const UINT32 *ranges = dt_prop(cur, "ranges", &ranges_len);
         if (!ranges)
             break;
 
-        uint32_t pa_cells = dt_node_u32(parent, "#address-cells", 0);
+        UINT32 pa_cells = dt_node_u32(parent, "#address-cells", 0);
 
         if (pa_cells < 1 || pa_cells > 2 || s_cells > 2)
         {
@@ -521,7 +519,7 @@ int dt_node_reg(dt_node_t *node, uint32_t idx, uint64_t *paddr, uint64_t *psize)
 
         while (range_cnt--)
         {
-            uint64_t c_addr, p_addr, c_size;
+            UINT64 c_addr, p_addr, c_size;
             get_cells(&c_addr, &ranges, a_cells);
             get_cells(&p_addr, &ranges, pa_cells);
             get_cells(&c_size, &ranges, s_cells);

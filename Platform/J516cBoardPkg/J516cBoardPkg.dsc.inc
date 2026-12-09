@@ -31,3 +31,7 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieStBase|0x292280118
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieStSysBase|0x292280560
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieSt1SysBase|0x292280570
+
+  # J516c DSDT (AUSD/X*EN) and MTP SSDT participate in Aura runtime policies.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsbDisabledAcpiPolicy|TRUE
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpAcpiPolicy|TRUE

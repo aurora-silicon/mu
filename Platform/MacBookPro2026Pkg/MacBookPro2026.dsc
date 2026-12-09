@@ -57,7 +57,7 @@
   # J804_WINDOWS_AHCI: D1, the carrier-emulated AHCI disk (J804Windows.h,
   #   the carrier's D1 design): AHC0 in the DSDT, the FD marker block at
   #   0x110, and the Mu AHCI stack (NonDiscoverablePciDeviceDxe,
-  #   SataControllerDxe, AtaAtapiPassThru, AtaBusDxe, J804AhciDxe), which
+  #   SataControllerDxe, AtaAtapiPassThru, AtaBusDxe, CarrierAhciDxe), which
   #   acts only when the launcher's /chosen handshake is present. FALSE = the
   #   M2/M3 image, unchanged.
   # J804_WINDOWS_USB: D4, usb-drd1's xHCI passed through by the carrier
@@ -316,7 +316,7 @@
   MdeModulePkg/Bus/Pci/SataControllerDxe/SataControllerDxe.inf
   MdeModulePkg/Bus/Ata/AtaAtapiPassThru/AtaAtapiPassThru.inf
   MdeModulePkg/Bus/Ata/AtaBusDxe/AtaBusDxe.inf
-  MacBookPro2026Pkg/Drivers/J804AhciDxe/J804AhciDxe.inf
+  AppleSiliconPkg/Drivers/CarrierAhciDxe/CarrierAhciDxe.inf
 !endif
 !if $(J804_WINDOWS_USB) == TRUE
   MacBookPro2026Pkg/AcpiTables/J804Xhc1Ssdt.inf

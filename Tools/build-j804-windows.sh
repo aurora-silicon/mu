@@ -16,7 +16,7 @@
 #   WM6_J804_ANS=TRUE        emit ANS0 (_STA 0xF); the default DSDT has no ANS0
 #   WM6_J804_VUART=TRUE      carrier vUART build (serial lib, COM0, DBG2)
 #   WM6_J804_AHCI=TRUE       D1 carrier AHCI disk build (AHC0, FD marker at
-#                            0x110, Mu AHCI stack, J804AhciDxe)
+#                            0x110, Mu AHCI stack, CarrierAhciDxe)
 #   WM6_J804_USB=TRUE        D4 usb-drd1 xHCI build (needs WM6_J804_AHCI=TRUE):
 #                            the XHC1 SSDT, J804XhciAcpiDxe, FD marker at 0x120
 #   WM6_J804_GPU=TRUE        G0 GPU build (needs WM6_J804_AHCI=TRUE): PrePi

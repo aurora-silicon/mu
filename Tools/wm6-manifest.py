@@ -82,8 +82,10 @@ AHCI_FLAG = 'J804_WINDOWS_AHCI'
 AHCI_FD_MARKER_OFFSET = 0x110
 AHCI_FD_MARKER = b'J804AHC1' + struct.pack('<II', 0xF40000000 >> 12, 990)
 AHCI_FV_DRIVERS = ('NonDiscoverablePciDeviceDxe', 'SataController', 'AtaAtapiPassThruDxe',
-                   'AtaBusDxe', 'J804AhciDxe')
-AHCI_MARKERS = ['J804_WINDOWS_AHCI: BootNext=Boot', 'J804_WINDOWS_AHCI refused']
+                   'AtaBusDxe', 'CarrierAhciDxe')
+# CarrierAhciDxe is shared by the boards and prints "<board>_WINDOWS_AHCI" from a
+# "%a_WINDOWS_AHCI" format string, so the PE carries only the board-free part.
+AHCI_MARKERS = ['_WINDOWS_AHCI: BootNext=Boot', '_WINDOWS_AHCI refused']
 # The D4 USB build (J804_WINDOWS_USB=TRUE): Device (\_SB.XHC1) in its own
 # platform SSDT (OEM table ID J804XHC1), never in the DSDT; the raw contract
 # marker at FD offset 0x120 ("J804USB1", xHCI base >> 12, GSIV; J804Windows.h)

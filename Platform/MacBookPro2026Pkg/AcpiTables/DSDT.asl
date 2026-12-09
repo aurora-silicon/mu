@@ -638,7 +638,7 @@ DefinitionBlock ("", "DSDT", 2, "AURORA", "J804WIN", 1)
         // guest RAM. Only built with J804_WINDOWS_AHCI. _STA is a constant:
         // the launcher must refuse to start an AHCI FD (raw marker at FD
         // offset 0x110) without an attached disk, or Windows would bind
-        // storahci to an ABAR the carrier does not hook. J804AhciDxe uses the
+        // storahci to an ABAR the carrier does not hook. CarrierAhciDxe uses the
         // /chosen handshake to decide the same for UEFI.
         //
         Device (AHC0)

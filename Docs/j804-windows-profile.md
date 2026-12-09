@@ -116,14 +116,16 @@ A `J804_WINDOWS_AHCI=TRUE` build adds:
   have 0xFF there.
 - `NonDiscoverablePciDeviceDxe`, `SataControllerDxe` (AtaAtapiPassThru
   needs its IdeControllerInit protocol), `AtaAtapiPassThru`, `AtaBusDxe` and
-  `J804AhciDxe` in the FV; `PcdAtaSmartEnable` FALSE (the IDENTIFY data
+  `CarrierAhciDxe` in the FV; `PcdAtaSmartEnable` FALSE (the IDENTIFY data
   reports no SMART).
-- `J804AhciDxe` (EL1 on a J804 only) acts only when the launcher wrote
+- `CarrierAhciDxe` (AppleSiliconPkg, shared with the J815 FD; EL1 on a
+  board in its table, here the J804 row) acts only when the launcher wrote
   `/chosen/aura,windows-ahci-v1` (40 bytes, little-endian: u64 ABAR, u64
   ABAR size, u32 GSIV, u32 boot (0 disk, 1 ramdisk), u64 store base, u64
   store top; a 24-byte form without the store range is accepted with a
-  warning) and every value matches `J804Windows.h`. It refuses the disk if
-  the store overlaps anything in the GCD map (the launcher passes
+  warning) and every value matches the board's row (for J804 the values in
+  `J804Windows.h`; the host test proves they are equal). It refuses the
+  disk if the store overlaps anything in the GCD map (the launcher passes
   boot_args `mem_size` ending below the store, so Mu's memory map and the
   map Windows receives never contain it). Then it adds the ABAR to the GCD
   as uncached MMIO, registers it as a non-discoverable AHCI device (coherent
@@ -140,8 +142,8 @@ A `J804_WINDOWS_AHCI=TRUE` build adds:
   of BootRamdiskHelperDxe's and the FDF lists it after the helper, so the
   helper always runs first; the UEFI drivers it connects have no depex and
   run in the first dispatch pass.
-- Host tests: `Tools/HostTests/J804AhciHandshake` (the property parser,
-  ASan/UBSan) and the AHC0/marker/DSC checks in
+- Host tests: `Tools/HostTests/CarrierAhciHandshake` (the property parser
+  and board table, ASan/UBSan) and the AHC0/marker/DSC checks in
   `Tests/test_j804_windows_acpi_contract.py`. The manifest checks AHC0, the
   marker and the five drivers against the `J804_WINDOWS_AHCI` build flag.
 

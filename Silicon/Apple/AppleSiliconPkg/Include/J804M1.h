@@ -80,7 +80,7 @@ J804M1AdtIsJ804 (
 {
   dt_node_t   *Root;
   CONST CHAR8 *Value;
-  size_t      Length;
+  UINTN      Length;
 
   Root   = (dt_node_t *)(UINTN)FixedPcdGet64 (PcdAdtPointer);
   Length = 0;
@@ -174,7 +174,7 @@ J804M1RegionCheckCallback (
   IN int          Depth,
   IN CONST CHAR8  *Key,
   IN VOID         *Value,
-  IN size_t       Length
+  IN UINTN       Length
   )
 {
   J804_M1_REGION_CHECK  *Check;

@@ -47,7 +47,11 @@ typedef bool      BOOLEAN;
 #define AURORA_BIOS_CONFIG_VAR_NAME  L"AuroraBiosConfig"
 #define AURORA_BIOS_CONFIG_ESP_PATH  L"\\EFI\\Aurora\\bios.cfg"
 #define AURORA_BIOS_CONFIG_MAGIC     0x41555242u  // 'AURB'
-#define AURORA_BIOS_CONFIG_VERSION   3u
+#define AURORA_BIOS_CONFIG_VERSION   6u
+
+// Aurora CSM UEFI Application FILE_GUID {9B4D7E21-5C3A-4F8B-A2D6-1E9F8C4A02C5}
+#define AURORA_CSM_FILE_GUID_INIT \
+  { 0x9B4D7E21, 0x5C3A, 0x4F8B, { 0xA2, 0xD6, 0x1E, 0x9F, 0x8C, 0x4A, 0x02, 0xC5 } }
 
 // Aura L0 FEAT_NV2 Virtual EL2 control HVC ABI (matches Aura src/hv/windows/hv.h)
 #ifndef AURORA_BIOS_HOST_TEST
@@ -62,6 +66,7 @@ typedef bool      BOOLEAN;
 #endif
 
 #define AURORA_BIOS_MAX_BOOT_ENTRIES 16
+#define AURORA_BIOS_MAX_CSM_ISOS     8
 #define AURORA_BIOS_MAX_TEXT         64
 #define AURORA_BIOS_MAX_CONTROLS     48
 
@@ -74,6 +79,37 @@ typedef bool      BOOLEAN;
 #define AURORA_BOOT_TARGET_OS        0u
 #define AURORA_BOOT_TARGET_SHELL     1u
 #define AURORA_BOOT_TARGET_BIOS      2u
+#define AURORA_BOOT_TARGET_CSM       3u
+
+// CSM Boot Modes
+#define AURORA_CSM_MODE_AUTO         0u
+#define AURORA_CSM_MODE_LEGACY_BIOS  1u
+#define AURORA_CSM_MODE_UEFI_X64     2u
+#define AURORA_CSM_MODE_UEFI_IA32    3u
+
+// CSM Boot Device Order
+#define AURORA_CSM_BOOT_AUTO         0u  // Auto (ISO->USB->HDD->PXE)
+#define AURORA_CSM_BOOT_ISO_FIRST    1u  // Optical ISO First
+#define AURORA_CSM_BOOT_USB_FIRST    2u  // USB Drive First
+#define AURORA_CSM_BOOT_HDD_FIRST    3u  // SATA HDD First
+#define AURORA_CSM_BOOT_PXE          4u  // PXE Network Boot
+
+// Native ARM64 UEFI Boot Device Order
+#define AURORA_ARM_BOOT_UEFI_ORDER   0u  // UEFI Boot Order
+#define AURORA_ARM_BOOT_NVME_FIRST   1u  // Internal NVMe First
+#define AURORA_ARM_BOOT_USB_FIRST    2u  // External USB First
+#define AURORA_ARM_BOOT_PXE          3u  // PXE Network Boot
+
+// Boot Entry Media Kind
+#define AURORA_MEDIA_NVME            0u
+#define AURORA_MEDIA_USB             1u
+#define AURORA_MEDIA_PXE             2u
+#define AURORA_MEDIA_CSM             3u
+#define AURORA_MEDIA_SHELL           4u
+#define AURORA_MEDIA_OTHER           5u
+
+// Sentinel OptionNumber for dynamically discovered non-NVRAM boot entries
+#define AURORA_BOOT_OPT_DYNAMIC      0xFFFFu
 
 // Serial Debug Verbosity
 #define AURORA_DEBUG_ERRORS          0u
@@ -103,8 +139,9 @@ typedef enum {
   AURORA_ACTION_SAVE_AND_BOOT,
   AURORA_ACTION_SAVE_AND_REBOOT,
   AURORA_ACTION_DISCARD_AND_BOOT,
-  AURORA_ACTION_BOOT_OPTION,      // Boot Entry Index = ActionArg
+  AURORA_ACTION_BOOT_OPTION,      // Boot Entry Index = ActionArg (NVRAM, ARM64 SimpleFS/USB, or PXE)
   AURORA_ACTION_LAUNCH_SHELL,
+  AURORA_ACTION_LAUNCH_CSM,
   AURORA_ACTION_SCAN_USB_HID,
   AURORA_ACTION_POWER_OFF,
   AURORA_ACTION_REORDER_BOOT,     // Reorder occurred in BootEntries[]
@@ -156,17 +193,39 @@ typedef struct {
   UINT8   KbdBacklightLevel;    // 0..4 (0=Off, 1=25%, 2=50%, 3=75%, 4=100%)
   UINT8   DirectScanout;        // 0/1 (display direct scanout preference)
   UINT8   VirtualizationEnable; // 0=Disabled (native EL1), 1=Enabled (FEAT_NV2 EL2 / Hyper-V / WSL2)
+  // CSM (x86/x86_64 Legacy BIOS + Class-2 UEFI x64/IA32) settings
+  UINT8   CsmEnable;            // 0=Disabled, 1=Enabled
+  UINT8   CsmBootMode;          // 0=Auto, 1=Legacy BIOS, 2=UEFI x64, 3=UEFI IA32
+  UINT8   CsmTsoEnable;         // 0=Software, 1=Apple Hardware TSO
+  UINT8   CsmHwMmuEnable;       // 0=Portable SoftTLB, 1=Bare-Metal EL1 4KiB/2MiB HW MMU
+  UINT8   CsmVcpuCount;         // 0=Auto (up to 4 P-cores), 1, 2, or 4 vCPUs
+  UINT16  CsmRamMiB;            // 512 / 1024 / 2048 / 3072 / 4096
+  char    CsmIsoName[64];       // Selected ISO filename or "" for auto-discover
+  // CSM boot priority & guest peripherals (v6)
+  UINT8   CsmBootDeviceOrder;   // 0=Auto (ISO->USB->HDD->PXE), 1=ISO, 2=USB, 3=HDD, 4=PXE
+  UINT8   CsmNicEnable;         // 0=Disabled, 1=Enabled (Intel e1000 NIC)
+  UINT8   CsmPxeEnable;         // 0=Disabled, 1=Enabled (Real PXE Network Boot)
+  UINT8   CsmAudioEnable;       // 0=Disabled, 1=Enabled (Intel HDA + SB16 Audio)
+  UINT8   CsmUsbEnable;         // 0=Disabled, 1=Enabled (xHCI + UHCI USB)
+  // Native ARM64 UEFI boot-device persistence (survives reboot via ESP bios.cfg)
+  UINT8   ArmBootDeviceOrder;   // 0=UEFI Order, 1=NVMe First, 2=USB First, 3=PXE Network
+  char    ArmPreferredBootPath[96];  // e.g. \EFI\Microsoft\Boot\bootmgfw.efi
+  char    ArmPreferredBootLabel[48]; // e.g. Windows Boot Manager (ARM64)
   UINT32  Crc32;
 } AURORA_BIOS_CONFIG;
 #pragma pack(pop)
 
-// Live Boot Option entry populated from EfiBootManagerGetLoadOptions
+// Live Boot Option entry populated from EfiBootManagerGetLoadOptions + SimpleFS/USB/PXE discovery
 typedef struct {
-  UINT16  OptionNumber;
+  UINT16  OptionNumber;         // Boot#### option number, or AURORA_BOOT_OPT_DYNAMIC (0xFFFF)
   BOOLEAN IsActive;
   BOOLEAN IsShell;
+  UINT8   MediaKind;            // 0=NVMe, 1=USB, 2=PXE, 3=CSM, 4=Shell, 5=Other
+  BOOLEAN IsRemovable;
+  UINT32  HostSlot;             // Stable index into UEFI host handle/DevicePath table across reorders
   char    Description[AURORA_BIOS_MAX_TEXT];
   char    DeviceHint[AURORA_BIOS_MAX_TEXT];
+  char    LoaderPath[96];       // Discovered/parsed EFI loader path (e.g. \EFI\ubuntu\grubaa64.efi)
 } AURORA_BOOT_ENTRY;
 
 // Live Hardware Telemetry populated at UEFI startup & updated dynamically
@@ -215,6 +274,11 @@ typedef struct {
   // Aura L0 FEAT_NV2 virtualization status
   BOOLEAN VirtSupported;
   BOOLEAN VirtArmed;
+  // Aura CSM / Hardware TSO / EL1 HW MMU / SMP status
+  BOOLEAN CsmTsoSupported;
+  BOOLEAN CsmTsoActive;
+  BOOLEAN CsmHwMmuSupported;
+  UINT32  CsmMaxVcpus;
 } AURORA_BIOS_TELEMETRY;
 
 // Interactive hit-testable UI control rectangle (in logical canvas coordinates)
@@ -264,6 +328,10 @@ typedef struct {
   UINT32                BootEntryCount;
   UINT32                SelectedBootIdx;
   BOOLEAN               BootOrderDirty;
+
+  // Discovered bootable CSM ISO filenames (populated by UEFI host; "" = Auto-Detect)
+  char                  CsmIsoList[AURORA_BIOS_MAX_CSM_ISOS][64];
+  UINT32                CsmIsoCount;
 
   AURORA_BIOS_MODE      Mode;
   AURORA_BIOS_TAB       ActiveTab;
@@ -332,6 +400,11 @@ AuroraBiosConfigValidate (
 UINT32
 AuroraBiosCountModified (
   const AURORA_BIOS_STATE  *State
+  );
+
+VOID
+AuroraBiosSyncPreferredArmBoot (
+  AURORA_BIOS_STATE  *State
   );
 
 // UI Lifecycle & Input

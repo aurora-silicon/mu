@@ -686,7 +686,7 @@ AppleDartIoMmuDxeInitialize(
         DartInfo[DartIndex].BaseAddress = DartReg[DartIndex];
 
         char *CompatibleStr;
-        size_t CompatibleStrLength = 0;
+        UINTN CompatibleStrLength = 0;
         CompatibleStr = dt_node_prop(DartNode[DartIndex / 2], "compatible", &CompatibleStrLength);
 
         if( !AsciiStrCmp(CompatibleStr ,"dart,t8110")) {

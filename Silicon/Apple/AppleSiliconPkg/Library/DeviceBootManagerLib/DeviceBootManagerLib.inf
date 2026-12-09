@@ -43,6 +43,7 @@
   BaseMemoryLib
   DevicePathLib
   UefiBootServicesTableLib
+  UefiLib
   UefiRuntimeServicesTableLib
   MsPlatformDevicesLib
   MsNetworkDependencyLib
@@ -75,11 +76,14 @@
   gEfiAcpiTableProtocolGuid         ## CONSUMES
   gEfiBlockIoProtocolGuid           ## CONSUMES
   gEfiFirmwareVolume2ProtocolGuid   ## CONSUMES
+  gEfiGraphicsOutputProtocolGuid    ## CONSUMES
   gMsOSKProtocolGuid                ## CONSUMES
   gMsSWMProtocolGuid                ## CONSUMES
   gTpmPpProtocolGuid                ## CONSUMES
   gEdkiiVariablePolicyProtocolGuid  ## CONSUMES
   gEfiSimpleFileSystemProtocolGuid  ## CONSUMES
+  gEfiSimpleNetworkProtocolGuid     ## CONSUMES
+  gEfiPxeBaseCodeProtocolGuid       ## CONSUMES
 
 [Pcd]
   gPcBdsPkgTokenSpaceGuid.PcdPowerAndThermalRetries

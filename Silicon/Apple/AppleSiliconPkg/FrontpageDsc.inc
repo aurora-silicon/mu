@@ -331,6 +331,22 @@
 
   MsCorePkg/AcpiRGRT/AcpiRgrt.inf
   AppleSiliconPkg/Application/AuroraBios/AuroraBios.inf
+  AppleSiliconPkg/Application/AuroraCsm/AuroraCsm.inf
+
+  # Native ARM64 UEFI USB-Ethernet + IPv4 Real PXE Stack (also bridges to AuroraCsm e1000/PXE)
+  MdeModulePkg/Bus/Usb/UsbNetwork/NetworkCommon/NetworkCommon.inf
+  MdeModulePkg/Bus/Usb/UsbNetwork/UsbCdcEcm/UsbCdcEcm.inf
+  MdeModulePkg/Bus/Usb/UsbNetwork/UsbCdcNcm/UsbCdcNcm.inf
+  MdeModulePkg/Bus/Usb/UsbNetwork/UsbRndis/UsbRndis.inf
+  NetworkPkg/DpcDxe/DpcDxe.inf
+  NetworkPkg/SnpDxe/SnpDxe.inf
+  NetworkPkg/MnpDxe/MnpDxe.inf
+  NetworkPkg/ArpDxe/ArpDxe.inf
+  NetworkPkg/Ip4Dxe/Ip4Dxe.inf
+  NetworkPkg/Udp4Dxe/Udp4Dxe.inf
+  NetworkPkg/Dhcp4Dxe/Dhcp4Dxe.inf
+  NetworkPkg/Mtftp4Dxe/Mtftp4Dxe.inf
+  NetworkPkg/UefiPxeBcDxe/UefiPxeBcDxe.inf
   
 #######################################
 #  Shell

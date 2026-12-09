@@ -36,15 +36,31 @@
 #include <Protocol/BlockIo.h>
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/LoadedImage.h>
+#include <Protocol/PxeBaseCode.h>
 #include <Protocol/SimpleFileSystem.h>
+#include <Protocol/SimpleNetwork.h>
 #include <Protocol/SimplePointer.h>
 #include <Protocol/SimpleTextInEx.h>
 #include <Protocol/UsbIo.h>
 
+#include <AuroraCsmCtl.h>
 #include "AuroraBiosConfig.h"
 #include "AuroraMtpInput.h"
 
 STATIC EFI_GUID  mAuroraBiosConfigGuid = AURORA_BIOS_CONFIG_GUID_INIT;
+STATIC EFI_GUID  mAuroraCsmFileGuid    = AURORA_CSM_FILE_GUID_INIT;
+STATIC EFI_GUID  mSimpleNetworkGuid    = EFI_SIMPLE_NETWORK_PROTOCOL_GUID;
+STATIC EFI_GUID  mPxeBaseCodeGuid      = EFI_PXE_BASE_CODE_PROTOCOL_GUID;
+
+typedef struct {
+  BOOLEAN                   InUse;
+  BOOLEAN                   IsNvram;
+  BOOLEAN                   IsPxe;
+  UINT16                    OptionNumber;
+  EFI_HANDLE                FsHandle;
+  EFI_HANDLE                NetHandle;
+  EFI_DEVICE_PATH_PROTOCOL  *DevicePath;
+} AURORA_HOST_BOOT_TARGET;
 
 typedef struct {
   EFI_GRAPHICS_OUTPUT_PROTOCOL       *Gop;
@@ -69,6 +85,8 @@ typedef struct {
 
   EFI_BOOT_MANAGER_LOAD_OPTION       *BootOptions;
   UINTN                              BootOptionCount;
+  AURORA_HOST_BOOT_TARGET            BootTargets[AURORA_BIOS_MAX_BOOT_ENTRIES];
+  UINT32                             BootTargetCount;
 
   AURORA_MTP_CONTEXT                 Mtp;
   AURORA_KBL_CONTEXT                 Kbl;
@@ -301,7 +319,8 @@ CommitBootOrderVariable (
   )
 {
   UINT16  Order[AURORA_BIOS_MAX_BOOT_ENTRIES];
-  UINTN   Count = Host->State.BootEntryCount;
+  UINTN   Count      = Host->State.BootEntryCount;
+  UINTN   NvramCount = 0;
   UINTN   I;
 
   if (Count == 0 || !Host->State.BootOrderDirty) {
@@ -311,15 +330,19 @@ CommitBootOrderVariable (
     Count = AURORA_BIOS_MAX_BOOT_ENTRIES;
   }
   for (I = 0; I < Count; I++) {
-    Order[I] = Host->State.BootEntries[I].OptionNumber;
+    if (Host->State.BootEntries[I].OptionNumber != AURORA_BOOT_OPT_DYNAMIC) {
+      Order[NvramCount++] = Host->State.BootEntries[I].OptionNumber;
+    }
   }
-  gRT->SetVariable (
-         EFI_BOOT_ORDER_VARIABLE_NAME,
-         &gEfiGlobalVariableGuid,
-         EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS | EFI_VARIABLE_NON_VOLATILE,
-         Count * sizeof (UINT16),
-         Order
-         );
+  if (NvramCount > 0) {
+    gRT->SetVariable (
+           EFI_BOOT_ORDER_VARIABLE_NAME,
+           &gEfiGlobalVariableGuid,
+           EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS | EFI_VARIABLE_NON_VOLATILE,
+           NvramCount * sizeof (UINT16),
+           Order
+           );
+  }
   Host->State.BootOrderDirty = FALSE;
 }
 
@@ -331,6 +354,9 @@ SaveBiosConfig (
 {
   EFI_STATUS  EspSt;
 
+  if (Host->State.BootOrderDirty) {
+    AuroraBiosSyncPreferredArmBoot (&Host->State);
+  }
   Host->State.Config.EnterBiosOnce = 0;
   AuroraBiosConfigFinalize (&Host->State.Config);
 
@@ -349,8 +375,12 @@ SaveBiosConfig (
   }
   DEBUG ((
     DEBUG_ERROR,
-    "[AURORA SETUP] Saved config: Virt=%u EspSt=%r\r\n",
+    "[AURORA SETUP] Saved config v%u: Virt=%u ArmOrder=%u ArmPath=%a CsmOrder=%u EspSt=%r\r\n",
+    Host->State.Config.Version,
     Host->State.Config.VirtualizationEnable,
+    Host->State.Config.ArmBootDeviceOrder,
+    Host->State.Config.ArmPreferredBootPath[0] != '\0' ? Host->State.Config.ArmPreferredBootPath : "<auto>",
+    Host->State.Config.CsmBootDeviceOrder,
     EspSt
     ));
   CommitBootOrderVariable (Host);
@@ -521,7 +551,7 @@ ProbeJ804GpuPool (
 {
   dt_node_t                        *Chosen;
   CONST UINT8                      *Prop;
-  size_t                           PropLen = 0;
+  UINTN                           PropLen = 0;
   UINT64                           Ipa;
   UINT64                           Size;
   EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Desc;
@@ -562,6 +592,529 @@ ProbeJ804GpuPool (
 
 STATIC
 VOID
+FreeBootTargets (
+  IN OUT AURORA_BIOS_HOST  *Host
+  )
+{
+  UINT32  I;
+
+  for (I = 0; I < AURORA_BIOS_MAX_BOOT_ENTRIES; I++) {
+    if (Host->BootTargets[I].DevicePath != NULL) {
+      FreePool (Host->BootTargets[I].DevicePath);
+      Host->BootTargets[I].DevicePath = NULL;
+    }
+  }
+  ZeroMem (Host->BootTargets, sizeof (Host->BootTargets));
+  Host->BootTargetCount = 0;
+}
+
+STATIC
+CHAR8
+AsciiLowerChar (
+  IN CHAR8  C
+  )
+{
+  return (C >= 'A' && C <= 'Z') ? (CHAR8)(C + ('a' - 'A')) : C;
+}
+
+STATIC
+BOOLEAN
+PathsEqualCaseInsensitive (
+  IN CONST CHAR8  *A,
+  IN CONST CHAR8  *B
+  )
+{
+  if (A == NULL || B == NULL) {
+    return FALSE;
+  }
+  while (*A == '\\' || *A == '/') A++;
+  while (*B == '\\' || *B == '/') B++;
+  while (*A != '\0' && *B != '\0') {
+    CHAR8  Ca = (*A == '/') ? '\\' : AsciiLowerChar (*A);
+    CHAR8  Cb = (*B == '/') ? '\\' : AsciiLowerChar (*B);
+    if (Ca != Cb) {
+      return FALSE;
+    }
+    A++;
+    B++;
+  }
+  return (*A == '\0' && *B == '\0');
+}
+
+STATIC
+BOOLEAN
+AsciiContainsInsensitive (
+  IN CONST CHAR8  *Haystack,
+  IN CONST CHAR8  *Needle
+  )
+{
+  UINTN  I;
+  UINTN  J;
+
+  if (Haystack == NULL || Needle == NULL || Needle[0] == '\0') {
+    return FALSE;
+  }
+  for (I = 0; Haystack[I] != '\0'; I++) {
+    for (J = 0; Needle[J] != '\0' && Haystack[I + J] != '\0'; J++) {
+      if (AsciiLowerChar (Haystack[I + J]) != AsciiLowerChar (Needle[J])) {
+        break;
+      }
+    }
+    if (Needle[J] == '\0') {
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+STATIC
+BOOLEAN
+IsDevicePathUsb (
+  IN CONST EFI_DEVICE_PATH_PROTOCOL  *Dp
+  )
+{
+  CONST EFI_DEVICE_PATH_PROTOCOL  *Node = Dp;
+
+  if (Node == NULL) {
+    return FALSE;
+  }
+  while (!IsDevicePathEnd (Node)) {
+    if (DevicePathType (Node) == MESSAGING_DEVICE_PATH &&
+        (DevicePathSubType (Node) == MSG_USB_DP ||
+         DevicePathSubType (Node) == MSG_USB_WWID_DP ||
+         DevicePathSubType (Node) == MSG_USB_CLASS_DP)) {
+      return TRUE;
+    }
+    Node = NextDevicePathNode (Node);
+  }
+  return FALSE;
+}
+
+STATIC
+BOOLEAN
+IsDevicePathNetwork (
+  IN CONST EFI_DEVICE_PATH_PROTOCOL  *Dp
+  )
+{
+  CONST EFI_DEVICE_PATH_PROTOCOL  *Node = Dp;
+
+  if (Node == NULL) {
+    return FALSE;
+  }
+  while (!IsDevicePathEnd (Node)) {
+    if (DevicePathType (Node) == MESSAGING_DEVICE_PATH &&
+        (DevicePathSubType (Node) == MSG_IPv4_DP ||
+         DevicePathSubType (Node) == MSG_IPv6_DP ||
+         DevicePathSubType (Node) == MSG_MAC_ADDR_DP ||
+         DevicePathSubType (Node) == MSG_URI_DP)) {
+      return TRUE;
+    }
+    Node = NextDevicePathNode (Node);
+  }
+  return FALSE;
+}
+
+STATIC
+BOOLEAN
+IsHandleRemovableUsb (
+  IN EFI_HANDLE  Handle
+  )
+{
+  EFI_BLOCK_IO_PROTOCOL  *Blk = NULL;
+
+  if (!EFI_ERROR (gBS->HandleProtocol (Handle, &gEfiBlockIoProtocolGuid, (VOID **)&Blk)) &&
+      Blk != NULL && Blk->Media != NULL && Blk->Media->RemovableMedia) {
+    return TRUE;
+  }
+  return IsDevicePathUsb (DevicePathFromHandle (Handle));
+}
+
+STATIC
+VOID
+ClassifyBootDevicePath (
+  IN  EFI_DEVICE_PATH_PROTOCOL  *Dp,
+  IN  CONST CHAR8               *Desc,
+  OUT UINT8                     *OutMediaKind,
+  OUT BOOLEAN                   *OutIsRemovable,
+  OUT BOOLEAN                   *OutIsShell,
+  OUT CHAR8                     *OutLoaderPath,
+  IN  UINTN                     OutLoaderSize
+  )
+{
+  EFI_DEVICE_PATH_PROTOCOL  *Node;
+  UINT8                     Kind       = AURORA_MEDIA_OTHER;
+  BOOLEAN                   Removable  = FALSE;
+  BOOLEAN                   IsShell    = FALSE;
+
+  OutLoaderPath[0] = '\0';
+
+  if (Dp != NULL) {
+    for (Node = Dp; !IsDevicePathEnd (Node); Node = NextDevicePathNode (Node)) {
+      UINT8  Type    = DevicePathType (Node);
+      UINT8  SubType = DevicePathSubType (Node);
+
+      if (Type == MEDIA_DEVICE_PATH && SubType == MEDIA_FILEPATH_DP) {
+        UINTN         NodeLen = DevicePathNodeLength (Node);
+        UINTN         MaxCh;
+        UINTN         Pos     = 0;
+        UINTN         OutIdx  = 0;
+        CONST UINT8   *Raw    = ((CONST UINT8 *)Node) + SIZE_OF_FILEPATH_DEVICE_PATH;
+
+        if (NodeLen > SIZE_OF_FILEPATH_DEVICE_PATH && OutLoaderSize > 2u) {
+          MaxCh = (NodeLen - SIZE_OF_FILEPATH_DEVICE_PATH) / sizeof (CHAR16);
+          for (Pos = 0; Pos < MaxCh && OutIdx + 1u < OutLoaderSize; Pos++) {
+            CHAR16  Ch = ReadUnaligned16 ((CONST UINT16 *)(Raw + Pos * sizeof (CHAR16)));
+            if (Ch == L'\0') {
+              break;
+            }
+            if (Ch == L'/') {
+              Ch = L'\\';
+            }
+            if (OutIdx == 0 && Ch != L'\\') {
+              OutLoaderPath[OutIdx++] = '\\';
+              if (OutIdx + 1u >= OutLoaderSize) {
+                break;
+              }
+            }
+            OutLoaderPath[OutIdx++] = (Ch >= 0x20 && Ch <= 0x7E) ? (CHAR8)Ch : '?';
+          }
+          OutLoaderPath[OutIdx] = '\0';
+        }
+      } else if (Type == MEDIA_DEVICE_PATH && SubType == MEDIA_PIWG_FW_FILE_DP) {
+        EFI_GUID  *FvGuid = EfiGetNameGuidFromFwVolDevicePathNode ((MEDIA_FW_VOL_FILEPATH_DEVICE_PATH *)Node);
+        if (FvGuid != NULL) {
+          if (CompareGuid (FvGuid, PcdGetPtr (PcdShellFile))) {
+            IsShell = TRUE;
+            Kind    = AURORA_MEDIA_SHELL;
+          } else if (CompareGuid (FvGuid, &mAuroraCsmFileGuid)) {
+            Kind = AURORA_MEDIA_CSM;
+          }
+        }
+      } else if (Type == MESSAGING_DEVICE_PATH) {
+        if (SubType == MSG_USB_DP || SubType == MSG_USB_WWID_DP || SubType == MSG_USB_CLASS_DP) {
+          Removable = TRUE;
+          Kind      = AURORA_MEDIA_USB;
+        } else if (SubType == MSG_IPv4_DP || SubType == MSG_IPv6_DP || SubType == MSG_MAC_ADDR_DP || SubType == MSG_URI_DP) {
+          Kind = AURORA_MEDIA_PXE;
+        } else if ((SubType == MSG_NVME_NAMESPACE_DP || SubType == MSG_SATA_DP) && Kind == AURORA_MEDIA_OTHER) {
+          Kind = AURORA_MEDIA_NVME;
+        }
+      }
+    }
+
+    if (Kind == AURORA_MEDIA_OTHER || Kind == AURORA_MEDIA_NVME) {
+      EFI_DEVICE_PATH_PROTOCOL  *Probe     = Dp;
+      EFI_HANDLE                BlkHandle  = NULL;
+      if (!EFI_ERROR (gBS->LocateDevicePath (&gEfiBlockIoProtocolGuid, &Probe, &BlkHandle)) && BlkHandle != NULL) {
+        if (IsHandleRemovableUsb (BlkHandle)) {
+          Removable = TRUE;
+          Kind      = AURORA_MEDIA_USB;
+        } else if (Kind == AURORA_MEDIA_OTHER) {
+          Kind = AURORA_MEDIA_NVME;
+        }
+      }
+    }
+  }
+
+  if (Kind == AURORA_MEDIA_OTHER && Desc != NULL) {
+    if (AsciiContainsInsensitive (Desc, "shell")) {
+      IsShell = TRUE;
+      Kind    = AURORA_MEDIA_SHELL;
+    } else if (AsciiContainsInsensitive (Desc, "csm")) {
+      Kind = AURORA_MEDIA_CSM;
+    } else if (AsciiContainsInsensitive (Desc, "pxe") ||
+               AsciiContainsInsensitive (Desc, "network") ||
+               AsciiContainsInsensitive (Desc, "http")) {
+      Kind = AURORA_MEDIA_PXE;
+    } else if (AsciiContainsInsensitive (Desc, "usb")) {
+      Removable = TRUE;
+      Kind      = AURORA_MEDIA_USB;
+    } else if (OutLoaderPath[0] != '\0' ||
+               AsciiContainsInsensitive (Desc, "windows") ||
+               AsciiContainsInsensitive (Desc, "ubuntu") ||
+               AsciiContainsInsensitive (Desc, "fedora") ||
+               AsciiContainsInsensitive (Desc, "debian") ||
+               AsciiContainsInsensitive (Desc, "linux") ||
+               AsciiContainsInsensitive (Desc, "nvme") ||
+               AsciiContainsInsensitive (Desc, "efi")) {
+      Kind = AURORA_MEDIA_NVME;
+    }
+  }
+
+  *OutMediaKind   = Kind;
+  *OutIsRemovable = Removable;
+  *OutIsShell     = IsShell;
+}
+
+typedef struct {
+  CONST CHAR16  *Path16;
+  CONST CHAR8   *Path8;
+  CONST CHAR8   *LabelInternal;
+  CONST CHAR8   *LabelRemovable;
+} AURORA_ARM_LOADER_SPEC;
+
+STATIC CONST AURORA_ARM_LOADER_SPEC  mAuroraArmLoaders[] = {
+  { L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi", "\\EFI\\Microsoft\\Boot\\bootmgfw.efi", "Windows Boot Manager (ARM64)",  "Windows USB Boot Manager (ARM64)" },
+  { L"\\EFI\\ubuntu\\grubaa64.efi",          "\\EFI\\ubuntu\\grubaa64.efi",          "Ubuntu Linux (ARM64)",          "Ubuntu Linux USB (ARM64)" },
+  { L"\\EFI\\fedora\\grubaa64.efi",          "\\EFI\\fedora\\grubaa64.efi",          "Fedora Linux (ARM64)",          "Fedora Linux USB (ARM64)" },
+  { L"\\EFI\\debian\\grubaa64.efi",          "\\EFI\\debian\\grubaa64.efi",          "Debian Linux (ARM64)",          "Debian Linux USB (ARM64)" },
+  { L"\\EFI\\arch\\grubaa64.efi",            "\\EFI\\arch\\grubaa64.efi",            "Arch Linux (ARM64)",            "Arch Linux USB (ARM64)" },
+  { L"\\EFI\\alpine\\grubaa64.efi",          "\\EFI\\alpine\\grubaa64.efi",          "Alpine Linux (ARM64)",          "Alpine Linux USB (ARM64)" },
+  { L"\\EFI\\opensuse\\grubaa64.efi",        "\\EFI\\opensuse\\grubaa64.efi",        "openSUSE Linux (ARM64)",        "openSUSE Linux USB (ARM64)" },
+  { L"\\EFI\\BOOT\\BOOTAA64.EFI",            "\\EFI\\BOOT\\BOOTAA64.EFI",            "Fallback ARM64 EFI Loader",     "Removable USB UEFI OS (ARM64)" }
+};
+
+STATIC
+INT32
+FindMatchingBootEntry (
+  IN AURORA_BIOS_HOST  *Host,
+  IN CONST CHAR8       *LoaderPath,
+  IN BOOLEAN           IsRemovable,
+  IN EFI_HANDLE        FsHandle
+  )
+{
+  UINT32  I;
+
+  for (I = 0; I < Host->State.BootEntryCount; I++) {
+    AURORA_BOOT_ENTRY        *Ent = &Host->State.BootEntries[I];
+    AURORA_HOST_BOOT_TARGET  *Tgt = &Host->BootTargets[Ent->HostSlot];
+
+    if (Ent->LoaderPath[0] != '\0' && PathsEqualCaseInsensitive (Ent->LoaderPath, LoaderPath)) {
+      if (Ent->IsRemovable == IsRemovable || (Tgt->FsHandle != NULL && Tgt->FsHandle == FsHandle)) {
+        return (INT32)I;
+      }
+    }
+    if (Ent->LoaderPath[0] == '\0' &&
+        Ent->IsRemovable == IsRemovable &&
+        PathsEqualCaseInsensitive (LoaderPath, "\\EFI\\Microsoft\\Boot\\bootmgfw.efi") &&
+        AsciiContainsInsensitive (Ent->Description, "windows boot manager")) {
+      return (INT32)I;
+    }
+  }
+  return -1;
+}
+
+STATIC
+VOID
+PromoteBootEntryToTop (
+  IN OUT AURORA_BIOS_STATE  *State,
+  IN     UINT32             Idx
+  )
+{
+  AURORA_BOOT_ENTRY  Saved;
+  UINT32             K;
+
+  if (Idx == 0 || Idx >= State->BootEntryCount) {
+    return;
+  }
+  CopyMem (&Saved, &State->BootEntries[Idx], sizeof (Saved));
+  for (K = Idx; K > 0; K--) {
+    CopyMem (&State->BootEntries[K], &State->BootEntries[K - 1u], sizeof (Saved));
+  }
+  CopyMem (&State->BootEntries[0], &Saved, sizeof (Saved));
+}
+
+STATIC
+VOID
+DiscoverArm64SimpleFsAndPxeBootEntries (
+  IN OUT AURORA_BIOS_HOST  *Host
+  )
+{
+  EFI_HANDLE  *FsHandles = NULL;
+  UINTN       FsCount    = 0;
+  UINTN       FsIdx;
+  BOOLEAN     HasPxe     = FALSE;
+  UINT32      I;
+
+  // 1. Scan all SimpleFileSystem volumes (internal NVMe + removable USB) for native ARM64 EFI loaders
+  if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &FsCount, &FsHandles)) &&
+      FsHandles != NULL) {
+    for (FsIdx = 0; FsIdx < FsCount && Host->State.BootEntryCount < AURORA_BIOS_MAX_BOOT_ENTRIES; FsIdx++) {
+      EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Sfs         = NULL;
+      EFI_FILE_PROTOCOL                *Root        = NULL;
+      BOOLEAN                          IsRemovable  = IsHandleRemovableUsb (FsHandles[FsIdx]);
+      UINTN                            LIdx;
+
+      if (EFI_ERROR (gBS->HandleProtocol (FsHandles[FsIdx], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Sfs)) ||
+          Sfs == NULL || EFI_ERROR (Sfs->OpenVolume (Sfs, &Root)) || Root == NULL) {
+        continue;
+      }
+
+      for (LIdx = 0; LIdx < ARRAY_SIZE (mAuroraArmLoaders) && Host->State.BootEntryCount < AURORA_BIOS_MAX_BOOT_ENTRIES; LIdx++) {
+        EFI_FILE_PROTOCOL  *File = NULL;
+        UINT8              Mz[2];
+        UINTN              ReadSz = sizeof (Mz);
+        INT32              DupIdx;
+
+        if (EFI_ERROR (Root->Open (Root, &File, (CHAR16 *)mAuroraArmLoaders[LIdx].Path16, EFI_FILE_MODE_READ, 0)) ||
+            File == NULL) {
+          continue;
+        }
+        ZeroMem (Mz, sizeof (Mz));
+        if (EFI_ERROR (File->Read (File, &ReadSz, Mz)) || ReadSz < 2u || Mz[0] != 'M' || Mz[1] != 'Z') {
+          File->Close (File);
+          continue;
+        }
+        File->Close (File);
+
+        DupIdx = FindMatchingBootEntry (Host, mAuroraArmLoaders[LIdx].Path8, IsRemovable, FsHandles[FsIdx]);
+        if (DupIdx >= 0) {
+          AURORA_BOOT_ENTRY        *Ex  = &Host->State.BootEntries[DupIdx];
+          AURORA_HOST_BOOT_TARGET  *Tgt = &Host->BootTargets[Ex->HostSlot];
+          if (Ex->LoaderPath[0] == '\0') {
+            AsciiStrCpyS (Ex->LoaderPath, sizeof (Ex->LoaderPath), mAuroraArmLoaders[LIdx].Path8);
+          }
+          if (Ex->MediaKind == AURORA_MEDIA_OTHER) {
+            Ex->MediaKind   = IsRemovable ? AURORA_MEDIA_USB : AURORA_MEDIA_NVME;
+            Ex->IsRemovable = IsRemovable;
+          }
+          if (Tgt->FsHandle == NULL) {
+            Tgt->FsHandle = FsHandles[FsIdx];
+          }
+          continue;
+        }
+
+        if (Host->BootTargetCount >= AURORA_BIOS_MAX_BOOT_ENTRIES) {
+          break;
+        }
+        {
+          UINT32                   Slot = Host->BootTargetCount++;
+          AURORA_BOOT_ENTRY        *Dst = &Host->State.BootEntries[Host->State.BootEntryCount++];
+          AURORA_HOST_BOOT_TARGET  *Tgt = &Host->BootTargets[Slot];
+          CHAR16                   *DpText;
+
+          ZeroMem (Dst, sizeof (*Dst));
+          Dst->OptionNumber = AURORA_BOOT_OPT_DYNAMIC;
+          Dst->IsActive     = TRUE;
+          Dst->IsShell      = FALSE;
+          Dst->MediaKind    = IsRemovable ? AURORA_MEDIA_USB : AURORA_MEDIA_NVME;
+          Dst->IsRemovable  = IsRemovable;
+          Dst->HostSlot     = Slot;
+          AsciiStrCpyS (
+            Dst->Description,
+            sizeof (Dst->Description),
+            IsRemovable ? mAuroraArmLoaders[LIdx].LabelRemovable : mAuroraArmLoaders[LIdx].LabelInternal
+            );
+          AsciiStrCpyS (Dst->LoaderPath, sizeof (Dst->LoaderPath), mAuroraArmLoaders[LIdx].Path8);
+
+          Tgt->InUse        = TRUE;
+          Tgt->IsNvram      = FALSE;
+          Tgt->IsPxe        = FALSE;
+          Tgt->OptionNumber = AURORA_BOOT_OPT_DYNAMIC;
+          Tgt->FsHandle     = FsHandles[FsIdx];
+          Tgt->DevicePath   = FileDevicePath (FsHandles[FsIdx], (CHAR16 *)mAuroraArmLoaders[LIdx].Path16);
+
+          DpText = (Tgt->DevicePath != NULL) ? ConvertDevicePathToText (Tgt->DevicePath, TRUE, TRUE) : NULL;
+          if (DpText != NULL) {
+            UnicodeToAsciiSafe (Dst->DeviceHint, sizeof (Dst->DeviceHint), DpText);
+            FreePool (DpText);
+          } else {
+            AsciiStrCpyS (
+              Dst->DeviceHint,
+              sizeof (Dst->DeviceHint),
+              IsRemovable ? "Removable USB Volume" : "Internal NVMe ESP"
+              );
+          }
+        }
+      }
+
+      Root->Close (Root);
+    }
+    FreePool (FsHandles);
+  }
+
+  // 2. Probe UEFI PXE / SimpleNetwork protocols and expose [PXE] ARM64 Network Boot when present
+  for (I = 0; I < Host->State.BootEntryCount; I++) {
+    if (Host->State.BootEntries[I].MediaKind == AURORA_MEDIA_PXE) {
+      HasPxe = TRUE;
+      break;
+    }
+  }
+  if (!HasPxe &&
+      Host->State.BootEntryCount < AURORA_BIOS_MAX_BOOT_ENTRIES &&
+      Host->BootTargetCount < AURORA_BIOS_MAX_BOOT_ENTRIES) {
+    EFI_HANDLE  *NetHandles = NULL;
+    UINTN       NetCount    = 0;
+    EFI_STATUS  NetSt;
+
+    NetSt = gBS->LocateHandleBuffer (ByProtocol, &mPxeBaseCodeGuid, NULL, &NetCount, &NetHandles);
+    if (EFI_ERROR (NetSt) || NetCount == 0 || NetHandles == NULL) {
+      if (NetHandles != NULL) {
+        FreePool (NetHandles);
+        NetHandles = NULL;
+      }
+      NetCount = 0;
+      NetSt = gBS->LocateHandleBuffer (ByProtocol, &mSimpleNetworkGuid, NULL, &NetCount, &NetHandles);
+    }
+    if (!EFI_ERROR (NetSt) && NetCount > 0 && NetHandles != NULL) {
+      UINT32                    Slot   = Host->BootTargetCount++;
+      AURORA_BOOT_ENTRY         *Dst   = &Host->State.BootEntries[Host->State.BootEntryCount++];
+      AURORA_HOST_BOOT_TARGET   *Tgt   = &Host->BootTargets[Slot];
+      EFI_DEVICE_PATH_PROTOCOL  *NetDp = DevicePathFromHandle (NetHandles[0]);
+
+      ZeroMem (Dst, sizeof (*Dst));
+      Dst->OptionNumber = AURORA_BOOT_OPT_DYNAMIC;
+      Dst->IsActive     = TRUE;
+      Dst->IsShell      = FALSE;
+      Dst->MediaKind    = AURORA_MEDIA_PXE;
+      Dst->IsRemovable  = FALSE;
+      Dst->HostSlot     = Slot;
+      AsciiStrCpyS (Dst->Description, sizeof (Dst->Description), "ARM64 Network Boot (PXE)");
+      AsciiStrCpyS (Dst->DeviceHint, sizeof (Dst->DeviceHint), "UEFI PXE / SimpleNetwork Adapter");
+
+      Tgt->InUse        = TRUE;
+      Tgt->IsNvram      = FALSE;
+      Tgt->IsPxe        = TRUE;
+      Tgt->OptionNumber = AURORA_BOOT_OPT_DYNAMIC;
+      Tgt->NetHandle    = NetHandles[0];
+      Tgt->DevicePath   = (NetDp != NULL) ? DuplicateDevicePath (NetDp) : NULL;
+    }
+    if (NetHandles != NULL) {
+      FreePool (NetHandles);
+    }
+  }
+
+  // 3. Reflect persisted ESP ARM64 boot preference at index 0 in Setup UI
+  if (Host->State.BootEntryCount > 1u) {
+    if (Host->State.Config.ArmPreferredBootPath[0] != '\0') {
+      INT32  BestIdx = -1;
+      for (I = 0; I < Host->State.BootEntryCount; I++) {
+        if (Host->State.BootEntries[I].LoaderPath[0] != '\0' &&
+            PathsEqualCaseInsensitive (Host->State.BootEntries[I].LoaderPath, Host->State.Config.ArmPreferredBootPath)) {
+          if (BestIdx < 0) {
+            BestIdx = (INT32)I;
+          }
+          if (Host->State.Config.ArmBootDeviceOrder == AURORA_ARM_BOOT_USB_FIRST && Host->State.BootEntries[I].IsRemovable) {
+            BestIdx = (INT32)I;
+            break;
+          }
+          if (Host->State.Config.ArmBootDeviceOrder == AURORA_ARM_BOOT_NVME_FIRST && !Host->State.BootEntries[I].IsRemovable) {
+            BestIdx = (INT32)I;
+            break;
+          }
+          if (Host->State.Config.ArmPreferredBootLabel[0] != '\0' &&
+              AsciiStrCmp (Host->State.BootEntries[I].Description, Host->State.Config.ArmPreferredBootLabel) == 0) {
+            BestIdx = (INT32)I;
+            break;
+          }
+        }
+      }
+      if (BestIdx > 0) {
+        PromoteBootEntryToTop (&Host->State, (UINT32)BestIdx);
+      }
+    } else if (Host->State.Config.ArmBootDeviceOrder == AURORA_ARM_BOOT_PXE) {
+      for (I = 0; I < Host->State.BootEntryCount; I++) {
+        if (Host->State.BootEntries[I].MediaKind == AURORA_MEDIA_PXE) {
+          PromoteBootEntryToTop (&Host->State, I);
+          break;
+        }
+      }
+    }
+  }
+}
+
+STATIC
+VOID
 PopulateTelemetryAndBootOptions (
   IN OUT AURORA_BIOS_HOST  *Host
   )
@@ -580,7 +1133,7 @@ PopulateTelemetryAndBootOptions (
     dt_node_t    *Root     = dt_get ("/");
     CONST CHAR8  *AdtModel = NULL;
     CONST CHAR8  *AdtTgt   = NULL;
-    size_t       Len       = 0;
+    UINTN       Len       = 0;
     CONST CHAR8  *ModelNum = (CONST CHAR8 *)FixedPcdGetPtr (PcdSmbiosSystemModelNumber);
     CONST CHAR8  *Sku      = (CONST CHAR8 *)FixedPcdGetPtr (PcdSmbiosSystemSku);
     CONST CHAR8  *CpuModel = (CONST CHAR8 *)FixedPcdGetPtr (PcdSmbiosCpuModel);
@@ -685,6 +1238,92 @@ PopulateTelemetryAndBootOptions (
       Host->State.Info.VirtSupported = ((Call.Arg1 & AURORA_NV2_CTL_CAP_SUPPORTED) != 0);
       Host->State.Info.VirtArmed     = ((Call.Arg1 & AURORA_NV2_CTL_CAP_ARMED) != 0);
     }
+    ZeroMem (&Call, sizeof (Call));
+    Call.Arg0 = AURORA_CSM_CTL_MAGIC;
+    Call.Arg1 = AURORA_CSM_CTL_OP_QUERY;
+    ArmCallHvc (&Call);
+    if (Call.Arg0 == AURORA_CSM_CTL_ACK) {
+      Host->State.Info.CsmTsoSupported = ((Call.Arg1 & AURORA_CSM_CTL_CAP_TSO_SUP) != 0);
+      Host->State.Info.CsmTsoActive    = ((Call.Arg1 & AURORA_CSM_CTL_CAP_TSO_ACTIVE) != 0);
+      Host->State.Info.CsmMaxVcpus     = (Call.Arg2 > 4ULL) ? 4u : ((Call.Arg2 > 0ULL) ? (UINT32)Call.Arg2 : 1u);
+    }
+#if defined(__aarch64__) || defined(_M_ARM64)
+    {
+      UINT64  CurEl = 0;
+      UINT64  Mmfr0 = 0;
+      __asm__ volatile ("mrs %0, CurrentEL\n\tmrs %1, id_aa64mmfr0_el1" : "=r" (CurEl), "=r" (Mmfr0));
+      Host->State.Info.CsmHwMmuSupported = ((((CurEl >> 2) & 3ULL) == 1ULL) && (((Mmfr0 >> 28) & 0xFULL) != 0xFULL));
+    }
+#endif
+  }
+
+  // Discover .iso files on mounted SimpleFileSystem roots (\ and \ISOs) for the Boot tab ISO picker
+  {
+    EFI_HANDLE  *FsHandles = NULL;
+    UINTN       FsCount    = 0;
+    UINTN       FsIdx;
+
+    Host->State.CsmIsoCount = 0u;
+    if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &FsCount, &FsHandles)) &&
+        FsHandles != NULL) {
+      STATIC CONST CHAR16  *Dirs[2] = { L"\\", L"\\ISOs" };
+      for (FsIdx = 0; FsIdx < FsCount && Host->State.CsmIsoCount < AURORA_BIOS_MAX_CSM_ISOS; FsIdx++) {
+        EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Sfs  = NULL;
+        EFI_FILE_PROTOCOL                *Root = NULL;
+        UINTN                            D;
+        if (EFI_ERROR (gBS->HandleProtocol (FsHandles[FsIdx], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Sfs)) ||
+            Sfs == NULL || EFI_ERROR (Sfs->OpenVolume (Sfs, &Root)) || Root == NULL) {
+          continue;
+        }
+        for (D = 0; D < 2u && Host->State.CsmIsoCount < AURORA_BIOS_MAX_CSM_ISOS; D++) {
+          EFI_FILE_PROTOCOL  *Dir = NULL;
+          UINT8              InfoBuf[512];
+          if (D == 0u) {
+            Dir = Root;
+          } else if (EFI_ERROR (Root->Open (Root, &Dir, (CHAR16 *)Dirs[D], EFI_FILE_MODE_READ, 0)) || Dir == NULL) {
+            continue;
+          }
+          Dir->SetPosition (Dir, 0);
+          while (Host->State.CsmIsoCount < AURORA_BIOS_MAX_CSM_ISOS) {
+            UINTN          BufSz = sizeof (InfoBuf);
+            EFI_FILE_INFO  *Fi   = (EFI_FILE_INFO *)InfoBuf;
+            UINTN          NLen;
+            if (EFI_ERROR (Dir->Read (Dir, &BufSz, InfoBuf)) || BufSz == 0) {
+              break;
+            }
+            if ((Fi->Attribute & EFI_FILE_DIRECTORY) != 0) {
+              continue;
+            }
+            NLen = StrLen (Fi->FileName);
+            if (NLen > 4u &&
+                Fi->FileName[NLen - 4] == L'.' &&
+                (Fi->FileName[NLen - 3] == L'i' || Fi->FileName[NLen - 3] == L'I') &&
+                (Fi->FileName[NLen - 2] == L's' || Fi->FileName[NLen - 2] == L'S') &&
+                (Fi->FileName[NLen - 1] == L'o' || Fi->FileName[NLen - 1] == L'O')) {
+              char     AsciiName[64];
+              BOOLEAN  Dup = FALSE;
+              UINT32   K;
+              UnicodeToAsciiSafe (AsciiName, sizeof (AsciiName), Fi->FileName);
+              for (K = 0; K < Host->State.CsmIsoCount; K++) {
+                if (AsciiStrCmp (Host->State.CsmIsoList[K], AsciiName) == 0) {
+                  Dup = TRUE;
+                  break;
+                }
+              }
+              if (!Dup) {
+                AsciiStrCpyS (Host->State.CsmIsoList[Host->State.CsmIsoCount], 64u, AsciiName);
+                Host->State.CsmIsoCount++;
+              }
+            }
+          }
+          if (Dir != Root) {
+            Dir->Close (Dir);
+          }
+        }
+        Root->Close (Root);
+      }
+      FreePool (FsHandles);
+    }
   }
 
   // Populate firmware version string cleanly (avoid bare "1.0")
@@ -698,6 +1337,7 @@ PopulateTelemetryAndBootOptions (
   }
 
   if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiBlockIoProtocolGuid, NULL, &Count, &Handles)) && Count > 0) {
+    BOOLEAN  HasRemovableUsbDisk = FALSE;
     Host->State.Info.StorageDeviceCount = (UINT32)Count;
     for (I = 0; I < Count; I++) {
       EFI_BLOCK_IO_PROTOCOL  *Blk = NULL;
@@ -707,27 +1347,66 @@ PopulateTelemetryAndBootOptions (
         if (Bytes > MaxBytes) {
           MaxBytes = Bytes;
         }
+        if (Blk->Media->LastBlock > 0 && IsHandleRemovableUsb (Handles[I])) {
+          HasRemovableUsbDisk = TRUE;
+        }
       }
     }
     FreePool (Handles);
+
+    // Expose removable USB block disk alongside discovered .iso files in CSM Boot Media picker
+    if (HasRemovableUsbDisk && Host->State.CsmIsoCount < AURORA_BIOS_MAX_CSM_ISOS) {
+      BOOLEAN  Dup = FALSE;
+      UINT32   K;
+      for (K = 0; K < Host->State.CsmIsoCount; K++) {
+        if (AsciiStrCmp (Host->State.CsmIsoList[K], "USB-Drive") == 0) {
+          Dup = TRUE;
+          break;
+        }
+      }
+      if (!Dup) {
+        AsciiStrCpyS (Host->State.CsmIsoList[Host->State.CsmIsoCount], 64u, "USB-Drive");
+        Host->State.CsmIsoCount++;
+      }
+    }
   }
   Host->State.Info.PrimaryDiskGiB = MaxBytes / (1024ULL * 1024ULL * 1024ULL);
 
+  FreeBootTargets (Host);
   EfiBootManagerRefreshAllBootOption ();
   Host->BootOptions = EfiBootManagerGetLoadOptions (&Host->BootOptionCount, LoadOptionTypeBoot);
   Host->State.BootEntryCount = 0;
   for (I = 0; I < Host->BootOptionCount && Host->State.BootEntryCount < AURORA_BIOS_MAX_BOOT_ENTRIES; I++) {
-    AURORA_BOOT_ENTRY  *Dst = &Host->State.BootEntries[Host->State.BootEntryCount];
-    CHAR16             *DpText;
+    UINT32                   Slot = Host->BootTargetCount++;
+    AURORA_BOOT_ENTRY        *Dst = &Host->State.BootEntries[Host->State.BootEntryCount];
+    AURORA_HOST_BOOT_TARGET  *Tgt = &Host->BootTargets[Slot];
+    CHAR16                   *DpText;
 
     ZeroMem (Dst, sizeof (*Dst));
     Dst->OptionNumber = (UINT16)Host->BootOptions[I].OptionNumber;
     Dst->IsActive     = ((Host->BootOptions[I].Attributes & LOAD_OPTION_ACTIVE) != 0);
+    Dst->HostSlot     = Slot;
     UnicodeToAsciiSafe (
       Dst->Description,
       sizeof (Dst->Description),
       Host->BootOptions[I].Description != NULL ? Host->BootOptions[I].Description : L"UEFI Boot Entry"
       );
+
+    ClassifyBootDevicePath (
+      Host->BootOptions[I].FilePath,
+      Dst->Description,
+      &Dst->MediaKind,
+      &Dst->IsRemovable,
+      &Dst->IsShell,
+      Dst->LoaderPath,
+      sizeof (Dst->LoaderPath)
+      );
+
+    Tgt->InUse        = TRUE;
+    Tgt->IsNvram      = TRUE;
+    Tgt->IsPxe        = (Dst->MediaKind == AURORA_MEDIA_PXE);
+    Tgt->OptionNumber = Dst->OptionNumber;
+    Tgt->DevicePath   = (Host->BootOptions[I].FilePath != NULL) ? DuplicateDevicePath (Host->BootOptions[I].FilePath) : NULL;
 
     DpText = ConvertDevicePathToText (Host->BootOptions[I].FilePath, TRUE, TRUE);
     if (DpText != NULL) {
@@ -739,6 +1418,8 @@ PopulateTelemetryAndBootOptions (
 
     Host->State.BootEntryCount++;
   }
+
+  DiscoverArm64SimpleFsAndPxeBootEntries (Host);
 }
 
 STATIC
@@ -1155,6 +1836,36 @@ ClearGopScreen (
 
 STATIC
 VOID
+LaunchAuroraCsmApp (
+  IN EFI_HANDLE  ImageHandle
+  )
+{
+  EFI_STATUS                         Status;
+  EFI_LOADED_IMAGE_PROTOCOL          *LoadedImage = NULL;
+  MEDIA_FW_VOL_FILEPATH_DEVICE_PATH  FileNode;
+  EFI_DEVICE_PATH_PROTOCOL           *CsmPath     = NULL;
+  EFI_HANDLE                         CsmHandle    = NULL;
+
+  Status = gBS->HandleProtocol (ImageHandle, &gEfiLoadedImageProtocolGuid, (VOID **)&LoadedImage);
+  if (EFI_ERROR (Status) || LoadedImage == NULL) {
+    return;
+  }
+
+  EfiInitializeFwVolDevicepathNode (&FileNode, &mAuroraCsmFileGuid);
+  CsmPath = AppendDevicePathNode (DevicePathFromHandle (LoadedImage->DeviceHandle), (EFI_DEVICE_PATH_PROTOCOL *)&FileNode);
+  if (CsmPath == NULL) {
+    return;
+  }
+
+  Status = gBS->LoadImage (FALSE, ImageHandle, CsmPath, NULL, 0, &CsmHandle);
+  FreePool (CsmPath);
+  if (!EFI_ERROR (Status) && CsmHandle != NULL) {
+    gBS->StartImage (CsmHandle, NULL, NULL);
+  }
+}
+
+STATIC
+VOID
 LaunchInternalShell (
   IN EFI_HANDLE  ImageHandle
   )
@@ -1377,30 +2088,100 @@ AuroraBiosEntryPoint (
         UINT32  Sel = Host->State.PendingActionArg;
         Host->State.PendingAction = AURORA_ACTION_NONE;
         if (Sel < Host->State.BootEntryCount) {
-          UINT16  OptNum = Host->State.BootEntries[Sel].OptionNumber;
-          UINTN   K;
-          for (K = 0; K < Host->BootOptionCount; K++) {
-            if ((UINT16)Host->BootOptions[K].OptionNumber == OptNum) {
-              SaveBiosConfig (Host);
-              AuroraMtpHwPublishHandoff (&Host->Mtp);
-              ClearGopScreen (Host->Gop);
-              if (gST->ConOut != NULL) {
-                gST->ConOut->EnableCursor (gST->ConOut, TRUE);
-              }
-              EfiBootManagerBoot (&Host->BootOptions[K]);
-              AuroraMtpHwResume (&Host->Mtp);
-              if (gST->ConOut != NULL) {
-                gST->ConOut->EnableCursor (gST->ConOut, FALSE);
-              }
-              ClearGopScreen (Host->Gop);
-              Host->State.FullRedrawNeeded = TRUE;
-              AuroraBiosSetStatus (&Host->State, "Boot option returned to Aurora UEFI Setup", 0x00F59E0Bu);
-              break;
+          AURORA_BOOT_ENTRY        *Ent      = &Host->State.BootEntries[Sel];
+          AURORA_HOST_BOOT_TARGET  *Tgt      = (Ent->HostSlot < AURORA_BIOS_MAX_BOOT_ENTRIES) ? &Host->BootTargets[Ent->HostSlot] : NULL;
+          BOOLEAN                  Attempted = FALSE;
+          EFI_STATUS               BootSt    = EFI_NOT_FOUND;
+
+          if (Tgt != NULL && Tgt->InUse) {
+            SaveBiosConfig (Host);
+            AuroraMtpHwPublishHandoff (&Host->Mtp);
+            ClearGopScreen (Host->Gop);
+            if (gST->ConOut != NULL) {
+              gST->ConOut->EnableCursor (gST->ConOut, TRUE);
             }
+
+            if (Tgt->IsNvram) {
+              UINTN  K;
+              for (K = 0; K < Host->BootOptionCount; K++) {
+                if ((UINT16)Host->BootOptions[K].OptionNumber == Tgt->OptionNumber) {
+                  EfiBootManagerBoot (&Host->BootOptions[K]);
+                  BootSt    = Host->BootOptions[K].Status;
+                  Attempted = TRUE;
+                  break;
+                }
+              }
+            } else if (!Tgt->IsPxe && Tgt->DevicePath != NULL) {
+              EFI_HANDLE  BootImgHandle = NULL;
+              Attempted = TRUE;
+              EfiSignalEventReadyToBoot ();
+              BootSt = gBS->LoadImage (TRUE, ImageHandle, Tgt->DevicePath, NULL, 0, &BootImgHandle);
+              if (!EFI_ERROR (BootSt) && BootImgHandle != NULL) {
+                BootSt = gBS->StartImage (BootImgHandle, NULL, NULL);
+              }
+            } else if (Tgt->IsPxe) {
+              UINTN  K;
+              for (K = 0; K < Host->BootOptionCount; K++) {
+                if (IsDevicePathNetwork (Host->BootOptions[K].FilePath)) {
+                  EfiBootManagerBoot (&Host->BootOptions[K]);
+                  BootSt    = Host->BootOptions[K].Status;
+                  Attempted = TRUE;
+                  break;
+                }
+              }
+              if (!Attempted && Tgt->DevicePath != NULL) {
+                EFI_BOOT_MANAGER_LOAD_OPTION  PxeOpt;
+                Attempted = TRUE;
+                BootSt = EfiBootManagerInitializeLoadOption (
+                           &PxeOpt,
+                           LoadOptionNumberUnassigned,
+                           LoadOptionTypeBoot,
+                           LOAD_OPTION_ACTIVE,
+                           L"ARM64 Network Boot (PXE)",
+                           Tgt->DevicePath,
+                           NULL,
+                           0
+                           );
+                if (!EFI_ERROR (BootSt)) {
+                  EfiBootManagerBoot (&PxeOpt);
+                  BootSt = PxeOpt.Status;
+                  EfiBootManagerFreeLoadOption (&PxeOpt);
+                }
+              }
+            }
+
+            AuroraMtpHwResume (&Host->Mtp);
+            if (gST->ConOut != NULL) {
+              gST->ConOut->EnableCursor (gST->ConOut, FALSE);
+            }
+            ClearGopScreen (Host->Gop);
+            Host->State.FullRedrawNeeded = TRUE;
+            AuroraBiosSetStatus (
+              &Host->State,
+              (!Attempted || EFI_ERROR (BootSt))
+                ? "Selected boot entry failed or returned to Setup"
+                : "Boot option returned to Aurora UEFI Setup",
+              0x00F59E0Bu
+              );
           }
         }
         break;
       }
+
+      case AURORA_ACTION_LAUNCH_CSM:
+        Host->State.PendingAction = AURORA_ACTION_NONE;
+        SaveBiosConfig (Host);
+        AuroraMtpHwPublishHandoff (&Host->Mtp);
+        ClearGopScreen (Host->Gop);
+        LaunchAuroraCsmApp (ImageHandle);
+        AuroraMtpHwResume (&Host->Mtp);
+        if (gST->ConOut != NULL) {
+          gST->ConOut->EnableCursor (gST->ConOut, FALSE);
+        }
+        ClearGopScreen (Host->Gop);
+        Host->State.FullRedrawNeeded = TRUE;
+        AuroraBiosSetStatus (&Host->State, "Aurora CSM session returned to Setup", 0x00F59E0Bu);
+        break;
 
       case AURORA_ACTION_LAUNCH_SHELL:
         Host->State.PendingAction = AURORA_ACTION_NONE;
@@ -1454,6 +2235,7 @@ AuroraBiosEntryPoint (
   if (Host->BootOptions != NULL) {
     EfiBootManagerFreeLoadOptions (Host->BootOptions, Host->BootOptionCount);
   }
+  FreeBootTargets (Host);
   FreeInputProtocols (Host);
   FreePool (Host->SceneBuf);
   FreePool (Host);

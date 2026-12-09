@@ -126,8 +126,8 @@ DefinitionBlock ("SMCG.aml", "SSDT", 2, "NTASI ", "SMCGPIO ", 0x00000001)
                     Package () { "ntasp,smc-rtkit-endpoint", 0x20 },
                     Package () { "ntasp,smc-gpio-key-format", "gP%02x" },
                     Package () { "ntasp,smc-gpio-cmd-output", 0x01000000 },
-                    Package () { "ntasp,smc-gpio-pin-afe-reset", 25 },
-                    Package () { "ntasp,smc-gpio-pin-stm-reset", 26 },
+                    Package () { "ntasp,smc-gpio-pin-afe-reset", 28 },
+                    Package () { "ntasp,smc-gpio-pin-stm-reset", 29 },
                     Package () { "ntasp,preboot-owner", "iBoot" }
                 }
             })

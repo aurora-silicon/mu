@@ -30,7 +30,7 @@ failure modes it can expose; U1-U10 are in Docs/j813-unified-display-marker.md):
   F8  an installed table differs from its storage bytes beyond the checksum
       and the G17 range patch, or carries a bad checksum;
   F9  a table installed twice or out of storage order;
-  F10 a malformed marker, wrong value, wrong chip-id or board-id admits CPUF;
+  F10 a malformed marker, wrong value, or wrong chip-id admits CPUF;
   F11 the neighbouring withhold branch (N1/MTP/G17/display) regresses;
   F12 the DSDT USB-policy replacement leaks or double-frees, or its failure
       path frees the table twice before aborting.
@@ -139,7 +139,7 @@ CASES = {
     'marker-zero': (False, ['marker=0'], minus(LEGACY, 'CPUF'), 'off', 'F1 F2 F10'),
     'marker-short': (False, ['marker=short'], minus(LEGACY, 'CPUF'), 'off', 'F1 F2 F10'),
     'wrong-chip': (False, ['marker=1', 'chip=0x8143'], minus(LEGACY, 'CPUF', 'DISP', 'GPU'), 'off', 'F1 F10 U5'),
-    'wrong-board': (False, ['marker=1', 'board=0x25'], minus(LEGACY, 'CPUF', 'DISP', 'GPU'), 'off', 'F1 F10 U5'),
+    'other-t8142-board': (False, ['marker=1', 'board=0x26'], LEGACY, 'off', 'F6 U1'),
     'cpuf-last-absent': (True, ['marker=absent'], minus(LEGACY, 'CPUF'), 'off', 'F1 F3'),
     'neighbour-withhold': (False, ['marker=1', 'reject=AURA813N'], minus(LEGACY, 'N1'), 'off', 'F11'),
     'mtp-withheld': (False, ['marker=absent', 'mtp=1'], minus(LEGACY, 'CPUF', 'MTP'), 'off', 'F1 F11'),
@@ -403,7 +403,7 @@ def main():
         installs[('current', name)] == installs[('quiet-7ad68eb', name)] for name in KEY_OFF}
     summary['quiet_runs_pass'] = all(r['verdict'] == 'PASS' for r in summary['runs']['quiet-7ad68eb']['cases'])
     base = summary['runs']['baseline-45087b59']['cases']
-    boot145 = {'marker-absent', 'marker-zero', 'marker-short', 'wrong-chip', 'wrong-board',
+    boot145 = {'marker-absent', 'marker-zero', 'marker-short', 'wrong-chip',
                'cpuf-last-absent', 'mtp-withheld', 'usb-replace', 'usb-fail'}
     summary['baseline_caught'] = all(
         any('(F1)' in v for v in r.get('violations', [])) and any('(F2)' in v for v in r.get('violations', []))

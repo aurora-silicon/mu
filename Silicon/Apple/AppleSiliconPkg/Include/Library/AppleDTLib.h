@@ -27,8 +27,7 @@
 #ifndef APPLEDTLIB_H
 #define APPLEDTLIB_H
 
-#include <stddef.h>
-#include <stdint.h>
+#include <Base.h>
 
 
 #define CMDLINE_LENGTH_RV1 256
@@ -80,39 +79,39 @@ struct boot_args {
 
 typedef struct
 {
-    uint32_t nprop;
-    uint32_t nchld;
+    UINT32 nprop;
+    UINT32 nchld;
     char prop[];
 } dt_node_t;
 
 typedef struct
 {
     char key[DT_KEY_LEN];
-    uint32_t len;
+    UINT32 len;
     char val[];
 } dt_prop_t;
 
-int dt_check(void *mem, size_t size, size_t *offp) __asm__("_dt_check$64");
-int dt_parse(dt_node_t *node, int depth, size_t *offp, int (*cb_node)(void*, dt_node_t*, int), void *cbn_arg, int (*cb_prop)(void*, dt_node_t*, int, const char*, void*, size_t), void *cbp_arg) __asm__("_dt_parse$64");
+int dt_check(void *mem, UINTN size, UINTN *offp) __asm__("_dt_check$64");
+int dt_parse(dt_node_t *node, int depth, UINTN *offp, int (*cb_node)(void*, dt_node_t*, int), void *cbn_arg, int (*cb_prop)(void*, dt_node_t*, int, const char*, void*, UINTN), void *cbp_arg) __asm__("_dt_parse$64");
 dt_node_t* dt_find(dt_node_t *node, const char *name);
-void* dt_prop(dt_node_t *node, const char *key, size_t *lenp) __asm__("_dt_prop$64");
+void* dt_prop(dt_node_t *node, const char *key, UINTN *lenp) __asm__("_dt_prop$64");
 
 
 struct memmap
 {
-    uint64_t addr;
-    uint64_t size;
+    UINT64 addr;
+    UINT64 size;
 };
 
 dt_node_t* dt_node(dt_node_t *node, const char *name);
 dt_node_t* dt_node_parent(dt_node_t *node);
 dt_node_t* dt_get(const char *name);
-void* dt_node_prop(dt_node_t *node, const char *prop, size_t *size);
-void* dt_get_prop(const char *device, const char *prop, size_t *size) __asm__("_dt_get_prop$64");
-uint32_t dt_node_u32(dt_node_t *node, const char *prop, uint32_t idx);
-uint32_t dt_get_u32(const char *device, const char *prop, uint32_t idx);
-uint64_t dt_node_u64(dt_node_t *node, const char *prop, uint32_t idx);
-uint64_t dt_get_u64(const char *device, const char *prop, uint32_t idx);
-int dt_node_reg(dt_node_t *node, uint32_t idx, uint64_t *paddr, uint64_t *psize);
+void* dt_node_prop(dt_node_t *node, const char *prop, UINTN *size);
+void* dt_get_prop(const char *device, const char *prop, UINTN *size) __asm__("_dt_get_prop$64");
+UINT32 dt_node_u32(dt_node_t *node, const char *prop, UINT32 idx);
+UINT32 dt_get_u32(const char *device, const char *prop, UINT32 idx);
+UINT64 dt_node_u64(dt_node_t *node, const char *prop, UINT32 idx);
+UINT64 dt_get_u64(const char *device, const char *prop, UINT32 idx);
+int dt_node_reg(dt_node_t *node, UINT32 idx, UINT64 *paddr, UINT64 *psize);
 
 #endif /* APPLEDTLIB_H */

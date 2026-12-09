@@ -137,9 +137,12 @@ int main(int argc, char **argv)
         check(try_table(copy, aml_size) == 0, what);  \
     } while (0)
     CASE(find("/chosen", "chip-id")->value = 0x8152, "other chip: withheld");
-    CASE(find("/chosen", "board-id")->value = 0x22, "other board: withheld");
     CASE(find("/chosen", "chip-id")->present = 0, "no chip-id: withheld");
-    CASE(find("/chosen", "board-id")->width = 8, "malformed board-id: withheld");
+    CASE(find("/chosen", "chip-id")->width = 8, "malformed chip-id: withheld");
+    memcpy(props, saved, sizeof(props));
+    find("/chosen", "board-id")->value = 0x26;
+    check(try_table(copy, aml_size) == 1 && memcmp(copy, aml, aml_size) == 0,
+          "other T8142 board (J815) with ADT dcp/disp0: admitted, unchanged");
     CASE(find("/arm-io/dcp", "compatible")->present = 0, "no ADT dcp: withheld");
     CASE(find("/arm-io/disp0", "compatible")->present = 0, "no ADT disp0: withheld");
     CASE(find("/arm-io/dcp", "compatible")->width = 0, "empty dcp compatible: withheld");

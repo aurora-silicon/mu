@@ -165,14 +165,14 @@ FvNameGuid         = 84c90f2e-22a5-4c84-a199-a17f7ea7cf6d
   INF MdeModulePkg/Universal/Disk/RamDiskDxe/RamDiskDxe.inf
   INF AppleSiliconPkg/Drivers/BootRamdiskHelperDxe/BootRamdiskHelperDxe.inf
 !if $(J804_WINDOWS_AHCI) == TRUE
-  # D1: the carrier-emulated AHCI disk. J804AhciDxe must stay after
+  # D1: the carrier-emulated AHCI disk. CarrierAhciDxe must stay after
   # BootRamdiskHelperDxe (same-pass dispatch follows FV order; its depex is a
   # superset of the helper's).
   INF MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf
   INF MdeModulePkg/Bus/Pci/SataControllerDxe/SataControllerDxe.inf
   INF MdeModulePkg/Bus/Ata/AtaAtapiPassThru/AtaAtapiPassThru.inf
   INF MdeModulePkg/Bus/Ata/AtaBusDxe/AtaBusDxe.inf
-  INF MacBookPro2026Pkg/Drivers/J804AhciDxe/J804AhciDxe.inf
+  INF AppleSiliconPkg/Drivers/CarrierAhciDxe/CarrierAhciDxe.inf
 !endif
 
   INF MdeModulePkg/Universal/HiiDatabaseDxe/HiiDatabaseDxe.inf

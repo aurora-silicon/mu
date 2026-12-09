@@ -33,7 +33,7 @@ AuraDtReadU32 (
   )
 {
   CONST VOID  *Property;
-  size_t      Length;
+  UINTN      Length;
 
   Property = dt_get_prop (Node, Name, &Length);
   if ((Property == NULL) || (Length != sizeof (*Value))) {
@@ -52,7 +52,7 @@ AuraDtReadU64 (
   )
 {
   CONST VOID  *Property;
-  size_t      Length;
+  UINTN      Length;
 
   Property = dt_get_prop (Node, Name, &Length);
   if ((Property == NULL) || (Length != sizeof (*Value))) {

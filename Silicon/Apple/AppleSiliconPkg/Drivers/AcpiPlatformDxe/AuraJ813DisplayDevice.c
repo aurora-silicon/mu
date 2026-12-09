@@ -4,7 +4,7 @@
  * DISP.asl, ACPI\AURA8180).
  *
  * The SSDT is admitted only in images built with PcdAppleJ813DisplayDevice,
- * on chip 0x8142 / board 0x24, when the ADT describes /arm-io/dcp and
+ * on T8142 (chip 0x8142), when the ADT describes /arm-io/dcp and
  * /arm-io/disp0. Its seven MMIO windows are fixed T8142 addresses and are
  * not patched. Any doubt withholds the device; BasicDisplay is unaffected
  * either way.
@@ -28,7 +28,7 @@ ReadU32 (
   )
 {
   CONST VOID  *Property;
-  size_t      Length;
+  UINTN      Length;
 
   Property = dt_get_prop (Node, Name, &Length);
   if ((Property == NULL) || (Length != sizeof (*Value))) {
@@ -45,7 +45,7 @@ NodePresent (
   IN CONST CHAR8  *Node
   )
 {
-  size_t  Length;
+  UINTN  Length;
 
   return dt_get_prop (Node, "compatible", &Length) != NULL && Length != 0;
 }
@@ -75,10 +75,9 @@ AppleJ813DisplayTableAdmitted (
     return FALSE;
   }
 
-  if (!ReadU32 ("/chosen", "chip-id", &Value) || (Value != 0x8142) ||
-      !ReadU32 ("/chosen", "board-id", &Value) || (Value != 0x24))
-  {
-    DEBUG ((DEBUG_ERROR, "Aura J813 display: not J813; AURA8180 withheld\n"));
+  Value = 0;
+  if (!ReadU32 ("/chosen", "chip-id", &Value) || (Value != 0x8142)) {
+    DEBUG ((DEBUG_ERROR, "Aura J813 display: not T8142 (chip-id 0x%x); AURA8180 withheld\n", Value));
     return FALSE;
   }
 

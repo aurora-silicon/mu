@@ -29,7 +29,7 @@ ReadSelection (
 {
   dt_node_t   *Chosen;
   CONST VOID  *Property;
-  size_t      Length;
+  UINTN      Length;
   UINT32      Value;
 
   /* dt_prop, not dt_get_prop: an absent marker is the normal default and

@@ -297,7 +297,7 @@ GpuPoolChosenU32 (
   )
 {
   CONST UINT8  *Bytes;
-  size_t       Length;
+  UINTN       Length;
 
   Length = 0;
   Bytes  = dt_prop (Chosen, Name, &Length);
@@ -332,8 +332,7 @@ GpuPoolSelected (
   return (BOOLEAN)((Chosen != NULL) &&
                    GpuPoolChosenU32 (Chosen, AURA_J813_GPU_POOL_UNIFIED_MARKER, &Value) &&
                    (Value == 1) &&
-                   GpuPoolChosenU32 (Chosen, "chip-id", &Value) && (Value == 0x8142) &&
-                   GpuPoolChosenU32 (Chosen, "board-id", &Value) && (Value == 0x24));
+                   GpuPoolChosenU32 (Chosen, "chip-id", &Value) && (Value == 0x8142));
 }
 
 // iBoot's TZ carveouts, the ranges Aura unmaps from the guest's stage 2
@@ -348,7 +347,7 @@ GpuPoolCarveouts (
   STATIC CONST CHAR8  *Names[] = { "region-id-2", "region-id-4" };
   dt_node_t           *Node;
   CONST UINT8         *Bytes;
-  size_t              Length;
+  UINTN              Length;
   UINT64              Base;
   UINT64              Size;
   UINTN               Index;

@@ -13,12 +13,15 @@
 #define TRUE true
 #define FALSE false
 #define DEBUG(x) ((void)0)
+#define DEBUG_INIT 0
 #define DEBUG_INFO 0
 #define DEBUG_ERROR 0
+#define FixedPcdGetBool(x) TRUE
 #define CompareMem memcmp
 #define CopyMem memcpy
 #define SIGNATURE_32(a,b,c,d) ((uint32_t)(a)|((uint32_t)(b)<<8)|((uint32_t)(c)<<16)|((uint32_t)(d)<<24))
 typedef bool BOOLEAN;
+typedef char CHAR8;
 typedef size_t UINTN;
 typedef uint32_t UINT32;
 typedef struct __attribute__((packed)) {
@@ -37,6 +40,15 @@ static const void *dt_get_prop(const char *path, const char *name, size_t *lengt
     return Present ? Property : NULL;
 }
 static bool AppleN1TableAdmitted(const EFI_ACPI_DESCRIPTION_HEADER *table, UINTN size) {
+    (void)table; (void)size; return true;
+}
+static bool AppleG17GpuTableAdmitted(EFI_ACPI_DESCRIPTION_HEADER *table, UINTN size) {
+    (void)table; (void)size; return true;
+}
+static bool AppleJ813DisplayTableAdmitted(const EFI_ACPI_DESCRIPTION_HEADER *table, UINTN size) {
+    (void)table; (void)size; return true;
+}
+static bool AppleJ516cGpuTableAdmitted(EFI_ACPI_DESCRIPTION_HEADER *table, UINTN size) {
     (void)table; (void)size; return true;
 }
 static void FreePool(void *p) { (void)p; Freed=true; }

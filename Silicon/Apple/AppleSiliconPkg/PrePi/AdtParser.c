@@ -184,7 +184,7 @@ J804GpuEarlyCarvePool (
 {
   dt_node_t             *Chosen;
   CONST VOID            *Value;
-  size_t                Length;
+  UINTN                Length;
   J804_GPU_PROPERTY     Property;
   J804_GPU_HANDOFF      Handoff;
   J804_GPU_STATUS       Status;

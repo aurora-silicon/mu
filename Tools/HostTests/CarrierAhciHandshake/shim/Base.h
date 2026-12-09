@@ -1,10 +1,10 @@
-/* Host shim: just enough of EDK2's Base.h for AppendedRamdisk.h. */
+/* Host shim: just enough of EDK2's Base.h for CarrierAhciHandshake.h. */
 #ifndef HOST_SHIM_BASE_H_
 #define HOST_SHIM_BASE_H_
 #include <stdint.h>
 #include <stddef.h>
 typedef uint64_t UINT64; typedef uint32_t UINT32; typedef uint16_t UINT16; typedef uint8_t UINT8;
-typedef uintptr_t UINTN; typedef unsigned char BOOLEAN; typedef void VOID; typedef UINT64 EFI_PHYSICAL_ADDRESS;
+typedef uintptr_t UINTN; typedef unsigned char BOOLEAN; typedef void VOID; typedef char CHAR8; typedef UINT64 EFI_PHYSICAL_ADDRESS;
 #define TRUE 1
 #define FALSE 0
 #define IN

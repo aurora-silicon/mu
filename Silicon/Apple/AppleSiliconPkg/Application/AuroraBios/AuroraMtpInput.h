@@ -424,6 +424,13 @@ AuroraMtpHwPoll (
   );
 
 BOOLEAN
+AuroraMtpHwPollRaw (
+  IN OUT AURORA_MTP_CONTEXT       *Ctx,
+  IN     UINT32                   NowMs,
+  OUT    AURORA_MTP_INPUT_EVENTS  *Events
+  );
+
+BOOLEAN
 AuroraKblHwInit (
   OUT AURORA_KBL_CONTEXT  *Kbl,
   IN  UINT32              InitialBrightness

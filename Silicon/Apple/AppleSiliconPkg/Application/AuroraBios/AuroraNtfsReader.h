@@ -53,4 +53,45 @@ AuroraNtfsFindMagicBinInDir (
   UINTN                MatchedNameCap
   );
 
+// Opaque streaming read handle for multi-GiB files (e.g. Windows 7 .iso on NTFS).
+typedef struct AURORA_NTFS_STREAM_S AURORA_NTFS_STREAM;
+
+AURORA_NTFS_STREAM *
+AuroraNtfsStreamOpen (
+  AURORA_NTFS_READ_FN  ReadFn,
+  VOID                 *Context,
+  UINT64               PartitionSizeBytes,
+  const char           *Path
+  );
+
+UINT64
+AuroraNtfsStreamSize (
+  const AURORA_NTFS_STREAM  *Stream
+  );
+
+BOOLEAN
+AuroraNtfsStreamRead (
+  const AURORA_NTFS_STREAM  *Stream,
+  UINT64                    ByteOffset,
+  UINTN                     Length,
+  UINT8                     *OutBuffer
+  );
+
+VOID
+AuroraNtfsStreamClose (
+  AURORA_NTFS_STREAM  *Stream
+  );
+
+// List up to MaxEntries filenames ending with Ext (e.g. ".iso") in DirPath ("" or "ISOs").
+UINT32
+AuroraNtfsListExtInDir (
+  AURORA_NTFS_READ_FN  ReadFn,
+  VOID                 *Context,
+  UINT64               PartitionSizeBytes,
+  const char           *DirPath,
+  const char           *Ext,
+  char                 OutNames[][64],
+  UINT32               MaxEntries
+  );
+
 #endif  // AURORA_NTFS_READER_H_

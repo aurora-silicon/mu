@@ -295,7 +295,7 @@ STATIC UINT32 AppleAicV3ReadOffset(
     IN UINT32 Default
 )
 {
-    size_t Size = 0;
+    UINTN Size = 0;
     UINT32 *Value = dt_node_prop(Node, Property, &Size);
 
     if ((Value == NULL) || (Size < sizeof(UINT32))) {
@@ -433,7 +433,7 @@ STATIC EFI_STATUS EFIAPI AppleAicV2CalculateRegisterOffsets(IN VOID)
          * property is absent -- so the presence check has to go through
          * dt_node_prop().
          */
-        size_t ExtIntBaseSize = 0;
+        UINTN ExtIntBaseSize = 0;
         UINT32 *ExtIntBase = dt_node_prop(InterruptControllerNode, "extint-baseaddress", &ExtIntBaseSize);
 
         if ((ExtIntBase != NULL) && (ExtIntBaseSize >= sizeof(UINT32))) {
@@ -500,7 +500,7 @@ STATIC EFI_STATUS EFIAPI AppleAicV2CalculateRegisterOffsets(IN VOID)
     }
 
 
-    size_t ExtIntrCfgStrideSize = 0;
+    UINTN ExtIntrCfgStrideSize = 0;
     UINT32 *ExtIntrCfgStride = dt_node_prop(InterruptControllerNode, "extintrcfg-stride", &ExtIntrCfgStrideSize);
 
     if ((ExtIntrCfgStride != NULL) && (ExtIntrCfgStrideSize >= sizeof(UINT32))) {

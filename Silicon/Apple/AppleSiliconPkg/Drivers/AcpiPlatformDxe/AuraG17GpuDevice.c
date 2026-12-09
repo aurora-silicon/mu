@@ -3,7 +3,7 @@
  * J813 G17 GPU device (Platform/J813BoardPkg/AcpiTables/GPU.asl).
  *
  * The SSDT is admitted only in images built with PcdAppleG17GpuProbe, on
- * chip 0x8142 / board 0x24, when every one of the six iBoot GPU regions in
+ * T8142 (chip 0x8142), when every one of the six iBoot GPU regions in
  * /arm-io/sgx is well formed and lies wholly outside UEFI system memory (so
  * Windows can never allocate it). Their base/size then replace the six
  * placeholder QWordMemory descriptors. Any doubt withholds the device.
@@ -34,6 +34,8 @@
 #include "AuraAcpiPatchHelpers.h"
 
 #define G17_REGIONS          6
+#define G17_DATA_GFX         4U
+#define G17_DATA_GFX1        5U
 #define G17_UNIFIED_MAXIMUM  AURA_GPU_UNIFIED_MAXIMUM /* agxw_unified_resources.c: ranges 3-6 */
 #define G17_PAGE             AURA_GPU_PAGE_SIZE
 #define G17_PHYS_LIMIT       AURA_GPU_PHYS_LIMIT
@@ -44,9 +46,105 @@ STATIC CONST CHAR8  *mNames[G17_REGIONS] = {
   "gfx-handoff",          "gpu-region", "gfx-shared-region",
   "gfx-shared-l2-region", "gfx-data",   "gfx1-data"
 };
-/* Linux m5: handoff >= 0x648, ttbs >= 0x400, pagetables >= 0x44000; DATA exact. */
-STATIC CONST UINT64  mMinimum[G17_REGIONS] = { 0x648, 0x400, 0x44000, G17_PAGE, 0x134000, 0x130000 };
+/* Linux m5: handoff >= 0x648, ttbs >= 0x400, pagetables >= 0x44000; DATA exact
+ * per firmware generation in mDataLayouts[]. */
+STATIC CONST UINT64   mMinimum[G17_REGIONS] = { 0x648, 0x400, 0x44000, G17_PAGE, 0, 0 };
 STATIC CONST BOOLEAN  mExact[G17_REGIONS]   = { FALSE, FALSE, FALSE, FALSE, TRUE, TRUE };
+
+/* aura-win's measurement of the loaded GPU firmware (windows_esp_boot.c):
+ * /chosen/aura,windows-gpu-fw-v1 = build, __TEXT size, __TEXT base, SHA-256.
+ * The 27.2 DATA sizes are admitted only with build 26B123, the one firmware
+ * whose tables AppleAgxWddm's common26 profile carries. */
+#define G17_FW_MARKER        "aura,windows-gpu-fw-v1"
+#define G17_FW_BUILD_26B123  0x0026B123U
+
+typedef struct {
+  UINT32   Build;
+  BOOLEAN  RequireMarker;
+  UINT64   GfxDataSize;
+  UINT64   Gfx1DataSize;
+} G17_DATA_LAYOUT;
+
+STATIC CONST G17_DATA_LAYOUT  mDataLayouts[] = {
+  { 0,                   FALSE, 0x134000, 0x130000 }, /* macOS 26.x (25G76) */
+  { G17_FW_BUILD_26B123, TRUE,  0x0C0000, 0x0B4000 }, /* macOS 27.2 (26B123) */
+};
+
+#pragma pack(1)
+typedef struct {
+  UINT32  Build;
+  UINT32  TextSize;
+  UINT64  TextBase;
+  UINT8   Digest[32];
+} AURA_G17_GPU_FW;
+#pragma pack()
+
+STATIC
+BOOLEAN
+DataRegionSizeValid (
+  IN UINTN   Index,
+  IN UINT64  Size
+  )
+{
+  UINTN  Layout;
+
+  for (Layout = 0; Layout < ARRAY_SIZE (mDataLayouts); Layout++) {
+    UINT64  Expected;
+
+    Expected = (Index == G17_DATA_GFX)
+                 ? mDataLayouts[Layout].GfxDataSize
+                 : mDataLayouts[Layout].Gfx1DataSize;
+    if (Size == Expected) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+STATIC
+CONST G17_DATA_LAYOUT *
+FindDataLayout (
+  IN UINT64  GfxDataSize,
+  IN UINT64  Gfx1DataSize
+  )
+{
+  UINTN  Layout;
+
+  for (Layout = 0; Layout < ARRAY_SIZE (mDataLayouts); Layout++) {
+    if ((mDataLayouts[Layout].GfxDataSize == GfxDataSize) &&
+        (mDataLayouts[Layout].Gfx1DataSize == Gfx1DataSize))
+    {
+      return &mDataLayouts[Layout];
+    }
+  }
+
+  return NULL;
+}
+
+STATIC
+UINT32
+ReadFirmwareBuild (
+  VOID
+  )
+{
+  dt_node_t        *Chosen;
+  CONST VOID       *Property;
+  UINTN            Length;
+  AURA_G17_GPU_FW  Fw;
+
+  Chosen   = dt_get ("/chosen");
+  Length   = 0;
+  Property = (Chosen != NULL) ? dt_prop (Chosen, G17_FW_MARKER, &Length) : NULL;
+  if ((Property == NULL) || (Length != sizeof (Fw))) {
+    return 0;
+  }
+
+  CopyMem (&Fw, Property, sizeof (Fw));
+  DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura G17 GPU: firmware __TEXT 0x%lx+0x%x build 0x%x\n",
+          Fw.TextBase, Fw.TextSize, Fw.Build));
+  return Fw.Build;
+}
 
 /* Every byte of [Base, Base + Size) is GCD Reserved memory: what MemoryPeim's
  * EFI_RESOURCE_MEMORY_RESERVED HOB becomes, and what the memory map Windows
@@ -137,17 +235,19 @@ AppleG17GpuTableAdmitted (
   IN     UINTN                        Size
   )
 {
-  UINT64  Base[G17_REGIONS];
-  UINT64  Length[G17_REGIONS];
-  UINT64  PoolBase;
-  UINT64  PoolSize;
-  UINT32  Value;
-  UINTN   Index;
-  UINTN   Other;
-  BOOLEAN       Unified;
-  BOOLEAN       Pooled;
-  CONST CHAR8   *Hid;
-  size_t        PropertyLength;
+  UINT64                 Base[G17_REGIONS];
+  UINT64                 Length[G17_REGIONS];
+  UINT64                 PoolBase;
+  UINT64                 PoolSize;
+  UINT32                 Value;
+  UINT32                 FwBuild;
+  UINTN                  Index;
+  UINTN                  Other;
+  BOOLEAN                Unified;
+  BOOLEAN                Pooled;
+  CONST CHAR8            *Hid;
+  CONST G17_DATA_LAYOUT  *DataLayout;
+  UINTN                  PropertyLength;
 
   if ((Size < sizeof (*Table)) || (Table->Length > Size)) {
     return FALSE;
@@ -185,10 +285,9 @@ AppleG17GpuTableAdmitted (
     return FALSE;
   }
 
-  if (!AuraDtReadU32 ("/chosen", "chip-id", &Value) || (Value != 0x8142) ||
-      !AuraDtReadU32 ("/chosen", "board-id", &Value) || (Value != 0x24))
-  {
-    DEBUG ((DEBUG_ERROR, "Aura G17 GPU: not J813; %a withheld\n", Hid));
+  Value = 0;
+  if (!AuraDtReadU32 ("/chosen", "chip-id", &Value) || (Value != 0x8142)) {
+    DEBUG ((DEBUG_ERROR, "Aura G17 GPU: not T8142 (chip-id 0x%x); %a withheld\n", Value, Hid));
     return FALSE;
   }
 
@@ -207,8 +306,9 @@ AppleG17GpuTableAdmitted (
       return FALSE;
     }
 
-    if ((Length[Index] < mMinimum[Index]) ||
-        (mExact[Index] && (Length[Index] != mMinimum[Index])) ||
+    if ((mExact[Index]
+           ? !DataRegionSizeValid (Index, Length[Index])
+           : (Length[Index] < mMinimum[Index])) ||
         (Unified && !mExact[Index] && (Length[Index] > G17_UNIFIED_MAXIMUM)) ||
         (((Base[Index] | Length[Index]) & (G17_PAGE - 1)) != 0) ||
         (Base[Index] < G17_DRAM_BASE) || (Base[Index] >= G17_PHYS_LIMIT) ||
@@ -234,6 +334,26 @@ AppleG17GpuTableAdmitted (
         return FALSE;
       }
     }
+  }
+
+  /* Match the DATA region pair against known firmware layouts, and cross-check
+   * symmetrically against aura-win's firmware marker when present so a known
+   * build cannot be paired with another generation's DATA layout. */
+  DataLayout = FindDataLayout (Length[G17_DATA_GFX], Length[G17_DATA_GFX1]);
+  if (DataLayout == NULL) {
+    DEBUG ((DEBUG_ERROR, "Aura G17 GPU: mixed DATA sizes 0x%lx/0x%lx; %a withheld\n",
+            Length[G17_DATA_GFX], Length[G17_DATA_GFX1], Hid));
+    return FALSE;
+  }
+
+  FwBuild = ReadFirmwareBuild ();
+  if ((DataLayout->RequireMarker && (FwBuild != DataLayout->Build)) ||
+      ((FwBuild != 0) && (FwBuild != DataLayout->Build)))
+  {
+    DEBUG ((DEBUG_ERROR,
+            "Aura G17 GPU: DATA layout 0x%lx/0x%lx does not match firmware build 0x%x; %a withheld\n",
+            Length[G17_DATA_GFX], Length[G17_DATA_GFX1], FwBuild, Hid));
+    return FALSE;
   }
 
   PoolBase = 0;

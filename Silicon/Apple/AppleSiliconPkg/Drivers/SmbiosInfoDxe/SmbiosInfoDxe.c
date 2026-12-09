@@ -785,7 +785,7 @@ CopyAdtString (
   )
 {
   CONST CHAR8  *Value;
-  size_t       Length;
+  UINTN       Length;
   UINTN        Index;
 
   Buffer[0] = '\0';

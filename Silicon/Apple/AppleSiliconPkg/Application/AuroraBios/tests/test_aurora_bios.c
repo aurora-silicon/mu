@@ -45,6 +45,61 @@ WrLe64 (UINT8 *P, UINT64 V)
 }
 
 static void
+SavePpm (
+  const char    *PreviewDir,
+  const char    *Name,
+  const UINT32  *Fb,
+  INT32         W,
+  INT32         H
+  )
+{
+  char  Path[512];
+  FILE  *F;
+  int   I;
+
+  if (PreviewDir == NULL) {
+    return;
+  }
+  snprintf (Path, sizeof (Path), "%s/%s", PreviewDir, Name);
+  F = fopen (Path, "wb");
+  if (F == NULL) {
+    return;
+  }
+  fprintf (F, "P6\n%d %d\n255\n", W, H);
+  for (I = 0; I < W * H; I++) {
+    UINT8  Rgb[3] = {
+      (UINT8)((Fb[I] >> 16) & 0xFFu),
+      (UINT8)((Fb[I] >> 8) & 0xFFu),
+      (UINT8)(Fb[I] & 0xFFu)
+    };
+    fwrite (Rgb, 1, 3, F);
+  }
+  fclose (F);
+}
+
+static void
+AssertNoControlOverlap (
+  const AURORA_BIOS_STATE  *S
+  )
+{
+  INT32  I;
+  INT32  J;
+
+  for (I = 0; I < S->ControlCount; I++) {
+    const AURORA_UI_RECT  *A = &S->Controls[I];
+    assert (A->W > 0 && A->H > 0);
+    assert (A->X >= 0 && A->Y >= 0);
+    assert (A->X + A->W <= S->Width && A->Y + A->H <= S->Height);
+    for (J = I + 1; J < S->ControlCount; J++) {
+      const AURORA_UI_RECT  *B = &S->Controls[J];
+      BOOLEAN               OverlapX = (A->X < B->X + B->W) && (B->X < A->X + A->W);
+      BOOLEAN               OverlapY = (A->Y < B->Y + B->H) && (B->Y < A->Y + A->H);
+      assert (!(OverlapX && OverlapY));
+    }
+  }
+}
+
+static void
 TestConfigAndUi (
   const char  *PreviewDir
   )
@@ -54,10 +109,22 @@ TestConfigAndUi (
   AURORA_BIOS_CONFIG Cfg;
 
   AuroraBiosConfigSetDefaults (&Cfg);
+  assert (Cfg.Version == 6u);
   assert (AuroraBiosConfigValidate (&Cfg));
   assert (Cfg.KbdBacklightLevel == 3u);
   assert (Cfg.VirtualizationEnable == 1u);
+  assert (Cfg.CsmEnable == 0u);
+  assert (Cfg.CsmBootDeviceOrder == AURORA_CSM_BOOT_AUTO);
+  assert (Cfg.CsmNicEnable == 1u);
+  assert (Cfg.CsmPxeEnable == 1u);
+  assert (Cfg.CsmAudioEnable == 1u);
+  assert (Cfg.CsmUsbEnable == 1u);
+  assert (Cfg.ArmBootDeviceOrder == AURORA_ARM_BOOT_UEFI_ORDER);
+  assert (Cfg.ArmPreferredBootPath[0] == '\0');
+  assert (Cfg.ArmPreferredBootLabel[0] == '\0');
   assert (AuroraBiosKblLevelToPwm (Cfg.KbdBacklightLevel) == 192u);
+
+  // CRC32 tamper detection across v6 fields
   Cfg.FastBoot ^= 1u;
   assert (!AuroraBiosConfigValidate (&Cfg));
   AuroraBiosConfigFinalize (&Cfg);
@@ -66,6 +133,39 @@ TestConfigAndUi (
   assert (!AuroraBiosConfigValidate (&Cfg));
   AuroraBiosConfigFinalize (&Cfg);
   assert (AuroraBiosConfigValidate (&Cfg));
+
+  Cfg.ArmBootDeviceOrder = AURORA_ARM_BOOT_USB_FIRST;
+  assert (!AuroraBiosConfigValidate (&Cfg));
+  AuroraBiosConfigFinalize (&Cfg);
+  assert (AuroraBiosConfigValidate (&Cfg));
+
+  strcpy (Cfg.ArmPreferredBootPath, "\\EFI\\ubuntu\\grubaa64.efi");
+  strcpy (Cfg.ArmPreferredBootLabel, "Ubuntu Linux (ARM64)");
+  assert (!AuroraBiosConfigValidate (&Cfg));
+  AuroraBiosConfigFinalize (&Cfg);
+  assert (AuroraBiosConfigValidate (&Cfg));
+
+  Cfg.CsmBootDeviceOrder = AURORA_CSM_BOOT_PXE;
+  Cfg.CsmNicEnable       = 0u;
+  Cfg.CsmPxeEnable       = 0u;
+  Cfg.CsmAudioEnable     = 0u;
+  Cfg.CsmUsbEnable       = 0u;
+  assert (!AuroraBiosConfigValidate (&Cfg));
+  AuroraBiosConfigFinalize (&Cfg);
+  assert (AuroraBiosConfigValidate (&Cfg));
+
+  // Out-of-range v6 enum rejection even after CRC32 finalize
+  Cfg.ArmBootDeviceOrder = 4u;
+  AuroraBiosConfigFinalize (&Cfg);
+  assert (!AuroraBiosConfigValidate (&Cfg));
+  Cfg.ArmBootDeviceOrder = AURORA_ARM_BOOT_UEFI_ORDER;
+  Cfg.CsmBootDeviceOrder = 5u;
+  AuroraBiosConfigFinalize (&Cfg);
+  assert (!AuroraBiosConfigValidate (&Cfg));
+  Cfg.CsmBootDeviceOrder = AURORA_CSM_BOOT_AUTO;
+  Cfg.CsmPxeEnable = 2u;
+  AuroraBiosConfigFinalize (&Cfg);
+  assert (!AuroraBiosConfigValidate (&Cfg));
 
   AuroraBiosStateInit (&S, 2560, 1664);
   assert (S.Width == 1280 && S.Height == 800 && S.UiScale == 2 && S.TopInsetPx == 64);
@@ -81,56 +181,74 @@ TestConfigAndUi (
   S.Info.MtpTpReady     = TRUE;
   S.Info.MtpFwLoaded    = TRUE;
   S.Info.KblActive      = TRUE;
-  S.Info.VirtSupported  = TRUE;
-  S.Info.VirtArmed      = TRUE;
-  S.Info.MtpPacketsRx   = 184u;
-  S.Info.MtpKbReports   = 12u;
-  S.Info.MtpTpReports   = 148u;
-  S.Info.UptimeSec      = 42u;
+  S.Info.VirtSupported     = TRUE;
+  S.Info.VirtArmed         = TRUE;
+  S.Info.CsmTsoSupported   = TRUE;
+  S.Info.CsmTsoActive      = TRUE;
+  S.Info.CsmHwMmuSupported = TRUE;
+  S.Info.CsmMaxVcpus       = 4u;
+  S.Info.MtpPacketsRx      = 184u;
+  S.Info.MtpKbReports      = 12u;
+  S.Info.MtpTpReports      = 148u;
+  S.Info.UptimeSec         = 42u;
   strcpy (S.Info.MtpFwSource, "NTFS");
 
-  S.BootEntryCount = 3u;
-  strcpy (S.BootEntries[0].Description, "Windows Boot Manager");
+  S.CsmIsoCount = 3u;
+  strcpy (S.CsmIsoList[0], "win7.iso");
+  strcpy (S.CsmIsoList[1], "winxp-x64.iso");
+  strcpy (S.CsmIsoList[2], "USB-Drive");
+
+  S.BootEntryCount = 5u;
+  strcpy (S.BootEntries[0].Description, "Windows Boot Manager (ARM64)");
+  strcpy (S.BootEntries[0].LoaderPath, "\\EFI\\Microsoft\\Boot\\bootmgfw.efi");
   S.BootEntries[0].OptionNumber = 1u;
-  strcpy (S.BootEntries[1].Description, "UEFI Internal Shell");
-  S.BootEntries[1].OptionNumber = 2u;
-  strcpy (S.BootEntries[2].Description, "EFI Apple NVMe Partition");
-  S.BootEntries[2].OptionNumber = 3u;
+  S.BootEntries[0].MediaKind    = AURORA_MEDIA_NVME;
+  S.BootEntries[0].IsRemovable  = FALSE;
+  S.BootEntries[0].HostSlot     = 0u;
+
+  strcpy (S.BootEntries[1].Description, "Ubuntu Linux USB (ARM64)");
+  strcpy (S.BootEntries[1].LoaderPath, "\\EFI\\ubuntu\\grubaa64.efi");
+  S.BootEntries[1].OptionNumber = AURORA_BOOT_OPT_DYNAMIC;
+  S.BootEntries[1].MediaKind    = AURORA_MEDIA_USB;
+  S.BootEntries[1].IsRemovable  = TRUE;
+  S.BootEntries[1].HostSlot     = 1u;
+
+  strcpy (S.BootEntries[2].Description, "ARM64 Network Boot (PXE)");
+  S.BootEntries[2].OptionNumber = AURORA_BOOT_OPT_DYNAMIC;
+  S.BootEntries[2].MediaKind    = AURORA_MEDIA_PXE;
+  S.BootEntries[2].IsRemovable  = FALSE;
+  S.BootEntries[2].HostSlot     = 2u;
+
+  strcpy (S.BootEntries[3].Description, "UEFI Internal Shell");
+  S.BootEntries[3].OptionNumber = 2u;
+  S.BootEntries[3].MediaKind    = AURORA_MEDIA_SHELL;
+  S.BootEntries[3].IsShell      = TRUE;
+  S.BootEntries[3].HostSlot     = 3u;
+
+  strcpy (S.BootEntries[4].Description, "Fedora Linux (ARM64)");
+  strcpy (S.BootEntries[4].LoaderPath, "\\EFI\\fedora\\grubaa64.efi");
+  S.BootEntries[4].OptionNumber = AURORA_BOOT_OPT_DYNAMIC;
+  S.BootEntries[4].MediaKind    = AURORA_MEDIA_NVME;
+  S.BootEntries[4].IsRemovable  = FALSE;
+  S.BootEntries[4].HostSlot     = 4u;
 
   AuroraBiosBuildLayout (&S);
   assert (S.ControlCount >= 18);
+  AssertNoControlOverlap (&S);
 
   Fb = (UINT32 *)calloc ((size_t)S.Width * (size_t)S.Height, sizeof (UINT32));
   assert (Fb != NULL);
 
-  // Render Easy Mode
+  // Render Easy Mode (with [NVMe]/[USB]/[PXE]/[SHELL] Boot Sequence badges)
   AuroraBiosRender (&S, Fb);
   AuroraBiosDrawCursor (Fb, S.Width, S.Height, 620, 410);
-
-  if (PreviewDir != NULL) {
-    char  Path[512];
-    FILE  *F;
-    snprintf (Path, sizeof (Path), "%s/easy_mode.ppm", PreviewDir);
-    F = fopen (Path, "wb");
-    if (F != NULL) {
-      int  I;
-      fprintf (F, "P6\n%d %d\n255\n", S.Width, S.Height);
-      for (I = 0; I < S.Width * S.Height; I++) {
-        UINT8  Rgb[3] = {
-          (UINT8)((Fb[I] >> 16) & 0xFFu),
-          (UINT8)((Fb[I] >> 8) & 0xFFu),
-          (UINT8)(Fb[I] & 0xFFu)
-        };
-        fwrite (Rgb, 1, 3, F);
-      }
-      fclose (F);
-    }
-  }
+  SavePpm (PreviewDir, "easy_mode.ppm", Fb, S.Width, S.Height);
 
   // Test switching to Advanced Mode via F2 key
   AuroraBiosHandleKey (&S, AURORA_KEY_F2);
   assert (S.Mode == AURORA_MODE_ADVANCED);
   assert (S.ActiveTab == AURORA_TAB_TWEAKER);
+  AssertNoControlOverlap (&S);
 
   // Navigate to Keyboard Backlight row (4th setting in Tweaker: index 13 + 3 = 16) and press Right
   S.FocusedCtrlIdx = 16;
@@ -148,29 +266,121 @@ TestConfigAndUi (
   AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.VirtualizationEnable == 1u);
 
+  // Exercise Advanced -> Settings tab (including v6 CSM Guest Peripherals & Networking)
+  S.ActiveTab = AURORA_TAB_SETTINGS;
+  AuroraBiosBuildLayout (&S);
+  AssertNoControlOverlap (&S);
+  // Rows 5..8 = Intel e1000 NIC (18), CSM PXE (19), Audio (20), USB (21)
+  S.FocusedCtrlIdx = 18; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmNicEnable == 0u);
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmNicEnable == 1u);
+  S.FocusedCtrlIdx = 19; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmPxeEnable == 0u);
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmPxeEnable == 1u);
+  S.FocusedCtrlIdx = 20; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmAudioEnable == 0u);
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmAudioEnable == 1u);
+  S.FocusedCtrlIdx = 21; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmUsbEnable == 0u);
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmUsbEnable == 1u);
+  AuroraBiosRender (&S, Fb);
+  SavePpm (PreviewDir, "settings_tab.ppm", Fb, S.Width, S.Height);
+
+  // Exercise Advanced -> Boot tab v6 controls (ARM64 Boot Order, CSM Boot Order, HW MMU, vCPUs, RAM, ISO/USB)
+  S.ActiveTab = AURORA_TAB_BOOT;
+  AuroraBiosBuildLayout (&S);
+  AssertNoControlOverlap (&S);
+  assert (S.Config.CsmHwMmuEnable == 1u);
+  assert (S.Config.CsmVcpuCount == 0u);
+  assert (S.Config.ArmBootDeviceOrder == AURORA_ARM_BOOT_UEFI_ORDER);
+  assert (S.Config.CsmBootDeviceOrder == AURORA_CSM_BOOT_AUTO);
+  // Row 1 = ARM64 Boot Order (index 13 + 1 = 14)
+  S.FocusedCtrlIdx = 14; AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Config.ArmBootDeviceOrder == AURORA_ARM_BOOT_NVME_FIRST);
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Config.ArmBootDeviceOrder == AURORA_ARM_BOOT_USB_FIRST);
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Config.ArmBootDeviceOrder == AURORA_ARM_BOOT_PXE);
+  AuroraBiosHandleKey (&S, AURORA_KEY_LEFT);
+  assert (S.Config.ArmBootDeviceOrder == AURORA_ARM_BOOT_USB_FIRST);
+  // Row 4 = CSM Boot Order (index 13 + 4 = 17)
+  S.FocusedCtrlIdx = 17; AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Config.CsmBootDeviceOrder == AURORA_CSM_BOOT_ISO_FIRST);
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Config.CsmBootDeviceOrder == AURORA_CSM_BOOT_USB_FIRST);
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Config.CsmBootDeviceOrder == AURORA_CSM_BOOT_HDD_FIRST);
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Config.CsmBootDeviceOrder == AURORA_CSM_BOOT_PXE);
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Config.CsmBootDeviceOrder == AURORA_CSM_BOOT_AUTO);
+  // Row 7 = CSM HW MMU (20), Row 8 = vCPUs (21), Row 9 = RAM (22), Row 10 = ISO/Media (23)
+  S.FocusedCtrlIdx = 20; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmHwMmuEnable == 0u);
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmHwMmuEnable == 1u);
+  S.FocusedCtrlIdx = 21; AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Config.CsmVcpuCount == 1u);
+  S.FocusedCtrlIdx = 22; AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Config.CsmRamMiB == 3072u);
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Config.CsmRamMiB == 4096u);
+  S.FocusedCtrlIdx = 23; AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (strcmp (S.Config.CsmIsoName, "win7.iso") == 0);
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (strcmp (S.Config.CsmIsoName, "winxp-x64.iso") == 0);
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (strcmp (S.Config.CsmIsoName, "USB-Drive") == 0);
+  AuroraBiosHandleKey (&S, AURORA_KEY_LEFT);
+  AuroraBiosHandleKey (&S, AURORA_KEY_LEFT);
+  assert (strcmp (S.Config.CsmIsoName, "win7.iso") == 0);
+
+  // Test moving [USB] Ubuntu Linux USB (ARM64) up to Boot #1 -> updates ArmPreferredBootPath/Label!
+  S.SelectedBootIdx = 1u;
+  // Find Move Up button (CTRL_BTN_BOOT_UP = index 13 + 11 + 5 = 29)
+  assert (S.Controls[29].Kind == AURORA_CTRL_BUTTON);
+  S.FocusedCtrlIdx = 29;
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.SelectedBootIdx == 0u);
+  assert (S.BootOrderDirty == TRUE);
+  assert (S.BootEntries[0].MediaKind == AURORA_MEDIA_USB);
+  assert (S.BootEntries[0].HostSlot == 1u);
+  assert (strcmp (S.Config.ArmPreferredBootPath, "\\EFI\\ubuntu\\grubaa64.efi") == 0);
+  assert (strcmp (S.Config.ArmPreferredBootLabel, "Ubuntu Linux USB (ARM64)") == 0);
+  assert (AuroraBiosCountModified (&S) > 0u);
+  S.PendingAction = AURORA_ACTION_NONE;
+
+  // Test Boot Selected Entry button (index 31) works for dynamically discovered ARM64 USB entry!
+  S.FocusedCtrlIdx = 31;
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.PendingAction == AURORA_ACTION_BOOT_OPTION);
+  assert (S.PendingActionArg == 0u);
+  S.PendingAction = AURORA_ACTION_NONE;
+
+  AuroraBiosConfigFinalize (&S.Config);
+  assert (AuroraBiosConfigValidate (&S.Config));
+
+  AuroraBiosRender (&S, Fb);
+  SavePpm (PreviewDir, "boot_tab.ppm", Fb, S.Width, S.Height);
+
+  S.ActiveTab = AURORA_TAB_SYSINFO;
+  AuroraBiosBuildLayout (&S);
+  AssertNoControlOverlap (&S);
+  AuroraBiosRender (&S, Fb);
+  SavePpm (PreviewDir, "sysinfo_tab.ppm", Fb, S.Width, S.Height);
+
+  S.ActiveTab = AURORA_TAB_TWEAKER;
+  AuroraBiosBuildLayout (&S);
+  AssertNoControlOverlap (&S);
+
   // Render Advanced Mode
   AuroraBiosRender (&S, Fb);
   AuroraBiosDrawCursor (Fb, S.Width, S.Height, 520, 310);
-
-  if (PreviewDir != NULL) {
-    char  Path[512];
-    FILE  *F;
-    snprintf (Path, sizeof (Path), "%s/advanced_mode.ppm", PreviewDir);
-    F = fopen (Path, "wb");
-    if (F != NULL) {
-      int  I;
-      fprintf (F, "P6\n%d %d\n255\n", S.Width, S.Height);
-      for (I = 0; I < S.Width * S.Height; I++) {
-        UINT8  Rgb[3] = {
-          (UINT8)((Fb[I] >> 16) & 0xFFu),
-          (UINT8)((Fb[I] >> 8) & 0xFFu),
-          (UINT8)(Fb[I] & 0xFFu)
-        };
-        fwrite (Rgb, 1, 3, F);
-      }
-      fclose (F);
-    }
-  }
+  SavePpm (PreviewDir, "advanced_mode.ppm", Fb, S.Width, S.Height);
 
   // Test surgical dynamic-only rendering in Advanced + Easy Mode and hover SceneDirty
   {
@@ -606,7 +816,7 @@ TestNtfsReader (
 
 static void
 TestJ804PanelAndM6In (
-  void
+  const char  *PreviewDir
   )
 {
   AURORA_BIOS_STATE        S;
@@ -639,10 +849,34 @@ TestJ804PanelAndM6In (
   S.Info.MtpKbReady     = TRUE;
   S.Info.MtpTpReady     = TRUE;
   S.Info.KblActive      = FALSE;
+  S.Info.CsmTsoSupported   = TRUE;
+  S.Info.CsmHwMmuSupported = TRUE;
+  S.Info.CsmMaxVcpus       = 4u;
   strcpy (S.Info.MtpFwSource, "M6IN-MTP");
+
+  S.BootEntryCount = 6u;
+  strcpy (S.BootEntries[0].Description, "Windows Boot Manager (ARM64)");
+  strcpy (S.BootEntries[0].LoaderPath, "\\EFI\\Microsoft\\Boot\\bootmgfw.efi");
+  S.BootEntries[0].MediaKind = AURORA_MEDIA_NVME;
+  strcpy (S.BootEntries[1].Description, "Ubuntu Linux (ARM64)");
+  strcpy (S.BootEntries[1].LoaderPath, "\\EFI\\ubuntu\\grubaa64.efi");
+  S.BootEntries[1].MediaKind = AURORA_MEDIA_NVME;
+  strcpy (S.BootEntries[2].Description, "Removable USB UEFI OS (ARM64)");
+  strcpy (S.BootEntries[2].LoaderPath, "\\EFI\\BOOT\\BOOTAA64.EFI");
+  S.BootEntries[2].MediaKind = AURORA_MEDIA_USB;
+  S.BootEntries[2].IsRemovable = TRUE;
+  strcpy (S.BootEntries[3].Description, "ARM64 Network Boot (PXE)");
+  S.BootEntries[3].MediaKind = AURORA_MEDIA_PXE;
+  strcpy (S.BootEntries[4].Description, "UEFI Internal Shell");
+  S.BootEntries[4].MediaKind = AURORA_MEDIA_SHELL;
+  S.BootEntries[4].IsShell = TRUE;
+  strcpy (S.BootEntries[5].Description, "Debian Linux (ARM64)");
+  strcpy (S.BootEntries[5].LoaderPath, "\\EFI\\debian\\grubaa64.efi");
+  S.BootEntries[5].MediaKind = AURORA_MEDIA_NVME;
 
   AuroraBiosBuildLayout (&S);
   assert (S.ControlCount >= 18);
+  AssertNoControlOverlap (&S);
 
   Fb = (UINT32 *)calloc ((size_t)S.Width * (size_t)S.Height, sizeof (UINT32));
   assert (Fb != NULL);
@@ -652,11 +886,24 @@ TestJ804PanelAndM6In (
   DynCount = AuroraBiosRenderDynamicOnly (&S, Fb, Dyn);
   assert (DynCount == 3u);
 
-  // Switch to Advanced Mode (SysInfo tab) and render at 1512x945
+  // Switch to Advanced Mode (Boot, Settings, SysInfo tabs) and verify zero overlap at 1512x945
   AuroraBiosHandleKey (&S, AURORA_KEY_F2);
   assert (S.Mode == AURORA_MODE_ADVANCED);
+  S.ActiveTab = AURORA_TAB_BOOT;
+  AuroraBiosBuildLayout (&S);
+  AssertNoControlOverlap (&S);
+  AuroraBiosRender (&S, Fb);
+  SavePpm (PreviewDir, "j804_boot_tab.ppm", Fb, S.Width, S.Height);
+
+  S.ActiveTab = AURORA_TAB_SETTINGS;
+  AuroraBiosBuildLayout (&S);
+  AssertNoControlOverlap (&S);
+  AuroraBiosRender (&S, Fb);
+  SavePpm (PreviewDir, "j804_settings_tab.ppm", Fb, S.Width, S.Height);
+
   S.ActiveTab = AURORA_TAB_SYSINFO;
   AuroraBiosBuildLayout (&S);
+  AssertNoControlOverlap (&S);
   AuroraBiosRender (&S, Fb);
   DynCount = AuroraBiosRenderDynamicOnly (&S, Fb, Dyn);
   assert (DynCount == 2u);
@@ -719,7 +966,7 @@ main (
   TestConfigAndUi (PreviewDir);
   TestMtpProtocolAndDecoders ();
   TestNtfsReader ();
-  TestJ804PanelAndM6In ();
+  TestJ804PanelAndM6In (PreviewDir);
   printf ("ALL AURORA BIOS HOST TESTS PASSED!\n");
   return 0;
 }

@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 //
-// J804 windows profile, D1: the carrier-emulated AHCI disk
-// (contract in J804Windows.h).
+// Carrier AHCI disk, D1: the AHCI HBA the carrier (aura) emulates for a
+// Windows guest (handshake layout and board table in CarrierAhciHandshake.h).
+// One driver for every board in CarrierAhciBoardFind(); it is built from the
+// J804 (MacBookPro2026Pkg) and J815 (MacBookAir15M5Pkg) DSCs.
 //
 // Only acts when all of these hold, otherwise it registers nothing and never
-// touches J804_AHCI_BASE:
-//   - EL1 (a guest of the carrier) on a J804 device tree;
-//   - the launcher wrote /chosen/aura,windows-ahci-v1 with the contract's
+// touches the ABAR:
+//   - EL1 (a guest of the carrier) on a device tree whose root target-type
+//     or compatible names a board in the table;
+//   - the launcher wrote /chosen/aura,windows-ahci-v1 with that board's
 //     ABAR, size and GSIV (it does so only after the carrier attached a disk
 //     and hooked the ABAR);
-//   - the carrier's DRAM store named in the property is not memory UEFI
-//     owns (the launcher passes boot_args mem_size = store base - phys base,
-//     so the store lies above the RAM PrePi described and is NonExistent in
-//     the GCD map; anything else is a launcher bug and the disk is refused).
+//   - the carrier's DRAM store named in the property (40-byte form) is not
+//     memory UEFI owns (the launcher passes boot_args mem_size = store base -
+//     phys base, so the store lies above the RAM PrePi described and is
+//     NonExistent in the GCD map; anything else is a launcher bug and the
+//     disk is refused). The 24-byte form names no store and is accepted
+//     with a warning.
 //
 // Then, during DXE dispatch (not at EndOfDxe: BdsDxe caches BootNext before
 // it calls PlatformBootManagerBeforeConsole, which signals EndOfDxe):
@@ -20,7 +25,7 @@
 //      stage-1 tables;
 //   2. it is registered as a non-discoverable AHCI device (PCI class
 //      01/06/01, ABAR as BAR 5, coherent DMA; the resource is marked 32-bit,
-//      see J804AhciRegister) and connected recursively:
+//      see CarrierAhciRegister) and connected recursively:
 //      NonDiscoverablePciDeviceDxe -> SataControllerDxe + AtaAtapiPassThru
 //      -> AtaBusDxe -> DiskIo -> Partition -> Fat;
 //   3. on a file system of that disk it looks for
@@ -32,6 +37,9 @@
 //      in BootOrder and becomes BootNext only if nothing set one.
 // No disk, no file system or no loader: nothing changes, so the appended RAM
 // disk and the shell behave exactly as without this driver.
+//
+// Log lines start with "<board>_WINDOWS_AHCI" (J804_WINDOWS_AHCI,
+// J815_WINDOWS_AHCI), as before the driver was shared.
 //
 #include <PiDxe.h>
 #include <Guid/GlobalVariable.h>
@@ -50,30 +58,29 @@
 #include <Library/UefiLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
 #include <AuroraCarrier.h>
-#include <J804M1.h>
-#include <J804Windows.h>
-#include <J804AhciHandshake.h>
+#include <Library/AppleDTLib.h>
+#include <CarrierAhciHandshake.h>
 
-//
-// NonDiscoverablePciDeviceDxe reports it through PciIo->GetLocation().
-//
-#define J804_AHCI_UNIQUE_ID  0x804A
+#define CARRIER_AHCI_OPTION_NAME  L"Windows Boot Manager (AHCI)"
 
-#define J804_AHCI_OPTION_NAME  L"Windows Boot Manager (AHCI)"
-
-STATIC CONST CHAR16  *mJ804AhciLoaders[] = {
+STATIC CONST CHAR16  *mCarrierAhciLoaders[] = {
   L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi",
   L"\\EFI\\BOOT\\BOOTAA64.EFI",
 };
 
-STATIC CONST CHAR8  *mJ804AhciHandshakeError[] = {
+STATIC CONST CHAR8  *mCarrierAhciHandshakeError[] = {
   "ok",
   "length is neither 40 nor 24 bytes",
-  "ABAR base/size differ from J804_AHCI_BASE/J804_AHCI_SIZE",
-  "GSIV differs from J804_GSIV_AHCI",
+  "ABAR base/size differ from the board's",
+  "GSIV differs from the board's",
   "boot selector is neither 0 (disk) nor 1 (ramdisk)",
   "store range empty, unaligned or overlapping the ABAR",
 };
+
+//
+// The board row CarrierAhciEntry found; every helper below reads its ABAR.
+//
+STATIC CONST CARRIER_AHCI_BOARD  *mBoard;
 
 /**
   Refuse a store that overlaps anything the GCD map knows: system memory,
@@ -82,8 +89,8 @@ STATIC CONST CHAR8  *mJ804AhciHandshakeError[] = {
 **/
 STATIC
 EFI_STATUS
-J804AhciCheckStore (
-  IN CONST J804_AHCI_HANDSHAKE  *Handshake
+CarrierAhciCheckStore (
+  IN CONST CARRIER_AHCI_HANDSHAKE  *Handshake
   )
 {
   EFI_GCD_MEMORY_SPACE_DESCRIPTOR  *Map;
@@ -95,7 +102,8 @@ J804AhciCheckStore (
   if (!Handshake->HasStore) {
     DEBUG ((
       DEBUG_WARN,
-      "J804_WINDOWS_AHCI: handshake has no store range (24-byte form); relying on boot_args mem_size alone\n"
+      "%a_WINDOWS_AHCI: handshake has no store range (24-byte form); relying on boot_args mem_size alone\n",
+      mBoard->Name
       ));
     return EFI_SUCCESS;
   }
@@ -103,7 +111,7 @@ J804AhciCheckStore (
   Map    = NULL;
   Status = gDS->GetMemorySpaceMap (&Count, &Map);
   if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "J804_WINDOWS_AHCI refused: no GCD memory space map: %r\n", Status));
+    DEBUG ((DEBUG_ERROR, "%a_WINDOWS_AHCI refused: no GCD memory space map: %r\n", mBoard->Name, Status));
     return Status;
   }
 
@@ -111,11 +119,12 @@ J804AhciCheckStore (
   for (Index = 0; Index < Count; Index++) {
     Top = Map[Index].BaseAddress + Map[Index].Length;
     if ((Map[Index].GcdMemoryType != EfiGcdMemoryTypeNonExistent) &&
-        J804AhciRangesOverlap (Map[Index].BaseAddress, Top, Handshake->StoreBase, Handshake->StoreTop))
+        CarrierAhciRangesOverlap (Map[Index].BaseAddress, Top, Handshake->StoreBase, Handshake->StoreTop))
     {
       DEBUG ((
         DEBUG_ERROR,
-        "J804_WINDOWS_AHCI refused: carrier store 0x%lx..0x%lx overlaps GCD type %u at 0x%lx..0x%lx (launcher must pass mem_size below the store)\n",
+        "%a_WINDOWS_AHCI refused: carrier store 0x%lx..0x%lx overlaps GCD type %u at 0x%lx..0x%lx (launcher must pass mem_size below the store)\n",
+        mBoard->Name,
         Handshake->StoreBase,
         Handshake->StoreTop,
         (UINT32)Map[Index].GcdMemoryType,
@@ -137,42 +146,43 @@ J804AhciCheckStore (
 **/
 STATIC
 EFI_STATUS
-J804AhciMapAbar (
+CarrierAhciMapAbar (
   VOID
   )
 {
   EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Desc;
   EFI_STATUS                       Status;
 
-  Status = gDS->GetMemorySpaceDescriptor (J804_AHCI_BASE, &Desc);
+  Status = gDS->GetMemorySpaceDescriptor (mBoard->AbarBase, &Desc);
   if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "J804_WINDOWS_AHCI refused: no GCD descriptor for the ABAR: %r\n", Status));
+    DEBUG ((DEBUG_ERROR, "%a_WINDOWS_AHCI refused: no GCD descriptor for the ABAR: %r\n", mBoard->Name, Status));
     return Status;
   }
 
   if (Desc.GcdMemoryType == EfiGcdMemoryTypeNonExistent) {
     Status = gDS->AddMemorySpace (
                     EfiGcdMemoryTypeMemoryMappedIo,
-                    J804_AHCI_BASE,
-                    J804_AHCI_SIZE,
+                    mBoard->AbarBase,
+                    mBoard->AbarSize,
                     EFI_MEMORY_UC
                     );
   } else if ((Desc.GcdMemoryType != EfiGcdMemoryTypeMemoryMappedIo) ||
-             (Desc.BaseAddress > J804_AHCI_BASE) ||
-             (Desc.BaseAddress + Desc.Length < J804_AHCI_BASE + J804_AHCI_SIZE))
+             (Desc.BaseAddress > mBoard->AbarBase) ||
+             (Desc.BaseAddress + Desc.Length < mBoard->AbarBase + mBoard->AbarSize))
   {
     Status = EFI_ACCESS_DENIED;
   }
 
   if (!EFI_ERROR (Status)) {
-    Status = gDS->SetMemorySpaceAttributes (J804_AHCI_BASE, J804_AHCI_SIZE, EFI_MEMORY_UC);
+    Status = gDS->SetMemorySpaceAttributes (mBoard->AbarBase, mBoard->AbarSize, EFI_MEMORY_UC);
   }
 
   if (EFI_ERROR (Status)) {
     DEBUG ((
       DEBUG_ERROR,
-      "J804_WINDOWS_AHCI refused: cannot map the ABAR 0x%lx (GCD type %u): %r\n",
-      (UINT64)J804_AHCI_BASE,
+      "%a_WINDOWS_AHCI refused: cannot map the ABAR 0x%lx (GCD type %u): %r\n",
+      mBoard->Name,
+      mBoard->AbarBase,
       (UINT32)Desc.GcdMemoryType,
       Status
       ));
@@ -194,7 +204,7 @@ J804AhciMapAbar (
 **/
 STATIC
 EFI_STATUS
-J804AhciRegister (
+CarrierAhciRegister (
   OUT EFI_HANDLE  *Controller
   )
 {
@@ -203,14 +213,14 @@ J804AhciRegister (
 
   *Controller = NULL;
   Status      = RegisterNonDiscoverableMmioDevice (
-                  J804_AHCI_UNIQUE_ID,
+                  mBoard->UniqueId,
                   NonDiscoverableDeviceTypeAhci,
                   NonDiscoverableDeviceDmaTypeCoherent,
                   NULL,
                   Controller,
                   1,
-                  (UINTN)J804_AHCI_BASE,
-                  (UINTN)J804_AHCI_SIZE
+                  (UINTN)mBoard->AbarBase,
+                  (UINTN)mBoard->AbarSize
                   );
   if (EFI_ERROR (Status)) {
     return Status;
@@ -218,8 +228,8 @@ J804AhciRegister (
 
   Status = gBS->HandleProtocol (*Controller, &gEdkiiNonDiscoverableDeviceProtocolGuid, (VOID **)&Device);
   if (EFI_ERROR (Status) ||
-      (Device->Resources[0].AddrRangeMin != J804_AHCI_BASE) ||
-      (Device->Resources[0].AddrLen != J804_AHCI_SIZE))
+      (Device->Resources[0].AddrRangeMin != mBoard->AbarBase) ||
+      (Device->Resources[0].AddrLen != mBoard->AbarSize))
   {
     return EFI_ERROR (Status) ? Status : EFI_COMPROMISED_DATA;
   }
@@ -234,7 +244,7 @@ J804AhciRegister (
 **/
 STATIC
 EFI_DEVICE_PATH_PROTOCOL *
-J804AhciFindLoader (
+CarrierAhciFindLoader (
   IN EFI_HANDLE  Controller
   )
 {
@@ -270,7 +280,7 @@ J804AhciFindLoader (
   }
 
   Found = NULL;
-  for (Loader = 0; (Loader < ARRAY_SIZE (mJ804AhciLoaders)) && (Found == NULL); Loader++) {
+  for (Loader = 0; (Loader < ARRAY_SIZE (mCarrierAhciLoaders)) && (Found == NULL); Loader++) {
     for (Index = 0; (Index < HandleCount) && (Found == NULL); Index++) {
       Candidate = DevicePathFromHandle (Handles[Index]);
       if ((Candidate == NULL) ||
@@ -292,11 +302,11 @@ J804AhciFindLoader (
       }
 
       File   = NULL;
-      Status = Root->Open (Root, &File, (CHAR16 *)mJ804AhciLoaders[Loader], EFI_FILE_MODE_READ, 0);
+      Status = Root->Open (Root, &File, (CHAR16 *)mCarrierAhciLoaders[Loader], EFI_FILE_MODE_READ, 0);
       if (!EFI_ERROR (Status) && (File != NULL)) {
         File->Close (File);
-        Found = FileDevicePath (Handles[Index], mJ804AhciLoaders[Loader]);
-        DEBUG ((DEBUG_INFO, "J804_WINDOWS_AHCI: loader %s on file system %u of the AHCI disk\n", mJ804AhciLoaders[Loader], (UINT32)Index));
+        Found = FileDevicePath (Handles[Index], mCarrierAhciLoaders[Loader]);
+        DEBUG ((DEBUG_INFO, "%a_WINDOWS_AHCI: loader %s on file system %u of the AHCI disk\n", mBoard->Name, mCarrierAhciLoaders[Loader], (UINT32)Index));
       }
 
       Root->Close (Root);
@@ -312,7 +322,7 @@ J804AhciFindLoader (
 **/
 STATIC
 EFI_STATUS
-J804AhciAddBootOption (
+CarrierAhciAddBootOption (
   IN EFI_DEVICE_PATH_PROTOCOL  *LoaderPath,
   IN UINT32                    Boot
   )
@@ -327,7 +337,7 @@ J804AhciAddBootOption (
              LoadOptionNumberUnassigned,
              LoadOptionTypeBoot,
              LOAD_OPTION_ACTIVE,
-             J804_AHCI_OPTION_NAME,
+             CARRIER_AHCI_OPTION_NAME,
              LoaderPath,
              NULL,
              0
@@ -338,7 +348,7 @@ J804AhciAddBootOption (
 
   Status = EfiBootManagerAddLoadOptionVariable (
              &Option,
-             (Boot == J804_AHCI_BOOT_DISK) ? 0 : MAX_UINTN
+             (Boot == CARRIER_AHCI_BOOT_DISK) ? 0 : MAX_UINTN
              );
   if (EFI_ERROR (Status) || (Option.OptionNumber > MAX_UINT16)) {
     EfiBootManagerFreeLoadOption (&Option);
@@ -348,11 +358,11 @@ J804AhciAddBootOption (
   BootNext = (UINT16)Option.OptionNumber;
   EfiBootManagerFreeLoadOption (&Option);
 
-  if (Boot == J804_AHCI_BOOT_RAMDISK) {
+  if (Boot == CARRIER_AHCI_BOOT_RAMDISK) {
     Existing = NULL;
     GetEfiGlobalVariable2 (EFI_BOOT_NEXT_VARIABLE_NAME, (VOID **)&Existing, NULL);
     if (Existing != NULL) {
-      DEBUG ((DEBUG_INFO, "J804_WINDOWS_AHCI: Boot%04x added last; BootNext=Boot%04x (RAM disk) kept\n", BootNext, *Existing));
+      DEBUG ((DEBUG_INFO, "%a_WINDOWS_AHCI: Boot%04x added last; BootNext=Boot%04x (RAM disk) kept\n", mBoard->Name, BootNext, *Existing));
       FreePool (Existing);
       return EFI_SUCCESS;
     }
@@ -369,9 +379,10 @@ J804AhciAddBootOption (
                   );
   DEBUG ((
     EFI_ERROR (Status) ? DEBUG_ERROR : DEBUG_INFO,
-    "J804_WINDOWS_AHCI: BootNext=Boot%04x selects the AHCI disk (%a mode): %r\n",
+    "%a_WINDOWS_AHCI: BootNext=Boot%04x selects the AHCI disk (%a mode): %r\n",
+    mBoard->Name,
     BootNext,
-    (Boot == J804_AHCI_BOOT_DISK) ? "disk" : "ramdisk",
+    (Boot == CARRIER_AHCI_BOOT_DISK) ? "disk" : "ramdisk",
     Status
     ));
   return Status;
@@ -379,75 +390,88 @@ J804AhciAddBootOption (
 
 EFI_STATUS
 EFIAPI
-J804AhciEntry (
+CarrierAhciEntry (
   IN EFI_HANDLE        ImageHandle,
   IN EFI_SYSTEM_TABLE  *SystemTable
   )
 {
-  J804_AHCI_HANDSHAKE         Handshake;
-  J804_AHCI_HANDSHAKE_STATUS  Parsed;
-  EFI_DEVICE_PATH_PROTOCOL    *LoaderPath;
-  EFI_HANDLE                  Controller;
-  EFI_STATUS                  Status;
-  dt_node_t                   *Chosen;
-  CONST VOID                  *Value;
-  size_t                      Length;
-  UINT64                      CurrentEl;
+  CARRIER_AHCI_HANDSHAKE         Handshake;
+  CARRIER_AHCI_HANDSHAKE_STATUS  Parsed;
+  EFI_DEVICE_PATH_PROTOCOL       *LoaderPath;
+  EFI_HANDLE                     Controller;
+  EFI_STATUS                     Status;
+  dt_node_t                      *Chosen;
+  dt_node_t                      *Root;
+  CONST VOID                     *Value;
+  CONST CHAR8                    *TargetType;
+  CONST CHAR8                    *Compatible;
+  UINTN                          Length;
+  UINTN                          TargetTypeLength;
+  UINTN                          CompatibleLength;
+  UINT64                         CurrentEl;
 
-  if (!AuroraIsCarrierHosted (&CurrentEl)) {
-    DEBUG ((DEBUG_ERROR, "J804_WINDOWS_AHCI refused: CurrentEL=0x%lx, the AHCI disk exists only under the carrier\n", CurrentEl));
+  Root             = (dt_node_t *)(UINTN)FixedPcdGet64 (PcdAdtPointer);
+  TargetTypeLength = 0;
+  CompatibleLength = 0;
+  TargetType       = (Root != NULL) ? dt_prop (Root, "target-type", &TargetTypeLength) : NULL;
+  Compatible       = (Root != NULL) ? dt_prop (Root, "compatible", &CompatibleLength) : NULL;
+  mBoard           = CarrierAhciBoardFind (TargetType, TargetTypeLength, Compatible, CompatibleLength);
+  if (mBoard == NULL) {
+    DEBUG ((DEBUG_INFO, "CARRIER_AHCI: this board has no carrier AHCI disk\n"));
     return EFI_UNSUPPORTED;
   }
 
-  if (!J804M1AdtIsJ804 ()) {
-    DEBUG ((DEBUG_ERROR, "J804_WINDOWS_AHCI refused: the device tree is not a J804\n"));
+  if (!AuroraIsCarrierHosted (&CurrentEl)) {
+    DEBUG ((DEBUG_ERROR, "%a_WINDOWS_AHCI refused: CurrentEL=0x%lx, the AHCI disk exists only under the carrier\n", mBoard->Name, CurrentEl));
     return EFI_UNSUPPORTED;
   }
 
   Chosen = dt_get ("/chosen");
   Length = 0;
-  Value  = (Chosen != NULL) ? dt_prop (Chosen, J804_AHCI_ADT_PROPERTY, &Length) : NULL;
+  Value  = (Chosen != NULL) ? dt_prop (Chosen, CARRIER_AHCI_ADT_PROPERTY, &Length) : NULL;
   if (Value == NULL) {
-    DEBUG ((DEBUG_INFO, "J804_WINDOWS_AHCI: no /chosen/%a, no AHCI disk this boot\n", J804_AHCI_ADT_PROPERTY));
+    DEBUG ((DEBUG_INFO, "%a_WINDOWS_AHCI: no /chosen/%a, no AHCI disk this boot\n", mBoard->Name, CARRIER_AHCI_ADT_PROPERTY));
     return EFI_NOT_FOUND;
   }
 
-  Parsed = J804AhciParseHandshake (Value, Length, &Handshake);
-  if (Parsed != J804AhciHandshakeOk) {
+  Parsed = CarrierAhciParseHandshake (Value, Length, mBoard, &Handshake);
+  if (Parsed != CarrierAhciHandshakeOk) {
     DEBUG ((
       DEBUG_ERROR,
-      "J804_WINDOWS_AHCI refused: /chosen/%a (%u bytes): %a\n",
-      J804_AHCI_ADT_PROPERTY,
+      "%a_WINDOWS_AHCI refused: /chosen/%a (%u bytes): %a\n",
+      mBoard->Name,
+      CARRIER_AHCI_ADT_PROPERTY,
       (UINT32)Length,
-      mJ804AhciHandshakeError[Parsed]
+      mCarrierAhciHandshakeError[Parsed]
       ));
     return EFI_UNSUPPORTED;
   }
 
   DEBUG ((
     DEBUG_INFO,
-    "J804_WINDOWS_AHCI: ABAR 0x%lx/0x%lx GSIV %u boot %a store 0x%lx..0x%lx\n",
+    "%a_WINDOWS_AHCI: ABAR 0x%lx/0x%lx GSIV %u boot %a store 0x%lx..0x%lx\n",
+    mBoard->Name,
     Handshake.AbarBase,
     Handshake.AbarSize,
     Handshake.Gsiv,
-    (Handshake.Boot == J804_AHCI_BOOT_DISK) ? "disk" : "ramdisk",
+    (Handshake.Boot == CARRIER_AHCI_BOOT_DISK) ? "disk" : "ramdisk",
     Handshake.StoreBase,
     Handshake.StoreTop
     ));
 
-  Status = J804AhciCheckStore (&Handshake);
+  Status = CarrierAhciCheckStore (&Handshake);
   if (EFI_ERROR (Status)) {
     return Status;
   }
 
-  Status = J804AhciMapAbar ();
+  Status = CarrierAhciMapAbar ();
   if (EFI_ERROR (Status)) {
     return Status;
   }
 
-  Status = J804AhciRegister (&Controller);
+  Status = CarrierAhciRegister (&Controller);
   if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "J804_WINDOWS_AHCI: cannot register the AHCI device: %r\n", Status));
+    DEBUG ((DEBUG_ERROR, "%a_WINDOWS_AHCI: cannot register the AHCI device: %r\n", mBoard->Name, Status));
     return Status;
   }
 
@@ -457,20 +481,20 @@ J804AhciEntry (
   //
   Status = gBS->ConnectController (Controller, NULL, NULL, TRUE);
   if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "J804_WINDOWS_AHCI: connecting the AHCI controller failed: %r\n", Status));
+    DEBUG ((DEBUG_ERROR, "%a_WINDOWS_AHCI: connecting the AHCI controller failed: %r\n", mBoard->Name, Status));
     return EFI_SUCCESS;
   }
 
-  LoaderPath = J804AhciFindLoader (Controller);
+  LoaderPath = CarrierAhciFindLoader (Controller);
   if (LoaderPath == NULL) {
-    DEBUG ((DEBUG_WARN, "J804_WINDOWS_AHCI: no Windows loader on the AHCI disk, boot order unchanged\n"));
+    DEBUG ((DEBUG_WARN, "%a_WINDOWS_AHCI: no Windows loader on the AHCI disk, boot order unchanged\n", mBoard->Name));
     return EFI_SUCCESS;
   }
 
-  Status = J804AhciAddBootOption (LoaderPath, Handshake.Boot);
+  Status = CarrierAhciAddBootOption (LoaderPath, Handshake.Boot);
   FreePool (LoaderPath);
   if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "J804_WINDOWS_AHCI: boot option not added: %r\n", Status));
+    DEBUG ((DEBUG_ERROR, "%a_WINDOWS_AHCI: boot option not added: %r\n", mBoard->Name, Status));
   }
 
   return EFI_SUCCESS;

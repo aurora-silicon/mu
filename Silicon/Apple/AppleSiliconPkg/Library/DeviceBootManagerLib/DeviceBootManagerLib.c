@@ -24,9 +24,13 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Protocol/AcpiTable.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/FirmwareVolume2.h>
+#include <Protocol/GraphicsOutput.h>
 #include <Protocol/OnScreenKeyboard.h>
+#include <Protocol/PxeBaseCode.h>
 #include <Protocol/SimpleFileSystem.h>
+#include <Protocol/SimpleNetwork.h>
 #include <Protocol/TpmPpProtocol.h>
+#include <AuroraCsmPostScreen.h>
 #include "../../Application/AuroraBios/AuroraBiosConfig.h"
 #include "../../Application/AuroraBios/AuroraMtpInput.h"
 
@@ -71,6 +75,8 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 static EFI_EVENT  mPreReadyToBootEvent;
 static EFI_EVENT  mPostReadyToBootEvent;
 STATIC EFI_GUID   mAuroraBiosConfigGuid = AURORA_BIOS_CONFIG_GUID_INIT;
+STATIC EFI_GUID   mAuroraCsmFileGuid    = AURORA_CSM_FILE_GUID_INIT;
+STATIC BOOLEAN    mAuroraCsmRequested   = FALSE;
 
 STATIC
 VOID
@@ -1153,7 +1159,8 @@ AuroraKeyRequestsBios (
   IN CONST EFI_INPUT_KEY  *Key
   )
 {
-  if (Key->ScanCode == SCAN_F2 || Key->ScanCode == SCAN_DELETE || Key->ScanCode == SCAN_ESC) {
+  if (Key->ScanCode == SCAN_F2 || Key->ScanCode == SCAN_F12 ||
+      Key->ScanCode == SCAN_DELETE || Key->ScanCode == SCAN_ESC) {
     return TRUE;
   }
   if (Key->UnicodeChar == L'b' || Key->UnicodeChar == L'B') {
@@ -1170,8 +1177,8 @@ AuroraM6InBitmapRequestsBios (
   IN CONST UINT8  *Bitmap
   )
 {
-  // USB HID Keyboard/Keypad usages: F2=0x3B, Delete=0x4C, Esc=0x29, B=0x05
-  STATIC CONST UINT8  Hotkeys[] = { 0x3Bu, 0x4Cu, 0x29u, 0x05u };
+  // USB HID Keyboard/Keypad usages: F2=0x3B, F12=0x45, Delete=0x4C, Esc=0x29, B=0x05
+  STATIC CONST UINT8  Hotkeys[] = { 0x3Bu, 0x45u, 0x4Cu, 0x29u, 0x05u };
   UINTN               I;
 
   for (I = 0; I < ARRAY_SIZE (Hotkeys); I++) {
@@ -1191,7 +1198,7 @@ AuroraCheckJ804MailboxHotkey (
 {
   dt_node_t                        *Chosen;
   CONST UINT8                      *Prop;
-  size_t                           PropLen   = 0;
+  UINTN                           PropLen   = 0;
   UINT64                           Base;
   UINT32                           Size;
   UINT32                           Gsiv;
@@ -1722,16 +1729,453 @@ AuroraApplyVirtualizationPolicy (
   AuroraSyncAcpiCsrt (!Nv2Armed);
 }
 
+// Compact 5x7 ASCII font (0x20..0x7E) for the platform-agnostic GOP bottom-left boot prompt.
+// Drawn directly via Gop->Blt so it never triggers GraphicsConsoleDxe's centered 80x25 box
+// and stays anchored cleanly to the bottom-left corner on every Mac panel (notch-safe, HiDPI-aware).
+typedef struct {
+  EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop;
+  UINTN                         X;
+  UINTN                         Y;
+  UINTN                         W;
+  UINTN                         H;
+  BOOLEAN                       Drawn;
+} AURORA_BOOT_BANNER_RECT;
+
+STATIC CONST UINT8  mAuroraBootFont5x7[95][7] = {
+  {0x00,0x00,0x00,0x00,0x00,0x00,0x00}, // ' '
+  {0x04,0x04,0x04,0x04,0x04,0x00,0x04}, // '!'
+  {0x0A,0x0A,0x00,0x00,0x00,0x00,0x00}, // '"'
+  {0x0A,0x1F,0x0A,0x0A,0x1F,0x0A,0x00}, // '#'
+  {0x04,0x0F,0x14,0x0E,0x05,0x1E,0x04}, // '$'
+  {0x18,0x19,0x02,0x04,0x08,0x13,0x03}, // '%'
+  {0x08,0x14,0x14,0x08,0x15,0x12,0x0D}, // '&'
+  {0x04,0x04,0x00,0x00,0x00,0x00,0x00}, // '\''
+  {0x02,0x04,0x08,0x08,0x08,0x04,0x02}, // '('
+  {0x08,0x04,0x02,0x02,0x02,0x04,0x08}, // ')'
+  {0x00,0x04,0x15,0x0E,0x15,0x04,0x00}, // '*'
+  {0x00,0x04,0x04,0x1F,0x04,0x04,0x00}, // '+'
+  {0x00,0x00,0x00,0x00,0x04,0x04,0x08}, // ','
+  {0x00,0x00,0x00,0x1F,0x00,0x00,0x00}, // '-'
+  {0x00,0x00,0x00,0x00,0x00,0x00,0x04}, // '.'
+  {0x01,0x01,0x02,0x04,0x08,0x10,0x10}, // '/'
+  {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}, // '0'
+  {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}, // '1'
+  {0x0E,0x11,0x01,0x02,0x04,0x08,0x1F}, // '2'
+  {0x1F,0x02,0x04,0x02,0x01,0x11,0x0E}, // '3'
+  {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}, // '4'
+  {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}, // '5'
+  {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E}, // '6'
+  {0x1F,0x01,0x02,0x04,0x08,0x08,0x08}, // '7'
+  {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}, // '8'
+  {0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C}, // '9'
+  {0x00,0x00,0x04,0x00,0x00,0x04,0x00}, // ':'
+  {0x00,0x00,0x04,0x00,0x00,0x04,0x08}, // ';'
+  {0x02,0x04,0x08,0x10,0x08,0x04,0x02}, // '<'
+  {0x00,0x00,0x1F,0x00,0x1F,0x00,0x00}, // '='
+  {0x08,0x04,0x02,0x01,0x02,0x04,0x08}, // '>'
+  {0x0E,0x11,0x01,0x02,0x04,0x00,0x04}, // '?'
+  {0x0E,0x11,0x17,0x15,0x17,0x10,0x0E}, // '@'
+  {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}, // 'A'
+  {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E}, // 'B'
+  {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}, // 'C'
+  {0x1E,0x11,0x11,0x11,0x11,0x11,0x1E}, // 'D'
+  {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}, // 'E'
+  {0x1F,0x10,0x10,0x1E,0x10,0x10,0x10}, // 'F'
+  {0x0E,0x11,0x10,0x17,0x11,0x11,0x0F}, // 'G'
+  {0x11,0x11,0x11,0x1F,0x11,0x11,0x11}, // 'H'
+  {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}, // 'I'
+  {0x07,0x02,0x02,0x02,0x02,0x12,0x0C}, // 'J'
+  {0x11,0x12,0x14,0x18,0x14,0x12,0x11}, // 'K'
+  {0x10,0x10,0x10,0x10,0x10,0x10,0x1F}, // 'L'
+  {0x11,0x1B,0x15,0x15,0x11,0x11,0x11}, // 'M'
+  {0x11,0x19,0x15,0x13,0x11,0x11,0x11}, // 'N'
+  {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}, // 'O'
+  {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}, // 'P'
+  {0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}, // 'Q'
+  {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11}, // 'R'
+  {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}, // 'S'
+  {0x1F,0x04,0x04,0x04,0x04,0x04,0x04}, // 'T'
+  {0x11,0x11,0x11,0x11,0x11,0x11,0x0E}, // 'U'
+  {0x11,0x11,0x11,0x11,0x11,0x0A,0x04}, // 'V'
+  {0x11,0x11,0x11,0x15,0x15,0x1B,0x11}, // 'W'
+  {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}, // 'X'
+  {0x11,0x11,0x0A,0x04,0x04,0x04,0x04}, // 'Y'
+  {0x1F,0x01,0x02,0x04,0x08,0x10,0x1F}, // 'Z'
+  {0x0E,0x08,0x08,0x08,0x08,0x08,0x0E}, // '['
+  {0x10,0x10,0x08,0x04,0x02,0x01,0x01}, // '\\'
+  {0x0E,0x02,0x02,0x02,0x02,0x02,0x0E}, // ']'
+  {0x04,0x0A,0x11,0x00,0x00,0x00,0x00}, // '^'
+  {0x00,0x00,0x00,0x00,0x00,0x00,0x1F}, // '_'
+  {0x08,0x04,0x00,0x00,0x00,0x00,0x00}, // '`'
+  {0x00,0x00,0x0E,0x01,0x0F,0x11,0x0F}, // 'a'
+  {0x10,0x10,0x1E,0x11,0x11,0x11,0x1E}, // 'b'
+  {0x00,0x00,0x0E,0x10,0x10,0x11,0x0E}, // 'c'
+  {0x01,0x01,0x0F,0x11,0x11,0x11,0x0F}, // 'd'
+  {0x00,0x00,0x0E,0x11,0x1F,0x10,0x0E}, // 'e'
+  {0x06,0x08,0x1E,0x08,0x08,0x08,0x08}, // 'f'
+  {0x00,0x00,0x0F,0x11,0x0F,0x01,0x0E}, // 'g'
+  {0x10,0x10,0x1E,0x11,0x11,0x11,0x11}, // 'h'
+  {0x04,0x00,0x0C,0x04,0x04,0x04,0x0E}, // 'i'
+  {0x02,0x00,0x06,0x02,0x02,0x12,0x0C}, // 'j'
+  {0x10,0x10,0x12,0x14,0x18,0x14,0x12}, // 'k'
+  {0x0C,0x04,0x04,0x04,0x04,0x04,0x0E}, // 'l'
+  {0x00,0x00,0x1A,0x15,0x15,0x15,0x11}, // 'm'
+  {0x00,0x00,0x1E,0x11,0x11,0x11,0x11}, // 'n'
+  {0x00,0x00,0x0E,0x11,0x11,0x11,0x0E}, // 'o'
+  {0x00,0x00,0x1E,0x11,0x1E,0x10,0x10}, // 'p'
+  {0x00,0x00,0x0F,0x11,0x0F,0x01,0x01}, // 'q'
+  {0x00,0x00,0x16,0x19,0x10,0x10,0x10}, // 'r'
+  {0x00,0x00,0x0F,0x10,0x0E,0x01,0x1E}, // 's'
+  {0x08,0x08,0x1E,0x08,0x08,0x09,0x06}, // 't'
+  {0x00,0x00,0x11,0x11,0x11,0x13,0x0D}, // 'u'
+  {0x00,0x00,0x11,0x11,0x11,0x0A,0x04}, // 'v'
+  {0x00,0x00,0x11,0x11,0x15,0x15,0x0A}, // 'w'
+  {0x00,0x00,0x11,0x0A,0x04,0x0A,0x11}, // 'x'
+  {0x00,0x00,0x11,0x11,0x0F,0x01,0x0E}, // 'y'
+  {0x00,0x00,0x1F,0x02,0x04,0x08,0x1F}, // 'z'
+  {0x02,0x04,0x04,0x08,0x04,0x04,0x02}, // '{'
+  {0x04,0x04,0x04,0x04,0x04,0x04,0x04}, // '|'
+  {0x08,0x04,0x04,0x02,0x04,0x04,0x08}, // '}'
+  {0x00,0x08,0x15,0x02,0x00,0x00,0x00}  // '~'
+};
+
+STATIC
+VOID
+AuroraDrawBootCornerBanner (
+  IN  BOOLEAN                  CsmEnabled,
+  OUT AURORA_BOOT_BANNER_RECT  *OutRect
+  )
+{
+  EFI_GRAPHICS_OUTPUT_PROTOCOL   *Gop = NULL;
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL  *Buf = NULL;
+  CONST CHAR8                    *Text;
+  UINTN                          TextLen = 0;
+  UINTN                          GopW;
+  UINTN                          GopH;
+  UINTN                          Scale;
+  UINTN                          CharStep;
+  UINTN                          PadX;
+  UINTN                          PadY;
+  UINTN                          MarginX;
+  UINTN                          MarginY;
+  UINTN                          Bw;
+  UINTN                          Bh;
+  UINTN                          Bx;
+  UINTN                          By;
+  UINTN                          AccentW;
+  UINTN                          Idx;
+  UINTN                          Px;
+  UINTN                          Py;
+
+  ZeroMem (OutRect, sizeof (*OutRect));
+  if (EFI_ERROR (gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop)) ||
+      Gop == NULL || Gop->Mode == NULL || Gop->Mode->Info == NULL) {
+    return;
+  }
+
+  GopW = Gop->Mode->Info->HorizontalResolution;
+  GopH = Gop->Mode->Info->VerticalResolution;
+  if (GopW < 320 || GopH < 200) {
+    return;
+  }
+
+  Text = CsmEnabled
+           ? "F2 / F12 / DEL: Setup   |   C: CSM x86/x64"
+           : "F2 / F12 / DEL: Aurora UEFI Setup";
+  while (Text[TextLen] != '\0') {
+    TextLen++;
+  }
+
+  // Adaptive HiDPI scaling across all Mac displays (Retina 2560x1664 / 3024x1964 / 4K -> 2x, 1080p -> 1x)
+  Scale    = (GopW >= 2000u || GopH >= 1300u) ? 2u : 1u;
+  CharStep = 6u * Scale;
+  PadX     = 14u * Scale;
+  PadY     = 9u * Scale;
+  MarginX  = 24u * Scale;
+  MarginY  = 22u * Scale;
+  AccentW  = 3u * Scale;
+
+  Bw = AccentW + TextLen * CharStep + 2u * PadX;
+  Bh = 7u * Scale + 2u * PadY;
+  if (Bw + 2u * MarginX > GopW) {
+    Bw = GopW - 2u * MarginX;
+  }
+  if (Bh + 2u * MarginY > GopH) {
+    return;
+  }
+
+  // Strictly anchor to bottom-left corner (clear of center logo AND top camera notch on all Macs)
+  Bx = MarginX;
+  By = GopH - MarginY - Bh;
+
+  Buf = AllocateZeroPool (Bw * Bh * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
+  if (Buf == NULL) {
+    return;
+  }
+
+  for (Py = 0; Py < Bh; Py++) {
+    for (Px = 0; Px < Bw; Px++) {
+      EFI_GRAPHICS_OUTPUT_BLT_PIXEL  *P = &Buf[Py * Bw + Px];
+      if (Px < AccentW) {
+        // Aurora molten-orange left accent bar (#F26522)
+        P->Red = 0xF2; P->Green = 0x65; P->Blue = 0x22;
+      } else if (Py == 0 || Py + 1 == Bh || Px + 1 == Bw) {
+        // Subtle metallic hairline border (#38383E)
+        P->Red = 0x38; P->Green = 0x38; P->Blue = 0x3E;
+      } else {
+        // Obsidian card fill (#121216)
+        P->Red = 0x12; P->Green = 0x12; P->Blue = 0x16;
+      }
+    }
+  }
+
+  // Render crisp 5x7 glyphs with highlighted key tokens (orange/white) and neutral labels
+  for (Idx = 0; Idx < TextLen; Idx++) {
+    UINT8  Ch = (UINT8)Text[Idx];
+    UINTN  Gx = AccentW + PadX + Idx * CharStep;
+    UINTN  Row;
+    UINTN  Col;
+    EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Fg;
+
+    if (Ch < 0x20u || Ch > 0x7Eu) {
+      continue;
+    }
+    if (Ch == '|') {
+      Fg.Red = 0x5A; Fg.Green = 0x5A; Fg.Blue = 0x62; Fg.Reserved = 0;
+    } else if (Idx < 14u || (CsmEnabled && Idx == 28u)) {
+      // Key hints ("F2 / F12 / DEL" and "C") in crisp bright white
+      Fg.Red = 0xFF; Fg.Green = 0xFF; Fg.Blue = 0xFF; Fg.Reserved = 0;
+    } else {
+      // Labels in clean cool light-gray
+      Fg.Red = 0xB8; Fg.Green = 0xBC; Fg.Blue = 0xC6; Fg.Reserved = 0;
+    }
+
+    for (Row = 0; Row < 7u; Row++) {
+      UINT8  Bits = mAuroraBootFont5x7[Ch - 0x20u][Row];
+      for (Col = 0; Col < 5u; Col++) {
+        if ((Bits & (1u << (4u - Col))) != 0u) {
+          UINTN  Sy;
+          UINTN  Sx;
+          for (Sy = 0; Sy < Scale; Sy++) {
+            UINTN  Dy = PadY + Row * Scale + Sy;
+            if (Dy >= Bh) continue;
+            for (Sx = 0; Sx < Scale; Sx++) {
+              UINTN  Dx = Gx + Col * Scale + Sx;
+              if (Dx < Bw) {
+                Buf[Dy * Bw + Dx] = Fg;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (!EFI_ERROR (Gop->Blt (Gop, Buf, EfiBltBufferToVideo, 0, 0, Bx, By, Bw, Bh, Bw * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL)))) {
+    OutRect->Gop   = Gop;
+    OutRect->X     = Bx;
+    OutRect->Y     = By;
+    OutRect->W     = Bw;
+    OutRect->H     = Bh;
+    OutRect->Drawn = TRUE;
+  }
+
+  FreePool (Buf);
+}
+
+STATIC
+VOID
+AuroraDrawCsmPostScreen (
+  IN  CONST AURORA_BIOS_CONFIG  *Cfg,
+  OUT AURORA_BOOT_BANNER_RECT   *OutRect
+  )
+{
+  EFI_GRAPHICS_OUTPUT_PROTOCOL   *Gop = NULL;
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL  *Buf = NULL;
+  AURORA_CSM_POST_INFO           Info;
+  UINTN                          GopW;
+  UINTN                          GopH;
+  CONST CHAR8                    *BoardTag  = "AURORA";
+  CONST CHAR8                    *ModelTag  = "AppleSilicon";
+  UINT32                         RamMiB     = 4096u;
+  UINT32                         VcpuCount  = 0u;
+  UINT32                         BootMode   = 0u;
+  UINT32                         BootOrder  = AURORA_CSM_BOOT_AUTO;
+  BOOLEAN                        TsoOn      = TRUE;
+  BOOLEAN                        HwMmuOn    = TRUE;
+  BOOLEAN                        NicOn      = TRUE;
+  BOOLEAN                        PxeOn      = TRUE;
+  BOOLEAN                        AudioOn    = TRUE;
+  BOOLEAN                        UsbOn      = TRUE;
+  CONST CHAR8                    *ModeStr   = "Auto (BIOS/UEFI)";
+  CONST CHAR8                    *OrderStr  = "Auto (ISO/USB)";
+  CONST CHAR8                    *NetStr    = "e1000/PXE";
+  CONST CHAR8                    *IsoStr    = "Auto-Detect ISO";
+  dt_node_t                      *Root      = dt_get ("/");
+
+  ZeroMem (OutRect, sizeof (*OutRect));
+  ZeroMem (&Info, sizeof (Info));
+
+  if (EFI_ERROR (gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop)) ||
+      Gop == NULL || Gop->Mode == NULL || Gop->Mode->Info == NULL) {
+    return;
+  }
+
+  GopW = Gop->Mode->Info->HorizontalResolution;
+  GopH = Gop->Mode->Info->VerticalResolution;
+  if (GopW < 640u || GopH < 400u) {
+    return;
+  }
+
+  if (Root != NULL) {
+    UINTN        Len = 0;
+    CONST CHAR8  *T  = (CONST CHAR8 *)dt_node_prop (Root, "target-type", &Len);
+    if (T != NULL && Len > 0 && T[0] != '\0') {
+      BoardTag = T;
+    }
+    Len = 0;
+    T   = (CONST CHAR8 *)dt_node_prop (Root, "model", &Len);
+    if (T != NULL && Len > 0 && T[0] != '\0') {
+      ModelTag = T;
+    }
+  }
+
+  if (Cfg != NULL) {
+    if (Cfg->CsmRamMiB >= 256u && Cfg->CsmRamMiB <= 4096u) {
+      RamMiB = Cfg->CsmRamMiB;
+    }
+    VcpuCount = Cfg->CsmVcpuCount;
+    BootMode  = Cfg->CsmBootMode;
+    BootOrder = Cfg->CsmBootDeviceOrder;
+    TsoOn     = (Cfg->CsmTsoEnable != 0u);
+    HwMmuOn   = (Cfg->CsmHwMmuEnable != 0u);
+    NicOn     = (Cfg->CsmNicEnable != 0u);
+    PxeOn     = (Cfg->CsmPxeEnable != 0u);
+    AudioOn   = (Cfg->CsmAudioEnable != 0u);
+    UsbOn     = (Cfg->CsmUsbEnable != 0u);
+    if (Cfg->CsmIsoName[0] != '\0') {
+      IsoStr = Cfg->CsmIsoName;
+    }
+  }
+
+  switch (BootMode) {
+    case 1u: ModeStr = "Legacy BIOS (INT 13h)"; break;
+    case 2u: ModeStr = "UEFI x64 (Class-2)";    break;
+    case 3u: ModeStr = "UEFI IA32 (Class-2)";   break;
+    default: ModeStr = "Auto (BIOS/UEFI)";      break;
+  }
+
+  switch (BootOrder) {
+    case AURORA_CSM_BOOT_ISO_FIRST: OrderStr = "ISO First";      break;
+    case AURORA_CSM_BOOT_USB_FIRST: OrderStr = "USB First";      break;
+    case AURORA_CSM_BOOT_HDD_FIRST: OrderStr = "SATA HDD First"; break;
+    case AURORA_CSM_BOOT_PXE:       OrderStr = "PXE Network";    break;
+    default:                        OrderStr = "Auto (ISO/USB)"; break;
+  }
+
+  if (NicOn && PxeOn) {
+    NetStr = "e1000/PXE";
+  } else if (NicOn) {
+    NetStr = "e1000";
+  } else if (PxeOn) {
+    NetStr = "PXE";
+  } else {
+    NetStr = "No-NIC";
+  }
+
+  if (Cfg == NULL || Cfg->CsmIsoName[0] == '\0') {
+    if (BootOrder == AURORA_CSM_BOOT_PXE) {
+      IsoStr = "PXE Network (e1000)";
+    } else if (BootOrder == AURORA_CSM_BOOT_USB_FIRST) {
+      IsoStr = "USB Drive (Auto)";
+    }
+  }
+
+  AsciiSPrint (Info.BoardLine, sizeof (Info.BoardLine), "%a-%a V6.0 2026", BoardTag, ModelTag);
+  if (VcpuCount > 0u) {
+    AsciiSPrint (Info.CpuLine, sizeof (Info.CpuLine), "APPLE SILICON x86-64 JIT (%u vCPU)", VcpuCount);
+  } else {
+    AsciiSPrint (Info.CpuLine, sizeof (Info.CpuLine), "APPLE SILICON x86-64 JIT (Auto SMP)");
+  }
+  AsciiSPrint (
+    Info.HostBusLine,
+    sizeof (Info.HostBusLine),
+    ", Host Bus %a/%a",
+    TsoOn ? "HW-TSO" : "DMB",
+    HwMmuOn ? "EL1" : "SoftTLB"
+    );
+  Info.RamKiB = RamMiB * 1024u;
+  AsciiSPrint (Info.PrimaryMaster, sizeof (Info.PrimaryMaster), "Apple ANS2 NVMe");
+  AsciiSPrint (Info.PrimarySlave, sizeof (Info.PrimarySlave), "%a", ModeStr);
+  AsciiSPrint (Info.SecondaryMaster, sizeof (Info.SecondaryMaster), "%a", IsoStr);
+  AsciiSPrint (
+    Info.SecondarySlave,
+    sizeof (Info.SecondarySlave),
+    "%a + %a",
+    TsoOn ? "HW-TSO" : "Soft-TSO",
+    HwMmuOn ? "EL1 4K/2M MMU" : "SoftTLB"
+    );
+  AsciiSPrint (Info.StatusLine1, sizeof (Info.StatusLine1), "Aurora EL2 Hypervisor : Active (TSO + SMP Ready)");
+  AsciiSPrint (
+    Info.StatusLine2,
+    sizeof (Info.StatusLine2),
+    "CSM Boot: %a | %a%a%a",
+    OrderStr,
+    NetStr,
+    AudioOn ? " + HDA" : "",
+    UsbOn ? " + xHCI" : ""
+    );
+  AsciiSPrint (Info.BiosIdLine, sizeof (Info.BiosIdLine), "2026-%a-i440FX-AURORA-CSM6-00", BoardTag);
+  Info.PromptMode = 0u;
+
+  Buf = AllocatePool (GopW * GopH * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
+  if (Buf == NULL) {
+    AuroraDrawBootCornerBanner (TRUE, OutRect);
+    return;
+  }
+
+  AuroraRenderCsmPostScreen ((unsigned int *)Buf, (unsigned int)GopW, (unsigned int)GopH, (unsigned int)GopW, &Info);
+  if (!EFI_ERROR (Gop->Blt (Gop, Buf, EfiBltBufferToVideo, 0, 0, 0, 0, GopW, GopH, GopW * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL)))) {
+    OutRect->Gop   = Gop;
+    OutRect->X     = 0;
+    OutRect->Y     = 0;
+    OutRect->W     = GopW;
+    OutRect->H     = GopH;
+    OutRect->Drawn = TRUE;
+  }
+
+  FreePool (Buf);
+}
+
+STATIC
+VOID
+AuroraClearBootCornerBanner (
+  IN OUT AURORA_BOOT_BANNER_RECT  *Rect
+  )
+{
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Black;
+
+  if (Rect == NULL || !Rect->Drawn || Rect->Gop == NULL) {
+    return;
+  }
+  ZeroMem (&Black, sizeof (Black));
+  Rect->Gop->Blt (Rect->Gop, &Black, EfiBltVideoFill, 0, 0, Rect->X, Rect->Y, Rect->W, Rect->H, 0);
+  Rect->Drawn = FALSE;
+}
+
 STATIC
 BOOLEAN
 AuroraCheckBiosBootRequest (
   VOID
   )
 {
-  EFI_INPUT_KEY       Key;
-  AURORA_BIOS_CONFIG  Cfg;
-  UINT32              TimeoutMs = 0;
-  UINT32              ElapsedMs = 0;
+  EFI_INPUT_KEY            Key;
+  AURORA_BIOS_CONFIG       Cfg;
+  AURORA_BOOT_BANNER_RECT  Banner;
+  BOOLEAN                  HaveCfg    = FALSE;
+  BOOLEAN                  CsmEnabled = FALSE;
+  UINT32                   TimeoutMs  = 0;
+  UINT32                   ElapsedMs  = 0;
 
   // 0. Direct-to-BIOS build flag (e.g. interactive BIOS showcase boot).
   if (FixedPcdGetBool (PcdAuroraBootToBios)) {
@@ -1739,9 +2183,20 @@ AuroraCheckBiosBootRequest (
     return TRUE;
   }
 
-  // 1. Always check pending boot hotkey (F2 / DEL / ESC / B) with zero delay.
+  // Load persistent ESP/NVRAM config first so hotkey behavior respects CsmEnable & BootTimeoutSec.
+  HaveCfg = (AuroraLoadEspBiosConfig (&Cfg) || AuroraLoadNvramBiosConfig (&Cfg));
+  if (HaveCfg) {
+    CsmEnabled = (Cfg.CsmEnable != 0u);
+  }
+
+  // 1. Always check pending boot hotkey (F2 / F12 / DEL / ESC / B = Setup, C = Direct CSM ISO boot).
   if (gST->ConIn != NULL) {
     while (!EFI_ERROR (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key))) {
+      if (CsmEnabled && (Key.UnicodeChar == L'c' || Key.UnicodeChar == L'C')) {
+        DEBUG ((DEBUG_ERROR, "[Bds] Aurora CSM hotkey 'C' detected -> launching AuroraCsm\n"));
+        mAuroraCsmRequested = TRUE;
+        return FALSE;
+      }
       if (AuroraKeyRequestsBios (&Key)) {
         DEBUG ((DEBUG_INFO, "[Bds] Aurora BIOS hotkey detected (scan=0x%x ch=0x%x)\n", Key.ScanCode, Key.UnicodeChar));
         return TRUE;
@@ -1749,29 +2204,51 @@ AuroraCheckBiosBootRequest (
     }
   }
 
-  // 1b. Zero-delay check of J804 carrier I0 input mailbox for held F2/DEL/ESC/B.
+  // 1b. Zero-delay check of J804 carrier I0 input mailbox for held F2/F12/DEL/ESC/B.
   if (AuroraCheckJ804MailboxHotkey ()) {
     DEBUG ((DEBUG_ERROR, "[Bds] Aurora BIOS hotkey detected via J804 carrier I0 mailbox\n"));
     return TRUE;
   }
 
   // 2. Consult persistent ESP config or NVRAM variable if present.
-  // Default BootTimeoutSec=0 keeps unattended boots instantaneous (0 ms wait).
-  if (AuroraLoadEspBiosConfig (&Cfg) || AuroraLoadNvramBiosConfig (&Cfg)) {
+  if (HaveCfg) {
     if (Cfg.EnterBiosOnce != 0 || Cfg.DefaultBootTarget == AURORA_BOOT_TARGET_BIOS) {
       DEBUG ((DEBUG_INFO, "[Bds] Aurora BIOS entry requested by persistent config/NVRAM\n"));
       return TRUE;
+    }
+    if (CsmEnabled && Cfg.DefaultBootTarget == AURORA_BOOT_TARGET_CSM) {
+      DEBUG ((DEBUG_ERROR, "[Bds] Aurora CSM requested by persistent config/NVRAM\n"));
+      mAuroraCsmRequested = TRUE;
+      return FALSE;
     }
     if (Cfg.BootTimeoutSec > 0 && Cfg.BootTimeoutSec <= 10) {
       TimeoutMs = Cfg.BootTimeoutSec * 1000u;
     }
   }
 
+  // Brief 800ms window after ConIn connects so F2/F12/DEL/B (Setup) or C (CSM) can
+  // reliably enter even when BootTimeoutSec=0 or on a fresh config.
+  if (TimeoutMs == 0) {
+    TimeoutMs = 800u;
+  }
+
   if (TimeoutMs > 0 && gST->ConIn != NULL) {
-    Print (L"\r\n  [AURORA UEFI BIOS] Press F2 / DEL / ESC for Setup (%u s)... ", TimeoutMs / 1000u);
+    DEBUG ((DEBUG_ERROR, "[Bds] Aurora hotkey window (%u ms): F2/F12/DEL/B=Setup%a\n",
+            TimeoutMs, CsmEnabled ? ", C=CSM" : ""));
+    if (CsmEnabled) {
+      AuroraDrawCsmPostScreen (HaveCfg ? &Cfg : NULL, &Banner);
+    } else {
+      AuroraDrawBootCornerBanner (FALSE, &Banner);
+    }
     while (ElapsedMs < TimeoutMs) {
       if (!EFI_ERROR (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key))) {
+        if (CsmEnabled && (Key.UnicodeChar == L'c' || Key.UnicodeChar == L'C')) {
+          DEBUG ((DEBUG_ERROR, "[Bds] Aurora CSM hotkey 'C' detected -> launching AuroraCsm\n"));
+          mAuroraCsmRequested = TRUE;
+          return FALSE;
+        }
         if (AuroraKeyRequestsBios (&Key)) {
+          AuroraClearBootCornerBanner (&Banner);
           return TRUE;
         }
         if (Key.UnicodeChar == CHAR_CARRIAGE_RETURN || Key.UnicodeChar == L' ') {
@@ -1779,11 +2256,13 @@ AuroraCheckBiosBootRequest (
         }
       }
       if (AuroraCheckJ804MailboxHotkey ()) {
+        AuroraClearBootCornerBanner (&Banner);
         return TRUE;
       }
       gBS->Stall (50000); // 50 ms poll slice
       ElapsedMs += 50;
     }
+    AuroraClearBootCornerBanner (&Banner);
   }
 
   return FALSE;
@@ -1800,6 +2279,402 @@ AuroraCheckBiosBootRequest (
  *                       EFI_SUCCESS   - BootOption is valid
  *                       other error   - Unable to build BootOption
  */
+STATIC
+EFI_STATUS
+AuroraBuildCsmBootOption (
+  OUT EFI_BOOT_MANAGER_LOAD_OPTION  *BootOption
+  )
+{
+  EFI_HANDLE                         *FvHandles = NULL;
+  UINTN                              FvCount    = 0;
+  UINTN                              I;
+  EFI_STATUS                         Status     = EFI_NOT_FOUND;
+
+  Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiFirmwareVolume2ProtocolGuid, NULL, &FvCount, &FvHandles);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  for (I = 0; I < FvCount; I++) {
+    EFI_FIRMWARE_VOLUME2_PROTOCOL      *Fv   = NULL;
+    VOID                               *Buf  = NULL;
+    UINTN                              Sz    = 0;
+    EFI_FV_FILETYPE                    Type;
+    EFI_FV_FILE_ATTRIBUTES             Attr;
+    UINT32                             Auth  = 0;
+    MEDIA_FW_VOL_FILEPATH_DEVICE_PATH  FileNode;
+    EFI_DEVICE_PATH_PROTOCOL           *DevPath;
+
+    if (EFI_ERROR (gBS->HandleProtocol (FvHandles[I], &gEfiFirmwareVolume2ProtocolGuid, (VOID **)&Fv)) || Fv == NULL) {
+      continue;
+    }
+    Status = Fv->ReadFile (Fv, &mAuroraCsmFileGuid, &Buf, &Sz, &Type, &Attr, &Auth);
+    if (Buf != NULL) {
+      FreePool (Buf);
+    }
+    if (!EFI_ERROR (Status)) {
+      EfiInitializeFwVolDevicepathNode (&FileNode, &mAuroraCsmFileGuid);
+      DevPath = AppendDevicePathNode (DevicePathFromHandle (FvHandles[I]), (EFI_DEVICE_PATH_PROTOCOL *)&FileNode);
+      if (DevPath != NULL) {
+        Status = EfiBootManagerInitializeLoadOption (
+                   BootOption,
+                   LoadOptionNumberUnassigned,
+                   LoadOptionTypeBoot,
+                   LOAD_OPTION_ACTIVE,
+                   L"Aurora CSM (x86/x64)",
+                   DevPath,
+                   NULL,
+                   0
+                   );
+        FreePool (DevPath);
+        FreePool (FvHandles);
+        return Status;
+      }
+    }
+  }
+
+  FreePool (FvHandles);
+  return EFI_NOT_FOUND;
+}
+
+STATIC
+BOOLEAN
+AuroraIsFsHandleRemovable (
+  IN EFI_HANDLE  Handle
+  )
+{
+  EFI_BLOCK_IO_PROTOCOL           *Blk = NULL;
+  CONST EFI_DEVICE_PATH_PROTOCOL  *Node;
+
+  if (!EFI_ERROR (gBS->HandleProtocol (Handle, &gEfiBlockIoProtocolGuid, (VOID **)&Blk)) &&
+      Blk != NULL && Blk->Media != NULL && Blk->Media->RemovableMedia) {
+    return TRUE;
+  }
+
+  Node = DevicePathFromHandle (Handle);
+  if (Node != NULL) {
+    while (!IsDevicePathEnd (Node)) {
+      if (DevicePathType (Node) == MESSAGING_DEVICE_PATH &&
+          (DevicePathSubType (Node) == MSG_USB_DP ||
+           DevicePathSubType (Node) == MSG_USB_WWID_DP ||
+           DevicePathSubType (Node) == MSG_USB_CLASS_DP)) {
+        return TRUE;
+      }
+      Node = NextDevicePathNode (Node);
+    }
+  }
+  return FALSE;
+}
+
+STATIC
+BOOLEAN
+AuroraDevicePathIsNetwork (
+  IN CONST EFI_DEVICE_PATH_PROTOCOL  *Dp
+  )
+{
+  CONST EFI_DEVICE_PATH_PROTOCOL  *Node = Dp;
+
+  if (Node == NULL) {
+    return FALSE;
+  }
+  while (!IsDevicePathEnd (Node)) {
+    if (DevicePathType (Node) == MESSAGING_DEVICE_PATH &&
+        (DevicePathSubType (Node) == MSG_IPv4_DP ||
+         DevicePathSubType (Node) == MSG_IPv6_DP ||
+         DevicePathSubType (Node) == MSG_MAC_ADDR_DP ||
+         DevicePathSubType (Node) == MSG_URI_DP)) {
+      return TRUE;
+    }
+    Node = NextDevicePathNode (Node);
+  }
+  return FALSE;
+}
+
+STATIC
+VOID
+AuroraAsciiPathToUnicode (
+  IN  CONST CHAR8  *Src,
+  OUT CHAR16       *Dst,
+  IN  UINTN        DstChars
+  )
+{
+  UINTN  O = 0;
+
+  if (Dst == NULL || DstChars == 0) {
+    return;
+  }
+  if (Src != NULL && Src[0] != '\0') {
+    if (Src[0] != '\\' && Src[0] != '/' && O + 1u < DstChars) {
+      Dst[O++] = L'\\';
+    }
+    while (*Src != '\0' && O + 1u < DstChars) {
+      CHAR8  C = *Src++;
+      Dst[O++] = (C == '/') ? L'\\' : (CHAR16)(UINT8)C;
+    }
+  }
+  Dst[O] = L'\0';
+}
+
+STATIC
+EFI_STATUS
+AuroraBootFsLoaderPath (
+  IN EFI_HANDLE    FsHandle,
+  IN CONST CHAR16  *Path16
+  )
+{
+  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs        = NULL;
+  EFI_FILE_PROTOCOL                *Root      = NULL;
+  EFI_FILE_PROTOCOL                *File      = NULL;
+  UINT8                            Mz[2];
+  UINTN                            ReadSz     = sizeof (Mz);
+  EFI_DEVICE_PATH_PROTOCOL         *DevPath   = NULL;
+  EFI_HANDLE                       ImgHandle  = NULL;
+  EFI_STATUS                       Status;
+
+  if (FsHandle == NULL || Path16 == NULL || Path16[0] == L'\0') {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  Status = gBS->HandleProtocol (FsHandle, &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs);
+  if (EFI_ERROR (Status) || Fs == NULL) {
+    return EFI_NOT_FOUND;
+  }
+  Status = Fs->OpenVolume (Fs, &Root);
+  if (EFI_ERROR (Status) || Root == NULL) {
+    return EFI_NOT_FOUND;
+  }
+
+  Status = Root->Open (Root, &File, (CHAR16 *)Path16, EFI_FILE_MODE_READ, 0);
+  if (EFI_ERROR (Status) || File == NULL) {
+    Root->Close (Root);
+    return EFI_NOT_FOUND;
+  }
+
+  ZeroMem (Mz, sizeof (Mz));
+  Status = File->Read (File, &ReadSz, Mz);
+  File->Close (File);
+  Root->Close (Root);
+  if (EFI_ERROR (Status) || ReadSz < 2u || Mz[0] != 'M' || Mz[1] != 'Z') {
+    return EFI_NOT_FOUND;
+  }
+
+  DevPath = FileDevicePath (FsHandle, (CHAR16 *)Path16);
+  if (DevPath == NULL) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  DEBUG ((DEBUG_ERROR, "[Bds] Aurora ARM64 preferred boot: %s\n", Path16));
+  EfiSignalEventReadyToBoot ();
+  Status = gBS->LoadImage (TRUE, gImageHandle, DevPath, NULL, 0, &ImgHandle);
+  FreePool (DevPath);
+  if (EFI_ERROR (Status) || ImgHandle == NULL) {
+    DEBUG ((DEBUG_ERROR, "[Bds] Aurora ARM64 LoadImage(%s) failed: %r\n", Path16, Status));
+    return Status;
+  }
+
+  Status = gBS->StartImage (ImgHandle, NULL, NULL);
+  DEBUG ((DEBUG_ERROR, "[Bds] Aurora ARM64 StartImage(%s) returned: %r\n", Path16, Status));
+  return Status;
+}
+
+STATIC
+EFI_STATUS
+AuroraProbeFsVolumesForLoader (
+  IN BOOLEAN       WantRemovable,
+  IN BOOLEAN       FilterRemovable,
+  IN CONST CHAR16  *PreferredPath16,
+  IN BOOLEAN       TryFallbackLoaders
+  )
+{
+  STATIC CONST CHAR16 * CONST  UsbLoaders[] = {
+    L"\\EFI\\BOOT\\BOOTAA64.EFI",
+    L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi",
+    L"\\EFI\\ubuntu\\grubaa64.efi",
+    L"\\EFI\\fedora\\grubaa64.efi",
+    L"\\EFI\\debian\\grubaa64.efi",
+    L"\\EFI\\arch\\grubaa64.efi",
+    L"\\EFI\\alpine\\grubaa64.efi",
+    L"\\EFI\\opensuse\\grubaa64.efi"
+  };
+  STATIC CONST CHAR16 * CONST  NvmeLoaders[] = {
+    L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi",
+    L"\\EFI\\ubuntu\\grubaa64.efi",
+    L"\\EFI\\fedora\\grubaa64.efi",
+    L"\\EFI\\debian\\grubaa64.efi",
+    L"\\EFI\\arch\\grubaa64.efi",
+    L"\\EFI\\alpine\\grubaa64.efi",
+    L"\\EFI\\opensuse\\grubaa64.efi",
+    L"\\EFI\\BOOT\\BOOTAA64.EFI"
+  };
+  EFI_HANDLE           *Handles = NULL;
+  UINTN                Count    = 0;
+  UINTN                I;
+  EFI_STATUS           Status;
+
+  Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &Count, &Handles);
+  if (EFI_ERROR (Status) || Count == 0 || Handles == NULL) {
+    if (Handles != NULL) {
+      FreePool (Handles);
+    }
+    return EFI_NOT_FOUND;
+  }
+
+  for (I = 0; I < Count; I++) {
+    BOOLEAN  IsRem = AuroraIsFsHandleRemovable (Handles[I]);
+
+    if (FilterRemovable && (IsRem != WantRemovable)) {
+      continue;
+    }
+
+    if (PreferredPath16 != NULL && PreferredPath16[0] != L'\0') {
+      Status = AuroraBootFsLoaderPath (Handles[I], PreferredPath16);
+      if (!EFI_ERROR (Status)) {
+        FreePool (Handles);
+        return EFI_SUCCESS;
+      }
+    }
+
+    if (TryFallbackLoaders) {
+      CONST CHAR16 * CONST  *List      = WantRemovable ? UsbLoaders : NvmeLoaders;
+      UINTN                 ListCount  = WantRemovable ? ARRAY_SIZE (UsbLoaders) : ARRAY_SIZE (NvmeLoaders);
+      UINTN                 L;
+      for (L = 0; L < ListCount; L++) {
+        Status = AuroraBootFsLoaderPath (Handles[I], List[L]);
+        if (!EFI_ERROR (Status)) {
+          FreePool (Handles);
+          return EFI_SUCCESS;
+        }
+      }
+    }
+  }
+
+  FreePool (Handles);
+  return EFI_NOT_FOUND;
+}
+
+STATIC
+EFI_STATUS
+AuroraTryPreferredArmBoot (
+  IN CONST AURORA_BIOS_CONFIG  *Cfg
+  )
+{
+  CHAR16      PrefPath16[104];
+  BOOLEAN     HasPref = FALSE;
+  EFI_STATUS  Status  = EFI_NOT_FOUND;
+
+  if (Cfg == NULL) {
+    return EFI_NOT_FOUND;
+  }
+
+  PrefPath16[0] = L'\0';
+  if (Cfg->ArmPreferredBootPath[0] != '\0') {
+    AuroraAsciiPathToUnicode (Cfg->ArmPreferredBootPath, PrefPath16, ARRAY_SIZE (PrefPath16));
+    HasPref = (PrefPath16[0] != L'\0');
+  }
+
+  if (Cfg->ArmBootDeviceOrder == AURORA_ARM_BOOT_PXE) {
+    EFI_BOOT_MANAGER_LOAD_OPTION  *Options = NULL;
+    UINTN                         OptCount = 0;
+    UINTN                         I;
+
+    DEBUG ((DEBUG_ERROR, "[Bds] Aurora ARM64 Boot Order = PXE Network Boot\n"));
+    StartNetworking ();
+    EfiBootManagerRefreshAllBootOption ();
+    Options = EfiBootManagerGetLoadOptions (&OptCount, LoadOptionTypeBoot);
+    if (Options != NULL) {
+      for (I = 0; I < OptCount; I++) {
+        if (AuroraDevicePathIsNetwork (Options[I].FilePath)) {
+          DEBUG ((DEBUG_ERROR, "[Bds] Aurora ARM64 booting UEFI PXE option Boot%04x (%s)\n",
+                  Options[I].OptionNumber,
+                  Options[I].Description != NULL ? Options[I].Description : L"PXE"));
+          EfiBootManagerBoot (&Options[I]);
+          Status = Options[I].Status;
+          if (!EFI_ERROR (Status)) {
+            EfiBootManagerFreeLoadOptions (Options, OptCount);
+            return EFI_SUCCESS;
+          }
+        }
+      }
+      EfiBootManagerFreeLoadOptions (Options, OptCount);
+    }
+
+    // Fallback: locate UEFI PXE / SimpleNetwork handle directly
+    {
+      EFI_HANDLE  *NetHandles = NULL;
+      UINTN       NetCount    = 0;
+      EFI_STATUS  NetSt;
+
+      NetSt = gBS->LocateHandleBuffer (ByProtocol, &gEfiPxeBaseCodeProtocolGuid, NULL, &NetCount, &NetHandles);
+      if (EFI_ERROR (NetSt) || NetCount == 0 || NetHandles == NULL) {
+        if (NetHandles != NULL) {
+          FreePool (NetHandles);
+          NetHandles = NULL;
+        }
+        NetCount = 0;
+        NetSt = gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleNetworkProtocolGuid, NULL, &NetCount, &NetHandles);
+      }
+      if (!EFI_ERROR (NetSt) && NetCount > 0 && NetHandles != NULL) {
+        EFI_DEVICE_PATH_PROTOCOL  *NetDp = DevicePathFromHandle (NetHandles[0]);
+        if (NetDp != NULL) {
+          EFI_BOOT_MANAGER_LOAD_OPTION  PxeOpt;
+          Status = EfiBootManagerInitializeLoadOption (
+                     &PxeOpt,
+                     LoadOptionNumberUnassigned,
+                     LoadOptionTypeBoot,
+                     LOAD_OPTION_ACTIVE,
+                     L"ARM64 Network Boot (PXE)",
+                     NetDp,
+                     NULL,
+                     0
+                     );
+          if (!EFI_ERROR (Status)) {
+            EfiBootManagerBoot (&PxeOpt);
+            Status = PxeOpt.Status;
+            EfiBootManagerFreeLoadOption (&PxeOpt);
+          }
+        }
+      }
+      if (NetHandles != NULL) {
+        FreePool (NetHandles);
+      }
+    }
+    return Status;
+  }
+
+  AuroraConnectBlockIoForEsp ();
+
+  if (Cfg->ArmBootDeviceOrder == AURORA_ARM_BOOT_USB_FIRST) {
+    DEBUG ((DEBUG_ERROR, "[Bds] Aurora ARM64 Boot Order = External USB First\n"));
+    Status = AuroraProbeFsVolumesForLoader (TRUE, TRUE, HasPref ? PrefPath16 : NULL, TRUE);
+    if (!EFI_ERROR (Status)) {
+      return EFI_SUCCESS;
+    }
+    if (HasPref) {
+      return AuroraProbeFsVolumesForLoader (FALSE, FALSE, PrefPath16, FALSE);
+    }
+    return EFI_NOT_FOUND;
+  }
+
+  if (Cfg->ArmBootDeviceOrder == AURORA_ARM_BOOT_NVME_FIRST) {
+    DEBUG ((DEBUG_ERROR, "[Bds] Aurora ARM64 Boot Order = Internal NVMe First\n"));
+    Status = AuroraProbeFsVolumesForLoader (FALSE, TRUE, HasPref ? PrefPath16 : NULL, TRUE);
+    if (!EFI_ERROR (Status)) {
+      return EFI_SUCCESS;
+    }
+    if (HasPref) {
+      return AuroraProbeFsVolumesForLoader (FALSE, FALSE, PrefPath16, FALSE);
+    }
+    return EFI_NOT_FOUND;
+  }
+
+  if (HasPref) {
+    DEBUG ((DEBUG_ERROR, "[Bds] Aurora ARM64 Preferred Boot Path = %s\n", PrefPath16));
+    return AuroraProbeFsVolumesForLoader (FALSE, FALSE, PrefPath16, FALSE);
+  }
+
+  return EFI_NOT_FOUND;
+}
+
 EFI_STATUS
 EFIAPI
 DeviceBootManagerPriorityBoot (
@@ -1811,10 +2686,19 @@ DeviceBootManagerPriorityBoot (
   BOOLEAN     AltDeviceBoot;
   EFI_STATUS  Status = EFI_SUCCESS;
 
+  mAuroraCsmRequested = FALSE;
   FrontPageBoot = MsBootPolicyLibIsSettingsBoot () || AuroraCheckBiosBootRequest ();
   UFPBoot = FALSE;
   AltDeviceBoot = MsBootPolicyLibIsAltBoot ();
   MsBootPolicyLibClearBootRequests ();
+
+  if (mAuroraCsmRequested) {
+    DEBUG ((DEBUG_ERROR, "[Bds] Building Aurora CSM FV priority boot option\n"));
+    Status = AuroraBuildCsmBootOption (BootOption);
+    if (!EFI_ERROR (Status)) {
+      return Status;
+    }
+  }
 
   // There are four cases:
   //   1. Nothing pressed.             return EFI_NOT_FOUND
@@ -1843,6 +2727,12 @@ DeviceBootManagerPriorityBoot (
     Status = MsBootOptionsLibGetBootManagerMenu (BootOption, "VOL+");
     SetRebootReason (OEM_REBOOT_TO_SETUP_KEY);
   } else {
+    AURORA_BIOS_CONFIG  ArmCfg;
+    if (AuroraLoadBiosConfig (&ArmCfg) &&
+        (ArmCfg.ArmBootDeviceOrder != AURORA_ARM_BOOT_UEFI_ORDER ||
+         ArmCfg.ArmPreferredBootPath[0] != '\0')) {
+      AuroraTryPreferredArmBoot (&ArmCfg);
+    }
     Status = EFI_NOT_FOUND;
   }
 

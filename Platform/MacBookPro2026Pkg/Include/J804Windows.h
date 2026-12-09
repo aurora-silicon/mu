@@ -140,7 +140,7 @@
 //
 // Run-time handshake: the launcher writes this /chosen property into the
 // guest ADT only when the carrier has attached a disk (ATTACH done, ABAR
-// hooked). Without it J804AhciDxe registers nothing, so an AHCI FD under an
+// hooked). Without it CarrierAhciDxe registers nothing, so an AHCI FD under an
 // older launcher never touches J804_AHCI_BASE. Little-endian, 40 bytes:
 //   +0x00 u64 ABAR base (J804_AHCI_BASE)
 //   +0x08 u64 ABAR size (J804_AHCI_SIZE)

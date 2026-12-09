@@ -216,8 +216,9 @@ STATIC CONST TUNABLE_SPEC  mApciecV1Tunables[] = {
   { "apcie-config-tunables",     AURA_USBC_SEC_APCIEC_PORT0_CFG, 0x00000U, 0x08000U, TRUE },
 };
 
-/* Per-port TYPC MMIO windows (relative to AtcPortBase + p * AtcPortStride). */
-STATIC CONST AURA_USB_PORT_WINDOW  mJ813TypecPortWindows[] = {
+/* Per-port TYPC MMIO windows (relative to AtcPortBase + p * AtcPortStride).
+ * Shared across T8142 boards (J813, J815) that use the same SoC ATC block. */
+STATIC CONST AURA_USB_PORT_WINDOW  mT8142TypecPortWindows[] = {
   { 0x03000000ULL, 0x58000ULL, FALSE }, /* core + dpxbar + lpdptx */
   { 0x00000000ULL, 0x08000ULL, TRUE  }, /* axi2af */
   { 0x00020000ULL, 0x04000ULL, FALSE }, /* lioa */
@@ -236,8 +237,9 @@ STATIC CONST AURA_USB_PORT_WINDOW  mJ516cTypecPortWindows[] = {
   { 0x02200000ULL, 0x04000ULL, FALSE }, /* drd_cfg */
 };
 
-/* Per-port USB4 ATC-relative MMIO windows (ECAM appended per port after these). */
-STATIC CONST AURA_USB_MMIO_WINDOW  mJ813Usb4PortWindows[] = {
+/* Per-port USB4 ATC-relative MMIO windows (ECAM appended per port after these).
+ * Shared across T8142 boards (J813, J815) that use the same SoC ATC block. */
+STATIC CONST AURA_USB_MMIO_WINDOW  mT8142Usb4PortWindows[] = {
   { 0x01F00000ULL, 0x100000ULL }, /* 0: acio NHI (Type 7) */
   { 0x01AC0000ULL, 0x00C000ULL }, /* 1: acio RC (top + hbw + lbw) */
   { 0x01E44000ULL, 0x004000ULL }, /* 2: acio pcie_adapter */
@@ -294,8 +296,8 @@ STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
       { 0x00000003807002C8ULL, 0x00000010ULL }, /* PMGR_ATC_COMMON */
     },
     .TypecPostHandoffMmio = { 0ULL, 0ULL },
-    .TypecPortWindows     = mJ813TypecPortWindows,
-    .TypecPortWindowCount = ARRAY_SIZE (mJ813TypecPortWindows),
+    .TypecPortWindows     = mT8142TypecPortWindows,
+    .TypecPortWindowCount = ARRAY_SIZE (mT8142TypecPortWindows),
     .TypecIrqs            = { 591U, 0U },
     .TypecIrqCount        = 1U,
     .Usb4PreHandoffMmio   = {
@@ -304,8 +306,59 @@ STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
       { 0x00000003807004D8ULL, 0x00000020ULL }, /* PMGR_ATC_CIO_SUB */
     },
     .Usb4PostHandoffMmio  = { 0ULL, 0ULL },
-    .Usb4PortWindows      = mJ813Usb4PortWindows,
-    .Usb4PortWindowCount  = ARRAY_SIZE (mJ813Usb4PortWindows),
+    .Usb4PortWindows      = mT8142Usb4PortWindows,
+    .Usb4PortWindowCount  = ARRAY_SIZE (mT8142Usb4PortWindows),
+    .EcamBase             = 0x0000001C50000000ULL,
+    .EcamStride           = 0x0000000010000000ULL,
+    .EcamMapSize          = 0x01000000ULL,
+    .Usb4PortIrqs         = {
+      { 991U, 976U, 990U, 989U, 988U, 986U, 987U },
+      { 985U, 975U, 983U, 982U, 981U, 979U, 980U },
+      { 0U },
+      { 0U },
+    },
+    .Apciec0MsiGsivBase   = 950U,
+    .HasLioaTunable       = TRUE,
+    .AcioTunables         = mAcioV2Tunables,
+    .AcioTunableCount     = ARRAY_SIZE (mAcioV2Tunables),
+    .ApciecTunables       = mApciecV2Tunables,
+    .ApciecTunableCount   = ARRAY_SIZE (mApciecV2Tunables),
+    .DartTunableRegSize   = 0x0C000U,
+  },
+  {
+    /* J815 (Mac17,4 / T8142 / M5, 15-inch MacBook Air) */
+    .ChipId               = 0x8142U,
+    .BoardId              = 0x26U,
+    .BoardName            = "J815",
+    .PolicyChosenProp     = NULL,
+    .MaxPorts             = 2U,
+    .MaxSections          = 64U,
+    .TypecOemTableId      = "J815TYPC",
+    .TypecHid             = "AURA8158",
+    .Usb4OemTableId       = "J815USB4",
+    .Usb4Hid              = "AURA8159",
+    .AtcPortBase          = 0x0000000400000000ULL,
+    .AtcPortStride        = 0x0000000008000000ULL,
+    .Axi2afAliasPort      = 0xFFU,
+    .Axi2afAliasIpa       = 0ULL,
+    .TypecPreHandoffMmio  = {
+      { 0x0000000388908000ULL, 0x00004000ULL }, /* NUB_SPMI_A0 */
+      { 0x0000000388280070ULL, 0x00000080ULL }, /* PMGR_NUB_USBC */
+      { 0x00000003807002C8ULL, 0x00000010ULL }, /* PMGR_ATC_COMMON */
+    },
+    .TypecPostHandoffMmio = { 0ULL, 0ULL },
+    .TypecPortWindows     = mT8142TypecPortWindows,
+    .TypecPortWindowCount = ARRAY_SIZE (mT8142TypecPortWindows),
+    .TypecIrqs            = { 591U, 0U },
+    .TypecIrqCount        = 1U,
+    .Usb4PreHandoffMmio   = {
+      { 0x0000000380780000ULL, 0x00004000ULL }, /* CIO_RESET */
+      { 0x00000003807003C8ULL, 0x00000020ULL }, /* PMGR_ATC_CIO */
+      { 0x00000003807004D8ULL, 0x00000020ULL }, /* PMGR_ATC_CIO_SUB */
+    },
+    .Usb4PostHandoffMmio  = { 0ULL, 0ULL },
+    .Usb4PortWindows      = mT8142Usb4PortWindows,
+    .Usb4PortWindowCount  = ARRAY_SIZE (mT8142Usb4PortWindows),
     .EcamBase             = 0x0000001C50000000ULL,
     .EcamStride           = 0x0000000010000000ULL,
     .EcamMapSize          = 0x01000000ULL,
@@ -585,7 +638,7 @@ BuilderExtractFromNode (
 
   for (i = 0; i < SpecCount; i++) {
     CONST TUNABLE_SPEC  *S = &Specs[i];
-    size_t              Len = 0;
+    UINTN              Len = 0;
     CONST VOID          *Raw = dt_node_prop (Node, S->AdtName, &Len);
 
     if ((Raw == NULL) && (AsciiStrCmp (S->AdtName, "tunable_ATC0AXI2AF") == 0)) {
@@ -713,7 +766,7 @@ ReadHpmUsid (
   )
 {
   CHAR8        Path[40];
-  size_t       Len = 0;
+  UINTN       Len = 0;
   CONST UINT8  *Reg;
 
   AsciiSPrint (Path, sizeof (Path), "/arm-io/nub-spmi-a0/hpm%u", PortIndex);
@@ -978,7 +1031,7 @@ AuraInstallUsbTables (
   )
 {
   CONST VOID                 *Prop;
-  size_t                     Len = 0;
+  UINTN                     Len = 0;
   UINT32                     ChipId = 0;
   UINT32                     BoardId = 0;
   CONST AURA_USB_BOARD_DESC  *Board;
@@ -1090,7 +1143,7 @@ AuraInstallUsbTables (
       Node = dt_get (NodeName);
       if (Node != NULL) {
         CONST VOID  *Drom;
-        size_t      DromLen = 0;
+        UINTN       DromLen = 0;
         BuilderExtractFromNode (&Usb4Builder, Node, (UINT16)p, Board->AcioTunables, Board->AcioTunableCount);
         Drom = dt_node_prop (Node, "thunderbolt-drom", &DromLen);
         if ((Drom != NULL) && (DromLen > 0) && (DromLen <= 1024)) {

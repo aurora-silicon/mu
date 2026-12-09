@@ -1131,3 +1131,390 @@ AuroraNtfsFindMagicBinInDir (
   UnmountNtfsVolume (&Vol);
   return Found;
 }
+
+// ---------------------------------------------------------------------------
+// Multi-GiB Streaming NTFS Reader & Directory Extension Scanner (for CSM ISOs)
+// ---------------------------------------------------------------------------
+#define NTFS_STREAM_MAX_RUNS  16384u
+
+struct AURORA_NTFS_STREAM_S {
+  NTFS_VOL       Vol;
+  UINT64         FileSize;
+  BOOLEAN        Resident;
+  UINT8          *ResidentData;
+  NTFS_DATA_RUN  *Runs;
+  UINT32         RunCount;
+};
+
+static BOOLEAN
+CollectDataRunsForMft (
+  const NTFS_VOL  *Vol,
+  const UINT8     *BaseRecord,
+  UINT64          *OutFileSize,
+  BOOLEAN         *OutResident,
+  UINT8           **OutResidentBuf,
+  NTFS_DATA_RUN   **OutRuns,
+  UINT32          *OutRunCount
+  )
+{
+  UINT32       AttrLen      = 0;
+  const UINT8  *Attr;
+  const UINT8  *AttrListAttr;
+  UINT32       AttrListLen  = 0;
+  UINT8        *AttrListBuf = NULL;
+  UINTN        AttrListSize = 0;
+  UINT8        *ExtRec      = NULL;
+  NTFS_DATA_RUN *Runs       = NULL;
+  UINT32       RunCount     = 0;
+  UINT64       TotalSize    = 0;
+  BOOLEAN      HaveSize     = FALSE;
+  UINTN        Pos;
+
+  *OutFileSize    = 0;
+  *OutResident    = FALSE;
+  *OutResidentBuf = NULL;
+  *OutRuns        = NULL;
+  *OutRunCount    = 0;
+
+  AttrListAttr = FindAttrInRecordVcn (BaseRecord, Vol->MftRecordSize, NTFS_ATTR_ATTRIBUTE_LIST, FALSE, FALSE, 0ULL, &AttrListLen);
+  if (AttrListAttr == NULL) {
+    Attr = FindAttrInRecordVcn (BaseRecord, Vol->MftRecordSize, NTFS_ATTR_DATA, TRUE, FALSE, 0ULL, &AttrLen);
+    if (Attr == NULL || AttrLen < 24u) {
+      return FALSE;
+    }
+    if (Attr[8u] == 0u) {
+      UINT32  ValLen = RdLe32 (Attr + 16u);
+      UINT16  ValOff = RdLe16 (Attr + 20u);
+      if ((UINT32)ValOff + ValLen > AttrLen) {
+        return FALSE;
+      }
+      *OutResidentBuf = (UINT8 *)NTFS_ALLOC (ValLen > 0u ? ValLen : 1u);
+      if (*OutResidentBuf == NULL) {
+        return FALSE;
+      }
+      if (ValLen > 0u) {
+        NTFS_COPY (*OutResidentBuf, Attr + ValOff, ValLen);
+      }
+      *OutResident = TRUE;
+      *OutFileSize = ValLen;
+      return TRUE;
+    }
+    if (AttrLen < 64u) {
+      return FALSE;
+    }
+    TotalSize = RdLe64 (Attr + 48u);
+    {
+      UINT16  RunOff = RdLe16 (Attr + 32u);
+      if (RunOff >= AttrLen) {
+        return FALSE;
+      }
+      Runs = (NTFS_DATA_RUN *)NTFS_ALLOC (sizeof (NTFS_DATA_RUN) * NTFS_STREAM_MAX_RUNS);
+      if (Runs == NULL) {
+        return FALSE;
+      }
+      if (!DecodeDataRunsAppend (Attr + RunOff, AttrLen - RunOff, Runs, NTFS_STREAM_MAX_RUNS, &RunCount)) {
+        NTFS_FREE (Runs);
+        return FALSE;
+      }
+    }
+    *OutFileSize = TotalSize;
+    *OutRuns     = Runs;
+    *OutRunCount = RunCount;
+    return TRUE;
+  }
+
+  if (!ReadAttributePayload (Vol, AttrListAttr, AttrListLen, NTFS_MAX_ATTR_LIST_SIZE, &AttrListBuf, &AttrListSize)) {
+    return FALSE;
+  }
+  ExtRec = (UINT8 *)NTFS_ALLOC (Vol->MftRecordSize);
+  Runs   = (NTFS_DATA_RUN *)NTFS_ALLOC (sizeof (NTFS_DATA_RUN) * NTFS_STREAM_MAX_RUNS);
+  if (ExtRec == NULL || Runs == NULL) {
+    if (ExtRec != NULL) NTFS_FREE (ExtRec);
+    if (Runs != NULL)   NTFS_FREE (Runs);
+    NTFS_FREE (AttrListBuf);
+    return FALSE;
+  }
+
+  Pos = 0;
+  while (Pos + 26u <= AttrListSize) {
+    UINT32  EntryType = RdLe32 (AttrListBuf + Pos);
+    UINT16  EntryLen  = RdLe16 (AttrListBuf + Pos + 4u);
+    UINT8   NameLen   = AttrListBuf[Pos + 6u];
+    UINT64  StartVcn  = RdLe64 (AttrListBuf + Pos + 8u);
+    UINT64  MftRef    = RdLe64 (AttrListBuf + Pos + 16u) & 0x0000FFFFFFFFFFFFULL;
+    if (EntryLen < 26u || Pos + EntryLen > AttrListSize) {
+      break;
+    }
+    if (EntryType == NTFS_ATTR_DATA && NameLen == 0u) {
+      if (!ReadMftRecord (Vol, MftRef, ExtRec)) {
+        NTFS_FREE (Runs);
+        NTFS_FREE (ExtRec);
+        NTFS_FREE (AttrListBuf);
+        return FALSE;
+      }
+      Attr = FindAttrInRecordVcn (ExtRec, Vol->MftRecordSize, NTFS_ATTR_DATA, TRUE, TRUE, StartVcn, &AttrLen);
+      if (Attr != NULL && Attr[8u] != 0u && AttrLen >= 64u) {
+        UINT16  RunOff = RdLe16 (Attr + 32u);
+        if (StartVcn == 0ULL) {
+          TotalSize = RdLe64 (Attr + 48u);
+          HaveSize  = TRUE;
+        }
+        if (RunOff >= AttrLen ||
+            !DecodeDataRunsAppend (Attr + RunOff, AttrLen - RunOff, Runs, NTFS_STREAM_MAX_RUNS, &RunCount)) {
+          NTFS_FREE (Runs);
+          NTFS_FREE (ExtRec);
+          NTFS_FREE (AttrListBuf);
+          return FALSE;
+        }
+      }
+    }
+    Pos += EntryLen;
+  }
+
+  NTFS_FREE (ExtRec);
+  NTFS_FREE (AttrListBuf);
+  if (!HaveSize || RunCount == 0u) {
+    NTFS_FREE (Runs);
+    return FALSE;
+  }
+  *OutFileSize = TotalSize;
+  *OutRuns     = Runs;
+  *OutRunCount = RunCount;
+  return TRUE;
+}
+
+AURORA_NTFS_STREAM *
+AuroraNtfsStreamOpen (
+  AURORA_NTFS_READ_FN  ReadFn,
+  VOID                 *Context,
+  UINT64               PartitionSizeBytes,
+  const char           *Path
+  )
+{
+  AURORA_NTFS_STREAM  *S;
+  UINT64              FileMft = 0;
+  UINT8               *Rec    = NULL;
+
+  if (ReadFn == NULL || Path == NULL) {
+    return NULL;
+  }
+  S = (AURORA_NTFS_STREAM *)NTFS_ALLOC (sizeof (AURORA_NTFS_STREAM));
+  if (S == NULL) {
+    return NULL;
+  }
+  NTFS_ZERO (S, sizeof (AURORA_NTFS_STREAM));
+  if (!MountNtfsVolume (ReadFn, Context, PartitionSizeBytes, &S->Vol)) {
+    NTFS_FREE (S);
+    return NULL;
+  }
+  if (!WalkPathToMft (&S->Vol, Path, &FileMft)) {
+    UnmountNtfsVolume (&S->Vol);
+    NTFS_FREE (S);
+    return NULL;
+  }
+  Rec = (UINT8 *)NTFS_ALLOC (S->Vol.MftRecordSize);
+  if (Rec == NULL ||
+      !ReadMftRecord (&S->Vol, FileMft, Rec) ||
+      !CollectDataRunsForMft (&S->Vol, Rec, &S->FileSize, &S->Resident, &S->ResidentData, &S->Runs, &S->RunCount)) {
+    if (Rec != NULL) NTFS_FREE (Rec);
+    UnmountNtfsVolume (&S->Vol);
+    NTFS_FREE (S);
+    return NULL;
+  }
+  NTFS_FREE (Rec);
+  return S;
+}
+
+UINT64
+AuroraNtfsStreamSize (
+  const AURORA_NTFS_STREAM  *Stream
+  )
+{
+  return (Stream != NULL) ? Stream->FileSize : 0ULL;
+}
+
+BOOLEAN
+AuroraNtfsStreamRead (
+  const AURORA_NTFS_STREAM  *Stream,
+  UINT64                    ByteOffset,
+  UINTN                     Length,
+  UINT8                     *OutBuffer
+  )
+{
+  UINTN  Avail;
+
+  if (Stream == NULL || OutBuffer == NULL) {
+    return FALSE;
+  }
+  if (Length == 0u) {
+    return TRUE;
+  }
+  if (ByteOffset >= Stream->FileSize) {
+    return FALSE;
+  }
+  Avail = ((Stream->FileSize - ByteOffset) < (UINT64)Length)
+          ? (UINTN)(Stream->FileSize - ByteOffset)
+          : Length;
+  if (Avail < Length) {
+    NTFS_ZERO (OutBuffer + Avail, Length - Avail);
+  }
+  if (Stream->Resident) {
+    NTFS_COPY (OutBuffer, Stream->ResidentData + (UINTN)ByteOffset, Avail);
+    return TRUE;
+  }
+  return ReadFromRuns (&Stream->Vol, Stream->Runs, Stream->RunCount, ByteOffset, OutBuffer, Avail);
+}
+
+VOID
+AuroraNtfsStreamClose (
+  AURORA_NTFS_STREAM  *Stream
+  )
+{
+  if (Stream == NULL) {
+    return;
+  }
+  if (Stream->ResidentData != NULL) NTFS_FREE (Stream->ResidentData);
+  if (Stream->Runs != NULL)         NTFS_FREE (Stream->Runs);
+  UnmountNtfsVolume (&Stream->Vol);
+  NTFS_FREE (Stream);
+}
+
+static BOOLEAN
+EndsWithExtUtf16 (
+  const UINT8  *Utf16Le,
+  UINTN        CharCount,
+  const char   *Ext
+  )
+{
+  UINTN  ExtLen = 0;
+  while (Ext[ExtLen] != '\0') ExtLen++;
+  if (ExtLen == 0u || CharCount <= ExtLen) {
+    return FALSE;
+  }
+  return MatchUtf16AsciiInsensitive (Utf16Le + (CharCount - ExtLen) * 2u, ExtLen, Ext, ExtLen);
+}
+
+static VOID
+ScanEntriesCollectExt (
+  const UINT8  *Entries,
+  UINT32       EntriesBytes,
+  const char   *Ext,
+  char         OutNames[][64],
+  UINT32       MaxEntries,
+  UINT32       *InOutCount
+  )
+{
+  UINT32  Pos = 0;
+
+  while (Pos + 16u <= EntriesBytes && *InOutCount < MaxEntries) {
+    UINT16  EntryLen  = RdLe16 (Entries + Pos + 8u);
+    UINT16  StreamLen = RdLe16 (Entries + Pos + 10u);
+    UINT16  Flags     = RdLe16 (Entries + Pos + 12u);
+    if (EntryLen < 16u || Pos + EntryLen > EntriesBytes) {
+      break;
+    }
+    if ((Flags & 0x0002u) != 0u) {
+      break;
+    }
+    if (StreamLen >= 66u && Pos + 16u + StreamLen <= EntriesBytes) {
+      const UINT8  *Fn     = Entries + Pos + 16u;
+      UINT8        FnChars = Fn[64u];
+      UINT8        Ns      = Fn[65u];
+      if (Ns != 2u && 66u + (UINT32)FnChars * 2u <= StreamLen &&
+          EndsWithExtUtf16 (Fn + 66u, FnChars, Ext)) {
+        char   NameBuf[64];
+        UINTN  I;
+        BOOLEAN Dup = FALSE;
+        for (I = 0; I < FnChars && I < 63u; I++) {
+          UINT16  Ch = RdLe16 (Fn + 66u + I * 2u);
+          NameBuf[I] = (Ch >= 0x20u && Ch <= 0x7Eu) ? (char)Ch : '?';
+        }
+        NameBuf[I] = '\0';
+        for (UINT32 K = 0; K < *InOutCount; K++) {
+          UINTN  J = 0;
+          BOOLEAN Same = TRUE;
+          while (OutNames[K][J] != '\0' || NameBuf[J] != '\0') {
+            if (AsciiUpper (OutNames[K][J]) != AsciiUpper (NameBuf[J])) {
+              Same = FALSE;
+              break;
+            }
+            J++;
+          }
+          if (Same) { Dup = TRUE; break; }
+        }
+        if (!Dup) {
+          NTFS_COPY (OutNames[*InOutCount], NameBuf, 64u);
+          (*InOutCount)++;
+        }
+      }
+    }
+    Pos += EntryLen;
+  }
+}
+
+UINT32
+AuroraNtfsListExtInDir (
+  AURORA_NTFS_READ_FN  ReadFn,
+  VOID                 *Context,
+  UINT64               PartitionSizeBytes,
+  const char           *DirPath,
+  const char           *Ext,
+  char                 OutNames[][64],
+  UINT32               MaxEntries
+  )
+{
+  NTFS_VOL  Vol;
+  UINT64    DirMft     = NTFS_MFT_RECORD_ROOT;
+  UINT8     *DirRec    = NULL;
+  UINT8     *IdxRoot   = NULL;
+  UINTN     IdxRootSz  = 0;
+  UINT8     *IdxAlloc  = NULL;
+  UINTN     IdxAllocSz = 0;
+  UINT32    Count      = 0;
+
+  if (ReadFn == NULL || Ext == NULL || OutNames == NULL || MaxEntries == 0u) {
+    return 0u;
+  }
+  if (!MountNtfsVolume (ReadFn, Context, PartitionSizeBytes, &Vol)) {
+    return 0u;
+  }
+  if (DirPath != NULL && DirPath[0] != '\0') {
+    if (!WalkPathToMft (&Vol, DirPath, &DirMft)) {
+      UnmountNtfsVolume (&Vol);
+      return 0u;
+    }
+  }
+  DirRec = (UINT8 *)NTFS_ALLOC (Vol.MftRecordSize);
+  if (DirRec != NULL && ReadMftRecord (&Vol, DirMft, DirRec)) {
+    if (ReadMftAttributeFull (&Vol, DirRec, NTFS_ATTR_INDEX_ROOT, FALSE, 64u * 1024u, &IdxRoot, &IdxRootSz)) {
+      if (IdxRootSz >= 32u) {
+        UINT32  EntriesOff = 16u + RdLe32 (IdxRoot + 16u);
+        UINT32  TotalLen   = 16u + RdLe32 (IdxRoot + 20u);
+        if (EntriesOff < IdxRootSz && TotalLen <= IdxRootSz && TotalLen > EntriesOff) {
+          ScanEntriesCollectExt (IdxRoot + EntriesOff, TotalLen - EntriesOff, Ext, OutNames, MaxEntries, &Count);
+        }
+      }
+      NTFS_FREE (IdxRoot);
+    }
+    if (Count < MaxEntries &&
+        ReadMftAttributeFull (&Vol, DirRec, NTFS_ATTR_INDEX_ALLOCATION, FALSE, NTFS_MAX_INDEX_ALLOC_SIZE, &IdxAlloc, &IdxAllocSz)) {
+      UINTN  Off;
+      for (Off = 0; Off + Vol.IndexBlockSize <= IdxAllocSz && Count < MaxEntries; Off += Vol.IndexBlockSize) {
+        UINT8  *Blk = IdxAlloc + Off;
+        if (Blk[0] != 'I' || Blk[1] != 'N' || Blk[2] != 'D' || Blk[3] != 'X') continue;
+        if (!ApplyUsaFixup (Blk, Vol.IndexBlockSize)) continue;
+        {
+          UINT32  EntriesOff = 24u + RdLe32 (Blk + 24u);
+          UINT32  TotalLen   = 24u + RdLe32 (Blk + 28u);
+          if (EntriesOff < Vol.IndexBlockSize && TotalLen <= Vol.IndexBlockSize && TotalLen > EntriesOff) {
+            ScanEntriesCollectExt (Blk + EntriesOff, TotalLen - EntriesOff, Ext, OutNames, MaxEntries, &Count);
+          }
+        }
+      }
+      NTFS_FREE (IdxAlloc);
+    }
+  }
+  if (DirRec != NULL) NTFS_FREE (DirRec);
+  UnmountNtfsVolume (&Vol);
+  return Count;
+}

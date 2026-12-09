@@ -301,7 +301,7 @@ J804M1CarveoutCallback (
   IN int          Depth,
   IN CONST CHAR8  *Key,
   IN VOID         *Value,
-  IN size_t       Length
+  IN UINTN       Length
   )
 {
   UINT64  Base;
@@ -343,7 +343,7 @@ J804M1MemoryMapCallback (
   IN int          Depth,
   IN CONST CHAR8  *Key,
   IN VOID         *Value,
-  IN size_t       Length
+  IN UINTN       Length
   )
 {
   if (Length < 2 * sizeof (UINT64)) {
@@ -372,7 +372,7 @@ J804M1ChainCallback (
   IN int          Depth,
   IN CONST CHAR8  *Key,
   IN VOID         *Value,
-  IN size_t       Length
+  IN UINTN       Length
   )
 {
   J804_M1_CHAIN  *Chain;
@@ -567,7 +567,7 @@ J804M1ReserveFromAdt (
   for (Index = 0; Index < PcdGet32 (PcdCoreCount); Index++) {
     dt_node_t  *CpuNode;
     UINT32     *Carveout;
-    size_t     CarveoutLength;
+    UINTN     CarveoutLength;
 
     AsciiSPrint (CpuNodeName, ARRAY_SIZE (CpuNodeName), "/cpus/cpu%d", (UINT32)Index);
     CpuNode = dt_get (CpuNodeName);

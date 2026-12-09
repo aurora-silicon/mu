@@ -184,7 +184,10 @@ int main(int argc, char **argv)
         check(try_table(copy) == 0, what);           \
     } while (0)
     CASE(find("chip-id")->value = 0x8152, "other chip: withheld");
-    CASE(find("board-id")->value = 0x22, "other board: withheld");
+    memcpy(props, saved, sizeof(props));
+    find("board-id")->value = 0x26;
+    check(try_table(copy) == 1 && memcmp(copy, aml, aml_size) != 0,
+          "other T8142 board (J815): admitted and patched");
     CASE(find("gpu-region-base")->present = 0, "missing region: withheld");
     CASE(find("gfx-data-size")->value = 0x130000, "wrong DATA size: withheld");
     CASE(find("gfx-shared-region-size")->value = 0x40000, "short page-table region: withheld");

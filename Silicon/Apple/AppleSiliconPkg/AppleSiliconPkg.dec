@@ -151,6 +151,13 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingDva|0x01800000|UINT64|0x00004737
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingSize|0x00100000|UINT32|0x00004738
 
+  # Board-declared AcpiPlatformDxe publication policies. Boards whose DSDT/SSDT
+  # tables implement these Aura handoff contracts opt in via their board .dsc.inc
+  # instead of maintaining board-ID / OEM-ID allowlists in shared code.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsbDisabledAcpiPolicy|FALSE|BOOLEAN|0x00004739
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleCpuFreqAcpiPolicy|FALSE|BOOLEAN|0x0000473A
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpAcpiPolicy|FALSE|BOOLEAN|0x0000473B
+
   # Exclusive J516c unified GPU+panel resource owner (AURA6031 / GPUF.asl):
   # build-time allow gate for /chosen/aura,windows-unified-display-v1 = 1.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ516cUnifiedDisplay|FALSE|BOOLEAN|0x00004790

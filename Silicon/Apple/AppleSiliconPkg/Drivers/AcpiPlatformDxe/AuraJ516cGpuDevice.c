@@ -69,7 +69,7 @@ ReadUnifiedMarker (
 {
   dt_node_t   *Chosen;
   CONST VOID  *Property;
-  size_t      Length;
+  UINTN      Length;
   UINT32      Value;
 
   if (!FixedPcdGetBool (PcdAppleJ516cUnifiedDisplay)) {
@@ -100,7 +100,7 @@ AppleJ516cGpuTableAdmitted (
   UINT64              Length[G15C_REGIONS];
   CHAR8               Name[40];
   CONST VOID          *SegProp;
-  size_t              SegLen;
+  UINTN              SegLen;
   ADT_SEGMENT_RANGE   Seg0;
   UINTN               Index;
   UINTN               Other;

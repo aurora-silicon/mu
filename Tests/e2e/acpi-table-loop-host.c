@@ -286,13 +286,17 @@ GetFirstGuidHob (CONST EFI_GUID *Guid)
 }
 
 /* ---- build-time PCDs (gpu-disp profile) ---------------------------------- */
-BOOLEAN  HostPcd_PcdAppleG17GpuProbe        = TRUE;
-BOOLEAN  HostPcd_PcdAppleJ813DisplayDevice  = TRUE;
-BOOLEAN  HostPcd_PcdAppleJ813UnifiedDisplay = TRUE;
-BOOLEAN  HostPcd_PcdAppleN1BusHandoff       = TRUE;
+BOOLEAN  HostPcd_PcdAppleG17GpuProbe           = TRUE;
+BOOLEAN  HostPcd_PcdAppleJ813DisplayDevice     = TRUE;
+BOOLEAN  HostPcd_PcdAppleJ813UnifiedDisplay    = TRUE;
+BOOLEAN  HostPcd_PcdAppleN1BusHandoff          = TRUE;
 /* Off unless pool=1: the images every acpi-table-loop.py case models. */
-BOOLEAN  HostPcd_PcdAppleJ813GpuLocalPool   = FALSE;
-BOOLEAN  HostPcd_PcdAppleJ516cUnifiedDisplay = FALSE;
+BOOLEAN  HostPcd_PcdAppleJ813GpuLocalPool      = FALSE;
+BOOLEAN  HostPcd_PcdAppleJ516cUnifiedDisplay   = FALSE;
+BOOLEAN  HostPcd_PcdAppleUsbDisabledAcpiPolicy = TRUE;
+BOOLEAN  HostPcd_PcdAppleCpuFreqAcpiPolicy     = TRUE;
+BOOLEAN  HostPcd_PcdAppleMtpAcpiPolicy         = TRUE;
+UINT32   HostPcd_PcdAppleSocIdentifier         = 0x8142;
 
 /* ---- storage file -------------------------------------------------------- */
 static EFI_GUID PcdDeviceAcpiTableStorageFile = { 0x7E374E25, 0x8E01, 0x4FEE, { 0x87, 0xF2, 0x39, 0x0C, 0x23, 0xC6, 0x06, 0xCD } };

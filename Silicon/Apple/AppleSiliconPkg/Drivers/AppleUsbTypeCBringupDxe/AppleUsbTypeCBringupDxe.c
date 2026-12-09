@@ -411,7 +411,7 @@ STATIC VOID AtcPhyHoldDwc3Reset(IN UINTN PipeHandler) {
 
 STATIC BOOLEAN AtcPhyNodeIsT8142(IN dt_node_t *PhyNode) {
   CHAR8  *Compat;
-  size_t CompatLen = 0;
+  UINTN CompatLen = 0;
 
   if (PhyNode == NULL) {
     return FALSE;
@@ -422,7 +422,7 @@ STATIC BOOLEAN AtcPhyNodeIsT8142(IN dt_node_t *PhyNode) {
 
 STATIC BOOLEAN AtcPhyNodeIsT8122(IN dt_node_t *PhyNode) {
   CHAR8  *Compat;
-  size_t CompatLen = 0;
+  UINTN CompatLen = 0;
 
   if (PhyNode == NULL) {
     return FALSE;
@@ -434,7 +434,7 @@ STATIC BOOLEAN AtcPhyNodeIsT8122(IN dt_node_t *PhyNode) {
 STATIC VOID Dwc3ApplyCompactTunable(IN dt_node_t *Node, IN CONST CHAR8 *PropName,
                                     IN UINTN Base, IN UINT32 Span) {
   CONST UINT8 *Raw;
-  size_t      Len = 0;
+  UINTN      Len = 0;
   UINTN       Count;
   UINTN       i;
 

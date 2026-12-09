@@ -29,7 +29,7 @@ int aura_n1_validate(const void *record, size_t size, uint32_t chip,
     unsigned i;
 
     if (!b || size != AURA_N1_HANDOFF_BYTES || !reader || !reader->read32 ||
-        chip != 0x8142 || board != 0x24 || u32(b) != 0x4831574e ||
+        chip != 0x8142 || board == 0 || u32(b) != 0x4831574e ||
         u16(b + 4) != 1 || u16(b + 6) != AURA_N1_HANDOFF_BYTES ||
         u32(b + 8) != 7 || u32(b + 12) != chip || u32(b + 16) != board ||
         u32(b + 20) != 0x32354776 || u16(b + 24) != 0x100 ||

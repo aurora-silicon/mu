@@ -2416,6 +2416,25 @@ AuroraMtpHwPoll (
   BiosState->Info.MtpTpReports = Ctx->TpReports;
 }
 
+BOOLEAN
+AuroraMtpHwPollRaw (
+  IN OUT AURORA_MTP_CONTEXT       *Ctx,
+  IN     UINT32                   NowMs,
+  OUT    AURORA_MTP_INPUT_EVENTS  *Events
+  )
+{
+  if (Ctx == NULL || !Ctx->Available || Events == NULL) {
+    return FALSE;
+  }
+  ZeroMem (Events, sizeof (*Events));
+  if (Ctx->UseCarrierMailbox) {
+    return FALSE;
+  }
+  MtpDrainRx (Ctx, NowMs, Events);
+  AuroraMtpTickKeyboardRepeat (&Ctx->KbState, NowMs, Events);
+  return (Events->KeyCount > 0u || Events->HasPointerEvent || Events->TapPulse);
+}
+
 // ---------------------------------------------------------------------------
 // Apple Silicon FPWM Keyboard Backlight Controller (J813 /arm-io/fpwm0)
 // ---------------------------------------------------------------------------
