@@ -95,6 +95,13 @@
   #
   gEfiMdeModulePkgTokenSpaceGuid.PcdEmuVariableNvModeEnable|TRUE
 
+  #
+  # Apple Silicon DRAM starts above 4 GiB (0x800000000 on M1/M2, 0x10000000000
+  # on M3/M4/M5/M6), so SMBIOS 2.1 32-bit (<4 GiB) tables can never allocate.
+  # Produce 64-bit SMBIOS 3.0 (BIT1) only.
+  #
+  gEfiMdeModulePkgTokenSpaceGuid.PcdSmbiosEntryPointProvideMethod|0x2
+
 !if $(SECURE_BOOT_ENABLE) == TRUE
   gEfiMdeModulePkgTokenSpaceGuid.PcdMaxAuthVariableSize|0x2800
   gEfiSecurityPkgTokenSpaceGuid.PcdUserPhysicalPresence|TRUE
@@ -512,9 +519,14 @@
   # than the HVC paths)
   #
   ArmMonitorLib|ArmPkg/Library/ArmMonitorLib/ArmMonitorLib.inf
-!if $(TARGET) != RELEASE
-  DebugLib|MdePkg/Library/DxeRuntimeDebugLibSerialPort/DxeRuntimeDebugLibSerialPort.inf
-!endif
+  #
+  # Runtime drivers execute in OS kernel virtual address space after
+  # SetVirtualAddressMap(); silence UART MMIO in all DXE_RUNTIME_DRIVER images
+  # in both DEBUG and RELEASE builds so RuntimeServices calls never fault on
+  # unmapped physical UART apertures.
+  #
+  DebugLib|MdePkg/Library/BaseDebugLibNull/BaseDebugLibNull.inf
+  SerialPortLib|MdePkg/Library/BaseSerialPortLibNull/BaseSerialPortLibNull.inf
   ExtractGuidedSectionLib|MdePkg/Library/DxeExtractGuidedSectionLib/DxeExtractGuidedSectionLib.inf
 
   # System Reset
