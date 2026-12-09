@@ -15,7 +15,6 @@
 [Sources]
   DBG2.aslc
   DSDT.asl
-  FADT.aslc
   KBL.asl
   MCFG.aslc
   MTP.asl
