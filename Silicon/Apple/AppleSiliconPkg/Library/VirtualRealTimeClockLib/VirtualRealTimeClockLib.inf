@@ -36,7 +36,6 @@
   BaseLib
   BaseMemoryLib
   DebugLib
-  DxeServicesTableLib
   IoLib
   PcdLib
   TimeBaseLib

@@ -4,10 +4,11 @@
 
   Boot-time hardware access ONLY:
     - LibRtcInitialize() probes /chosen/aura,boot-epoch, then (when the SPMI
-      controller's MMIO window is mapped in DXE GCD memory space and not
-      disabled by /chosen/aura,rtc-disabled) reads the primary Apple SPMI PMU
-      65536 Hz RTC counter and clock offset once during DXE boot services,
-      latching (mBaseEpochSeconds, mBaseCounter, mCounterFreq) in runtime data.
+      controller's MMIO window is mapped as Device memory in the AArch64 Stage-1
+      MMU and not disabled by /chosen/aura,rtc-disabled) reads the primary Apple
+      SPMI PMU 65536 Hz RTC counter and clock offset once during DXE boot
+      services, latching (mBaseEpochSeconds, mBaseCounter, mCounterFreq) in
+      runtime data.
     - LibGetTime() is pure ARM Generic Timer + Gregorian calendar math with
       ZERO MMIO, ZERO ADT, and ZERO boot-services access — safe after
       ExitBootServices() and SetVirtualAddressMap() in OS kernel VA space.
@@ -26,7 +27,6 @@
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
-#include <Library/DxeServicesTableLib.h>
 #include <Library/IoLib.h>
 #include <Library/PcdLib.h>
 #include <Library/RealTimeClockLib.h>
@@ -279,17 +279,96 @@ SpmiPmuSearchNodeCb (
 
 STATIC
 BOOLEAN
-IsMmioWindowMappedInGcd (
+ProbeMmuDevicePageMapped (
+  IN UINT64  PageAddr
+  )
+{
+  UINT64   CurrentEl;
+  UINT64   Sctlr;
+  UINT64   ParR;
+  UINT64   ParW;
+  BOOLEAN  IntState;
+
+  __asm__ volatile ("mrs %0, CurrentEL" : "=r" (CurrentEl));
+  CurrentEl = (CurrentEl >> 2) & 0x3ULL;
+
+  if (CurrentEl == 2ULL) {
+    __asm__ volatile ("mrs %0, sctlr_el2" : "=r" (Sctlr));
+    if ((Sctlr & 1ULL) == 0ULL) {
+      return TRUE;
+    }
+
+    IntState = SaveAndDisableInterrupts ();
+    __asm__ volatile (
+      "at s1e2r, %2\n\t"
+      "isb\n\t"
+      "mrs %0, par_el1\n\t"
+      "at s1e2w, %2\n\t"
+      "isb\n\t"
+      "mrs %1, par_el1"
+      : "=&r" (ParR), "=&r" (ParW)
+      : "r" (PageAddr)
+      : "memory"
+      );
+    SetInterruptState (IntState);
+  } else if (CurrentEl == 1ULL) {
+    __asm__ volatile ("mrs %0, sctlr_el1" : "=r" (Sctlr));
+    if ((Sctlr & 1ULL) == 0ULL) {
+      return TRUE;
+    }
+
+    IntState = SaveAndDisableInterrupts ();
+    __asm__ volatile (
+      "at s1e1r, %2\n\t"
+      "isb\n\t"
+      "mrs %0, par_el1\n\t"
+      "at s1e1w, %2\n\t"
+      "isb\n\t"
+      "mrs %1, par_el1"
+      : "=&r" (ParR), "=&r" (ParW)
+      : "r" (PageAddr)
+      : "memory"
+      );
+    SetInterruptState (IntState);
+  } else {
+    return FALSE;
+  }
+
+  //
+  // PAR_EL1.F (bit 0) == 1 indicates translation/permission fault.
+  //
+  if (((ParR & 1ULL) != 0ULL) || ((ParW & 1ULL) != 0ULL)) {
+    return FALSE;
+  }
+
+  //
+  // Verify MAIR attribute is Device memory (ATTR[7:4] == 0b0000) and
+  // identity-mapped to the expected physical page.
+  //
+  if ((((ParR >> 60) & 0xFULL) != 0ULL) || (((ParW >> 60) & 0xFULL) != 0ULL)) {
+    return FALSE;
+  }
+
+  if (((ParR & 0x0000FFFFFFFFF000ULL) != (PageAddr & ~0xFFFULL)) ||
+      ((ParW & 0x0000FFFFFFFFF000ULL) != (PageAddr & ~0xFFFULL)))
+  {
+    return FALSE;
+  }
+
+  return TRUE;
+}
+
+STATIC
+BOOLEAN
+IsMmioWindowMappedInMmu (
   IN UINT64  Base,
   IN UINT64  MinSize
   )
 {
-  EFI_STATUS                       Status;
-  EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Desc;
-  UINT64                           End;
-  UINT64                           DescEnd;
+  UINT64  Page;
+  UINT64  LastPage;
 
-  if ((gDS == NULL) || (Base == 0) || (MinSize == 0)) {
+  if ((Base == 0) || (MinSize == 0)) {
     return FALSE;
   }
 
@@ -297,22 +376,22 @@ IsMmioWindowMappedInGcd (
     return FALSE;
   }
 
-  End    = Base + MinSize;
-  Status = gDS->GetMemorySpaceDescriptor (Base, &Desc);
-  if (EFI_ERROR (Status)) {
-    return FALSE;
+  Page     = Base & ~0xFFFULL;
+  LastPage = (Base + MinSize - 1ULL) & ~0xFFFULL;
+
+  for (;;) {
+    if (!ProbeMmuDevicePageMapped (Page)) {
+      return FALSE;
+    }
+
+    if (Page >= LastPage) {
+      break;
+    }
+
+    Page += 0x1000ULL;
   }
 
-  if (Desc.GcdMemoryType != EfiGcdMemoryTypeMemoryMappedIo) {
-    return FALSE;
-  }
-
-  if (Desc.BaseAddress > (MAX_UINT64 - Desc.Length)) {
-    return FALSE;
-  }
-
-  DescEnd = Desc.BaseAddress + Desc.Length;
-  return (Base >= Desc.BaseAddress) && (End <= DescEnd);
+  return TRUE;
 }
 
 STATIC
@@ -422,11 +501,13 @@ TryInitSpmiPmuRtc (
   }
 
   //
-  // Gate direct SPMI MMIO on GCD mapping: platforms that deliberately omit
-  // SPMI from the guest memory map (such as carrier-hosted T8152/J804) skip
-  // MMIO cleanly without faulting.
+  // Gate direct SPMI MMIO on AArch64 Stage-1 MMU Device mapping: Apple
+  // Silicon MemoryInitPeiLib installs MMIO ranges in the MMU page tables (not
+  // DXE GCD), whereas platforms that deliberately omit SPMI from the guest
+  // memory map (such as carrier-hosted T8152/J804) fail AT S1E1R/W cleanly
+  // with PAR_EL1.F == 1 and zero Data Abort.
   //
-  if (!IsMmioWindowMappedInGcd (MmioBase, Prof.MinMmioSize)) {
+  if (!IsMmioWindowMappedInMmu (MmioBase, Prof.MinMmioSize)) {
     return FALSE;
   }
 

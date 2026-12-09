@@ -1028,8 +1028,8 @@ DeviceBootManagerBeforeConsole (
 
   if ((gRT != NULL) && !EFI_ERROR (gRT->GetTime (&RtcNow, NULL))) {
     DEBUG ((
-      DEBUG_INFO,
-      "%a: RTC %04u-%02u-%02u %02u:%02u:%02u.%03u UTC (tz=%d dl=%u)\n",
+      DEBUG_INIT,
+      "%a: RTC %04u-%02u-%02u %02u:%02u:%02u.%03u (tz=%d dl=%u)\n",
       __FUNCTION__,
       RtcNow.Year,
       RtcNow.Month,
