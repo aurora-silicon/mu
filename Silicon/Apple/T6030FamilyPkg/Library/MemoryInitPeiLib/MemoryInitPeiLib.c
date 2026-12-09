@@ -80,7 +80,14 @@ STATIC VOID InitMmu(IN ARM_MEMORY_REGION_DESCRIPTOR *MemoryTable)
 }
 
 //borrowed from edk2-platforms:Armada7k8kMemoryInitPeiLib
-STATIC VOID ReserveMemoryRegion ( IN EFI_PHYSICAL_ADDRESS ReservedRegionBase, IN UINT32 ReservedRegionSize)
+//
+// Carve [ReservedRegionBase, +ReservedRegionSize) out of the system memory HOB
+// that covers it and describe it as reserved. EFI_SUCCESS once reserved;
+// EFI_NOT_FOUND when no system memory overlaps it (nothing to reserve);
+// EFI_ABORTED when system memory overlaps it only in part, so it cannot be
+// reserved. Every outcome but EFI_SUCCESS is logged here.
+//
+STATIC EFI_STATUS ReserveMemoryRegion ( IN EFI_PHYSICAL_ADDRESS ReservedRegionBase, IN UINT32 ReservedRegionSize)
 {
   EFI_RESOURCE_ATTRIBUTE_TYPE  ResourceAttributes;
   EFI_PHYSICAL_ADDRESS         ReservedRegionTop;
@@ -151,10 +158,32 @@ STATIC VOID ReserveMemoryRegion ( IN EFI_PHYSICAL_ADDRESS ReservedRegionBase, IN
         ReservedRegionBase,
         ReservedRegionSize);
 
-      break;
+      return EFI_SUCCESS;
     }
     NextHob.Raw = GET_NEXT_HOB (NextHob);
   }
+
+  for (NextHob.Raw = GetHobList ();
+       NextHob.Raw != NULL;
+       NextHob.Raw = GetNextHob (EFI_HOB_TYPE_RESOURCE_DESCRIPTOR,
+                                 NextHob.Raw)) {
+    if ((NextHob.ResourceDescriptor->ResourceType == EFI_RESOURCE_SYSTEM_MEMORY) &&
+        (ReservedRegionBase < NextHob.ResourceDescriptor->PhysicalStart +
+                              NextHob.ResourceDescriptor->ResourceLength) &&
+        (NextHob.ResourceDescriptor->PhysicalStart < ReservedRegionTop))
+    {
+      DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: cannot reserve 0x%lx..0x%lx: system memory "
+              "0x%lx..0x%lx covers it only in part\n", ReservedRegionBase, ReservedRegionTop,
+              NextHob.ResourceDescriptor->PhysicalStart,
+              NextHob.ResourceDescriptor->PhysicalStart + NextHob.ResourceDescriptor->ResourceLength));
+      return EFI_ABORTED;
+    }
+    NextHob.Raw = GET_NEXT_HOB (NextHob);
+  }
+
+  DEBUG ((DEBUG_WARN, "MemoryInitPeiLib: 0x%lx..0x%lx is outside system memory; nothing to "
+          "reserve\n", ReservedRegionBase, ReservedRegionTop));
+  return EFI_NOT_FOUND;
 }
 
 
@@ -482,9 +511,21 @@ EFI_STATUS EFIAPI MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 U
     }
 
     if (ReserveMtp) {
-      ReserveMemoryRegion (FixedPcdGet64 (PcdAppleMtpStagingBase), 0x200000);
-      DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: reserved MTP carveout at 0x%lx (0x200000 bytes)\n",
-              FixedPcdGet64 (PcdAppleMtpStagingBase)));
+      EFI_STATUS  MtpStatus = ReserveMemoryRegion (FixedPcdGet64 (PcdAppleMtpStagingBase), 0x200000);
+
+      if (MtpStatus == EFI_ABORTED) {
+        //
+        // Part of the carveout is allocatable system memory: firmware could
+        // hand it out while Aura's staged MTP image lives there.
+        //
+        DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: MTP carveout at 0x%lx not reserved\n",
+                FixedPcdGet64 (PcdAppleMtpStagingBase)));
+        return EFI_COMPROMISED_DATA;
+      }
+      if (MtpStatus == EFI_SUCCESS) {
+        DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: reserved MTP carveout at 0x%lx (0x200000 bytes)\n",
+                FixedPcdGet64 (PcdAppleMtpStagingBase)));
+      }
     } else {
       DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: MTP disabled by Aura; skipping MTP carveout\n"));
     }
