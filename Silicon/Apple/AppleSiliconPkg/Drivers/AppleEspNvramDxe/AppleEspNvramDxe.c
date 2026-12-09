@@ -34,6 +34,7 @@
 #include <Library/UefiLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
 #include <Protocol/AppleEspNvram.h>
+#include <Protocol/BlockIo.h>
 #include <Protocol/DevicePath.h>
 #include <Protocol/PartitionInfo.h>
 #include <Protocol/ResetNotification.h>
@@ -60,6 +61,9 @@ typedef struct {
 } RESTORE_CTX;
 
 STATIC BOOLEAN               mLoaded                = FALSE;
+STATIC BOOLEAN               mVolumeBound           = FALSE;
+STATIC EFI_GUID              mBoundPartitionGuid;
+STATIC UINT32                mBoundPartitionNumber  = 0;
 STATIC BOOLEAN               mHasSnapshotOnEsp      = FALSE;
 STATIC BOOLEAN               mFlushing              = FALSE;
 STATIC BOOLEAN               mExitedBootServices    = FALSE;
@@ -90,12 +94,45 @@ GetCurrentTpl (
 
 STATIC
 BOOLEAN
-IsFirmwareVolumeDevicePath (
-  IN EFI_HANDLE  Handle
+InspectVolumeCandidate (
+  IN  EFI_HANDLE                        Handle,
+  OUT APPLE_ESP_NVRAM_VOLUME_CANDIDATE  *OutCandidate,
+  OUT EFI_GUID                          *OutPartGuid
   )
 {
-  EFI_DEVICE_PATH_PROTOCOL  *DevPath;
-  EFI_DEVICE_PATH_PROTOCOL  *Node;
+  EFI_BLOCK_IO_PROTOCOL        *BlockIo  = NULL;
+  EFI_PARTITION_INFO_PROTOCOL  *PartInfo = NULL;
+  EFI_DEVICE_PATH_PROTOCOL     *DevPath  = NULL;
+  EFI_DEVICE_PATH_PROTOCOL     *Node;
+
+  ZeroMem (OutCandidate, sizeof (*OutCandidate));
+  ZeroMem (OutPartGuid, sizeof (*OutPartGuid));
+
+  if (EFI_ERROR (gBS->HandleProtocol (Handle, &gEfiBlockIoProtocolGuid, (VOID **)&BlockIo)) ||
+      (BlockIo == NULL) ||
+      (BlockIo->Media == NULL))
+  {
+    return FALSE;
+  }
+
+  if (BlockIo->Media->RemovableMedia) {
+    OutCandidate->Flags |= APPLE_ESP_VOL_FLAG_REMOVABLE;
+  }
+
+  if (!BlockIo->Media->ReadOnly) {
+    OutCandidate->Flags |= APPLE_ESP_VOL_FLAG_WRITABLE;
+  }
+
+  if (!EFI_ERROR (gBS->HandleProtocol (Handle, &gEfiPartitionInfoProtocolGuid, (VOID **)&PartInfo)) &&
+      (PartInfo != NULL) &&
+      (PartInfo->Type == PARTITION_TYPE_GPT) &&
+      ((PartInfo->System == 1) ||
+       CompareGuid (&PartInfo->Info.Gpt.PartitionTypeGUID, &gEfiPartTypeSystemPartGuid)))
+  {
+    OutCandidate->Flags |= APPLE_ESP_VOL_FLAG_GPT_ESP;
+    CopyGuid (OutPartGuid, &PartInfo->Info.Gpt.UniquePartitionGUID);
+    CopyMem (OutCandidate->UniquePartitionGuid, &PartInfo->Info.Gpt.UniquePartitionGUID, 16u);
+  }
 
   if (EFI_ERROR (gBS->HandleProtocol (Handle, &gEfiDevicePathProtocolGuid, (VOID **)&DevPath)) ||
       (DevPath == NULL))
@@ -104,37 +141,40 @@ IsFirmwareVolumeDevicePath (
   }
 
   for (Node = DevPath; !IsDevicePathEnd (Node); Node = NextDevicePathNode (Node)) {
-    if ((DevicePathType (Node) == MEDIA_DEVICE_PATH) &&
-        ((DevicePathSubType (Node) == MEDIA_PIWG_FW_VOL_DP) ||
-         (DevicePathSubType (Node) == MEDIA_PIWG_FW_FILE_DP)))
-    {
-      return TRUE;
+    UINT8  Type    = DevicePathType (Node);
+    UINT8  SubType = DevicePathSubType (Node);
+
+    if (Type == MESSAGING_DEVICE_PATH) {
+      if ((SubType == MSG_USB_DP) ||
+          (SubType == MSG_USB_CLASS_DP) ||
+          (SubType == MSG_USB_WWID_DP) ||
+          (SubType == MSG_SD_DP) ||
+          (SubType == MSG_EMMC_DP))
+      {
+        OutCandidate->Flags |= APPLE_ESP_VOL_FLAG_EXTERNAL_BUS;
+      }
+    } else if (Type == MEDIA_DEVICE_PATH) {
+      if ((SubType == MEDIA_PIWG_FW_VOL_DP) ||
+          (SubType == MEDIA_PIWG_FW_FILE_DP) ||
+          (SubType == MEDIA_CDROM_DP) ||
+          (SubType == MEDIA_RAM_DISK_DP))
+      {
+        OutCandidate->Flags |= APPLE_ESP_VOL_FLAG_NON_DISK_MEDIA;
+      } else if ((SubType == MEDIA_HARDDRIVE_DP) &&
+                 (DevicePathNodeLength (Node) >= sizeof (HARDDRIVE_DEVICE_PATH)))
+      {
+        CONST HARDDRIVE_DEVICE_PATH  *Hd = (CONST HARDDRIVE_DEVICE_PATH *)Node;
+
+        if ((Hd->MBRType == MBR_TYPE_EFI_PARTITION_TABLE_HEADER) &&
+            (Hd->SignatureType == SIGNATURE_TYPE_GUID))
+        {
+          OutCandidate->PartitionNumber = Hd->PartitionNumber;
+        }
+      }
     }
   }
 
-  return FALSE;
-}
-
-STATIC
-BOOLEAN
-IsGptEspHandle (
-  IN EFI_HANDLE  Handle
-  )
-{
-  EFI_PARTITION_INFO_PROTOCOL  *PartInfo;
-
-  if (EFI_ERROR (gBS->HandleProtocol (Handle, &gEfiPartitionInfoProtocolGuid, (VOID **)&PartInfo)) ||
-      (PartInfo == NULL))
-  {
-    return FALSE;
-  }
-
-  if (PartInfo->Type != PARTITION_TYPE_GPT) {
-    return FALSE;
-  }
-
-  return (PartInfo->System == 1) ||
-         CompareGuid (&PartInfo->Info.Gpt.PartitionTypeGUID, &gEfiPartTypeSystemPartGuid);
+  return TRUE;
 }
 
 STATIC
@@ -180,15 +220,19 @@ TryOpenWritableEspOnHandle (
 
 STATIC
 EFI_STATUS
-OpenWritableEspRoot (
+DiscoverAndBindInternalEsp (
   OUT EFI_FILE_PROTOCOL  **OutRoot
   )
 {
-  EFI_STATUS  Status;
-  EFI_HANDLE  *Handles = NULL;
-  UINTN       Count    = 0;
-  UINTN       Pass;
-  UINTN       i;
+  EFI_STATUS                        Status;
+  EFI_HANDLE                        *Handles    = NULL;
+  UINTN                             Count       = 0;
+  APPLE_ESP_NVRAM_VOLUME_CANDIDATE  *Candidates = NULL;
+  EFI_GUID                          *PartGuids  = NULL;
+  UINTN                             BestIdx     = 0;
+  UINTN                             i;
+
+  *OutRoot = NULL;
 
   Status = gBS->LocateHandleBuffer (
                   ByProtocol,
@@ -201,29 +245,122 @@ OpenWritableEspRoot (
     return EFI_NOT_FOUND;
   }
 
-  //
-  // Pass 0: prefer explicit GPT EFI System Partition handles.
-  // Pass 1: fallback to non-FV writable SimpleFS volumes carrying \EFI.
-  //
-  for (Pass = 0; Pass < 2; Pass++) {
-    for (i = 0; i < Count; i++) {
-      if (IsFirmwareVolumeDevicePath (Handles[i])) {
-        continue;
-      }
-
-      if ((Pass == 0) && !IsGptEspHandle (Handles[i])) {
-        continue;
-      }
-
-      if ((Pass == 1) && IsGptEspHandle (Handles[i])) {
-        continue;
-      }
-
-      if (!EFI_ERROR (TryOpenWritableEspOnHandle (Handles[i], OutRoot))) {
-        FreePool (Handles);
-        return EFI_SUCCESS;
-      }
+  Candidates = AllocateZeroPool (Count * sizeof (APPLE_ESP_NVRAM_VOLUME_CANDIDATE));
+  PartGuids  = AllocateZeroPool (Count * sizeof (EFI_GUID));
+  if ((Candidates == NULL) || (PartGuids == NULL)) {
+    if (Candidates != NULL) {
+      FreePool (Candidates);
     }
+
+    if (PartGuids != NULL) {
+      FreePool (PartGuids);
+    }
+
+    FreePool (Handles);
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  //
+  // Strictly evaluate internal, non-removable, non-USB/SD/eMMC GPT EFI System
+  // Partitions. External and non-ESP volumes are filtered out before opening
+  // SimpleFS so plugged-in USB media is never read or written.
+  //
+  for (i = 0; i < Count; i++) {
+    APPLE_ESP_NVRAM_VOLUME_CANDIDATE  PreCheck;
+    EFI_FILE_PROTOCOL                 *ProbeRoot = NULL;
+
+    if (!InspectVolumeCandidate (Handles[i], &Candidates[i], &PartGuids[i])) {
+      continue;
+    }
+
+    PreCheck        = Candidates[i];
+    PreCheck.Flags |= APPLE_ESP_VOL_FLAG_HAS_EFI_DIR;
+    if (!AppleEspNvramIsVolumeCandidateEligible (&PreCheck)) {
+      continue;
+    }
+
+    if (!EFI_ERROR (TryOpenWritableEspOnHandle (Handles[i], &ProbeRoot))) {
+      ProbeRoot->Close (ProbeRoot);
+      Candidates[i].Flags |= APPLE_ESP_VOL_FLAG_HAS_EFI_DIR;
+    }
+  }
+
+  if (!AppleEspNvramSelectVolume (Candidates, Count, &BestIdx)) {
+    FreePool (PartGuids);
+    FreePool (Candidates);
+    FreePool (Handles);
+    return EFI_NOT_FOUND;
+  }
+
+  Status = TryOpenWritableEspOnHandle (Handles[BestIdx], OutRoot);
+  if (!EFI_ERROR (Status)) {
+    CopyGuid (&mBoundPartitionGuid, &PartGuids[BestIdx]);
+    mBoundPartitionNumber = Candidates[BestIdx].PartitionNumber;
+    mVolumeBound          = TRUE;
+    DEBUG ((
+      DEBUG_INFO,
+      "AppleEspNvram: bound internal GPT ESP part=%u guid=%g\n",
+      mBoundPartitionNumber,
+      &mBoundPartitionGuid
+      ));
+  }
+
+  FreePool (PartGuids);
+  FreePool (Candidates);
+  FreePool (Handles);
+  return Status;
+}
+
+STATIC
+EFI_STATUS
+OpenBoundEspRoot (
+  OUT EFI_FILE_PROTOCOL  **OutRoot
+  )
+{
+  EFI_STATUS  Status;
+  EFI_HANDLE  *Handles = NULL;
+  UINTN       Count    = 0;
+  UINTN       i;
+
+  *OutRoot = NULL;
+
+  if (!mVolumeBound) {
+    return EFI_NOT_READY;
+  }
+
+  Status = gBS->LocateHandleBuffer (
+                  ByProtocol,
+                  &gEfiSimpleFileSystemProtocolGuid,
+                  NULL,
+                  &Count,
+                  &Handles
+                  );
+  if (EFI_ERROR (Status) || (Handles == NULL) || (Count == 0)) {
+    return EFI_NOT_FOUND;
+  }
+
+  for (i = 0; i < Count; i++) {
+    APPLE_ESP_NVRAM_VOLUME_CANDIDATE  Candidate;
+    EFI_GUID                          PartGuid;
+
+    if (!InspectVolumeCandidate (Handles[i], &Candidate, &PartGuid)) {
+      continue;
+    }
+
+    if ((Candidate.PartitionNumber != mBoundPartitionNumber) ||
+        !CompareGuid (&PartGuid, &mBoundPartitionGuid))
+    {
+      continue;
+    }
+
+    Candidate.Flags |= APPLE_ESP_VOL_FLAG_HAS_EFI_DIR;
+    if (!AppleEspNvramIsVolumeCandidateEligible (&Candidate)) {
+      continue;
+    }
+
+    Status = TryOpenWritableEspOnHandle (Handles[i], OutRoot);
+    FreePool (Handles);
+    return Status;
   }
 
   FreePool (Handles);
@@ -460,9 +597,9 @@ AppleEspNvramLoad (
     return EFI_UNSUPPORTED;
   }
 
-  Status = OpenWritableEspRoot (&Root);
+  Status = DiscoverAndBindInternalEsp (&Root);
   if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_INFO, "AppleEspNvram: no writable ESP mounted yet during Load\n"));
+    DEBUG ((DEBUG_INFO, "AppleEspNvram: no internal writable GPT ESP mounted yet during Load\n"));
     return EFI_NOT_FOUND;
   }
 
@@ -739,45 +876,24 @@ AppleEspNvramFlush (
     return EFI_UNSUPPORTED;
   }
 
-  mFlushing = TRUE;
-
-  Status = OpenWritableEspRoot (&Root);
-  if (EFI_ERROR (Status)) {
-    mFlushing = FALSE;
-    return EFI_NOT_FOUND;
+  if (!mLoaded || !mVolumeBound) {
+    DEBUG ((DEBUG_INFO, "AppleEspNvram: skipping flush — no internal GPT ESP bound during Load\n"));
+    return EFI_NOT_READY;
   }
 
-  //
-  // Safety guard: if Load() never saw an ESP earlier in boot, check whether
-  // the ESP already holds a valid snapshot. Never overwrite an unloaded
-  // existing snapshot with a fresh RAM store.
-  //
-  if (!mLoaded) {
-    UINT8                 *BufA = NULL;
-    UINTN                 LenA  = 0;
-    UINT8                 *BufB = NULL;
-    UINTN                 LenB  = 0;
-    APPLE_ESP_NVRAM_SLOT  Existing;
+  mFlushing = TRUE;
 
-    (VOID)ReadEspFileBounded (Root, APPLE_ESP_NVRAM_SLOT_A_PATH, &BufA, &LenA);
-    (VOID)ReadEspFileBounded (Root, APPLE_ESP_NVRAM_SLOT_B_PATH, &BufB, &LenB);
-    Existing = AppleEspNvramSelectSlot (BufA, LenA, BufB, LenB, NULL, NULL);
-    if (BufA != NULL) {
-      FreePool (BufA);
-    }
-
-    if (BufB != NULL) {
-      FreePool (BufB);
-    }
-
-    if (Existing != APPLE_ESP_NVRAM_SLOT_NONE) {
-      DEBUG ((DEBUG_WARN, "AppleEspNvram: skipping flush — ESP already has an unloaded snapshot\n"));
-      Root->Close (Root);
-      mFlushing = FALSE;
-      return EFI_ABORTED;
-    }
-
-    mLoaded = TRUE;
+  Status = OpenBoundEspRoot (&Root);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((
+      DEBUG_WARN,
+      "AppleEspNvram: bound internal GPT ESP part=%u guid=%g unavailable during Flush: %r\n",
+      mBoundPartitionNumber,
+      &mBoundPartitionGuid,
+      Status
+      ));
+    mFlushing = FALSE;
+    return Status;
   }
 
   Status = CollectNonVolatileVariables (&Vars, &VarCount);
@@ -882,12 +998,14 @@ AppleEspNvramFlush (
 
     DEBUG ((
       DEBUG_INFO,
-      "AppleEspNvram: flushed slot %a gen=%Lu (%u vars, %u bytes, crc=0x%08x)\n",
+      "AppleEspNvram: flushed slot %a gen=%Lu (%u vars, %u bytes, crc=0x%08x, part=%u guid=%g)\n",
       (TargetSlot == APPLE_ESP_NVRAM_SLOT_A) ? "A" : "B",
       (UINT64)NextGen,
       (UINT32)Persisted,
       (UINT32)BlobSize,
-      (UINT32)PayloadCrc
+      (UINT32)PayloadCrc,
+      mBoundPartitionNumber,
+      &mBoundPartitionGuid
       ));
   } else {
     DEBUG ((DEBUG_WARN, "AppleEspNvram: flush to %s failed: %r\n", TargetPath, Status));

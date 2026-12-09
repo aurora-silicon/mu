@@ -308,6 +308,92 @@ TestDualSlotSelectionAndCorruptionRecovery (
   assert (Gen == 0ULL && Crc == 0u);
 }
 
+static void
+TestDeterministicInternalVolumeSelection (
+  void
+  )
+{
+  const uint32_t  ValidInternal = APPLE_ESP_VOL_FLAG_GPT_ESP |
+                                  APPLE_ESP_VOL_FLAG_WRITABLE |
+                                  APPLE_ESP_VOL_FLAG_HAS_EFI_DIR;
+  const uint8_t   GuidA[16] = { 0x11, 0x22, 0x33, 0x44, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01 };
+  const uint8_t   GuidB[16] = { 0x11, 0x22, 0x33, 0x44, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02 };
+  const uint8_t   GuidC[16] = { 0xAA, 0xBB, 0xCC, 0xDD, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x03 };
+  size_t          Selected  = 999u;
+
+  // Reject removable media, USB/SD/eMMC bus, non-disk media, non-GPT FAT, read-only,
+  // missing \EFI, PartitionNumber=0, and all-zero GUID.
+  APPLE_ESP_NVRAM_VOLUME_CANDIDATE  AllBad[8];
+  memset (AllBad, 0, sizeof (AllBad));
+
+  // 0: USB installer stick with GPT ESP + RemovableMedia
+  AllBad[0].Flags           = ValidInternal | APPLE_ESP_VOL_FLAG_REMOVABLE | APPLE_ESP_VOL_FLAG_EXTERNAL_BUS;
+  AllBad[0].PartitionNumber = 1u;
+  memcpy (AllBad[0].UniquePartitionGuid, GuidA, 16u);
+
+  // 1: External USB SSD enclosure (RemovableMedia=FALSE, but USB device-path node!)
+  AllBad[1].Flags           = ValidInternal | APPLE_ESP_VOL_FLAG_EXTERNAL_BUS;
+  AllBad[1].PartitionNumber = 1u;
+  memcpy (AllBad[1].UniquePartitionGuid, GuidB, 16u);
+
+  // 2: Removable SD card with RemovableMedia=TRUE
+  AllBad[2].Flags           = ValidInternal | APPLE_ESP_VOL_FLAG_REMOVABLE;
+  AllBad[2].PartitionNumber = 1u;
+  memcpy (AllBad[2].UniquePartitionGuid, GuidC, 16u);
+
+  // 3: Firmware volume / RAM disk / CD-ROM
+  AllBad[3].Flags           = ValidInternal | APPLE_ESP_VOL_FLAG_NON_DISK_MEDIA;
+  AllBad[3].PartitionNumber = 1u;
+  memcpy (AllBad[3].UniquePartitionGuid, GuidA, 16u);
+
+  // 4: Plain writable FAT partition with \EFI (no GPT ESP flag -> old Pass 1 dropped!)
+  AllBad[4].Flags           = APPLE_ESP_VOL_FLAG_WRITABLE | APPLE_ESP_VOL_FLAG_HAS_EFI_DIR;
+  AllBad[4].PartitionNumber = 1u;
+  memcpy (AllBad[4].UniquePartitionGuid, GuidA, 16u);
+
+  // 5: Read-only internal GPT ESP
+  AllBad[5].Flags           = APPLE_ESP_VOL_FLAG_GPT_ESP | APPLE_ESP_VOL_FLAG_HAS_EFI_DIR;
+  AllBad[5].PartitionNumber = 1u;
+  memcpy (AllBad[5].UniquePartitionGuid, GuidA, 16u);
+
+  // 6: PartitionNumber == 0
+  AllBad[6].Flags           = ValidInternal;
+  AllBad[6].PartitionNumber = 0u;
+  memcpy (AllBad[6].UniquePartitionGuid, GuidA, 16u);
+
+  // 7: Zero UniquePartitionGuid
+  AllBad[7].Flags           = ValidInternal;
+  AllBad[7].PartitionNumber = 1u;
+
+  assert (!AppleEspNvramSelectVolume (AllBad, 8u, &Selected));
+
+  // USB stick at part 1 enumerated BEFORE internal NVMe ESPs at part 5 and part 4:
+  // must skip USB stick and deterministically choose lowest internal partition number (part 4),
+  // regardless of handle enumeration order!
+  APPLE_ESP_NVRAM_VOLUME_CANDIDATE  Mixed[4];
+  memset (Mixed, 0, sizeof (Mixed));
+  Mixed[0] = AllBad[0]; // USB stick part 1
+  Mixed[1] = AllBad[1]; // External USB SSD part 1
+  Mixed[2].Flags = ValidInternal; Mixed[2].PartitionNumber = 5u; memcpy (Mixed[2].UniquePartitionGuid, GuidA, 16u);
+  Mixed[3].Flags = ValidInternal; Mixed[3].PartitionNumber = 4u; memcpy (Mixed[3].UniquePartitionGuid, GuidC, 16u);
+
+  assert (AppleEspNvramSelectVolume (Mixed, 4u, &Selected));
+  assert (Selected == 3u); // internal part 4 beats internal part 5 and both USB volumes
+
+  // Reversed internal order selects the exact same part 4 volume
+  APPLE_ESP_NVRAM_VOLUME_CANDIDATE  Reversed[2] = { Mixed[3], Mixed[2] };
+  assert (AppleEspNvramSelectVolume (Reversed, 2u, &Selected));
+  assert (Selected == 0u);
+
+  // Equal PartitionNumber tie-break: lexicographically smaller UniquePartitionGuid wins
+  APPLE_ESP_NVRAM_VOLUME_CANDIDATE  Tie[2];
+  memset (Tie, 0, sizeof (Tie));
+  Tie[0].Flags = ValidInternal; Tie[0].PartitionNumber = 4u; memcpy (Tie[0].UniquePartitionGuid, GuidB, 16u);
+  Tie[1].Flags = ValidInternal; Tie[1].PartitionNumber = 4u; memcpy (Tie[1].UniquePartitionGuid, GuidA, 16u);
+  assert (AppleEspNvramSelectVolume (Tie, 2u, &Selected));
+  assert (Selected == 1u); // GuidA < GuidB
+}
+
 int
 main (
   void
@@ -316,6 +402,7 @@ main (
   TestFilterAndAttributeRules ();
   TestCanonicalRoundTripAndDirtyCheck ();
   TestDualSlotSelectionAndCorruptionRecovery ();
+  TestDeterministicInternalVolumeSelection ();
   printf ("apple_esp_nvram_test: ALL PASS\n");
   return 0;
 }

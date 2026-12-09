@@ -44,6 +44,7 @@
 
 [Protocols]
   gAppleEspNvramProtocolGuid                     ## PRODUCES
+  gEfiBlockIoProtocolGuid                        ## CONSUMES
   gEfiDevicePathProtocolGuid                     ## CONSUMES
   gEfiPartitionInfoProtocolGuid                  ## CONSUMES
   gEfiResetNotificationProtocolGuid              ## CONSUMES

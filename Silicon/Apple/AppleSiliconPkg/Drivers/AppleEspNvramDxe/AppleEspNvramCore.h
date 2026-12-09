@@ -80,6 +80,22 @@ typedef enum {
   APPLE_ESP_NVRAM_SLOT_B    = 2
 } APPLE_ESP_NVRAM_SLOT;
 
+//
+// Volume selection flags for deterministic internal-only GPT ESP binding.
+//
+#define APPLE_ESP_VOL_FLAG_GPT_ESP         (1u << 0)
+#define APPLE_ESP_VOL_FLAG_WRITABLE        (1u << 1)
+#define APPLE_ESP_VOL_FLAG_HAS_EFI_DIR     (1u << 2)
+#define APPLE_ESP_VOL_FLAG_REMOVABLE       (1u << 3)
+#define APPLE_ESP_VOL_FLAG_EXTERNAL_BUS    (1u << 4) // USB / SD / eMMC
+#define APPLE_ESP_VOL_FLAG_NON_DISK_MEDIA  (1u << 5) // FV / CD-ROM / RAM disk
+
+typedef struct {
+  uint32_t  Flags;
+  uint32_t  PartitionNumber;        // 1-based GPT partition number
+  uint8_t   UniquePartitionGuid[16];
+} APPLE_ESP_NVRAM_VOLUME_CANDIDATE;
+
 typedef struct {
   uint32_t  Magic;
   uint16_t  Version;
@@ -160,6 +176,18 @@ AppleEspNvramIterateEntries (
   APPLE_ESP_NVRAM_ENTRY_CB  Callback,
   void                      *Ctx,
   uint32_t                  *OutVisitedCount
+  );
+
+bool
+AppleEspNvramIsVolumeCandidateEligible (
+  const APPLE_ESP_NVRAM_VOLUME_CANDIDATE  *Candidate
+  );
+
+bool
+AppleEspNvramSelectVolume (
+  const APPLE_ESP_NVRAM_VOLUME_CANDIDATE  *Candidates,
+  size_t                                  Count,
+  size_t                                  *OutSelectedIndex
   );
 
 #ifdef __cplusplus

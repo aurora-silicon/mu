@@ -649,3 +649,105 @@ AppleEspNvramIterateEntries (
 
   return ParseAndWalk (Buf, Len, NULL, Callback, Ctx, OutVisitedCount);
 }
+
+static bool
+IsZeroGuid16 (
+  const uint8_t  Guid[16]
+  )
+{
+  size_t  i;
+
+  for (i = 0; i < 16u; i++) {
+    if (Guid[i] != 0u) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+bool
+AppleEspNvramIsVolumeCandidateEligible (
+  const APPLE_ESP_NVRAM_VOLUME_CANDIDATE  *Candidate
+  )
+{
+  const uint32_t  RequiredFlags = APPLE_ESP_VOL_FLAG_GPT_ESP |
+                                  APPLE_ESP_VOL_FLAG_WRITABLE |
+                                  APPLE_ESP_VOL_FLAG_HAS_EFI_DIR;
+  const uint32_t  RejectFlags   = APPLE_ESP_VOL_FLAG_REMOVABLE |
+                                  APPLE_ESP_VOL_FLAG_EXTERNAL_BUS |
+                                  APPLE_ESP_VOL_FLAG_NON_DISK_MEDIA;
+
+  if (Candidate == NULL) {
+    return false;
+  }
+
+  if ((Candidate->Flags & RequiredFlags) != RequiredFlags) {
+    return false;
+  }
+
+  if ((Candidate->Flags & RejectFlags) != 0u) {
+    return false;
+  }
+
+  if (Candidate->PartitionNumber == 0u) {
+    return false;
+  }
+
+  if (IsZeroGuid16 (Candidate->UniquePartitionGuid)) {
+    return false;
+  }
+
+  return true;
+}
+
+bool
+AppleEspNvramSelectVolume (
+  const APPLE_ESP_NVRAM_VOLUME_CANDIDATE  *Candidates,
+  size_t                                  Count,
+  size_t                                  *OutSelectedIndex
+  )
+{
+  bool    Found   = false;
+  size_t  BestIdx = 0u;
+  size_t  i;
+
+  if (OutSelectedIndex != NULL) {
+    *OutSelectedIndex = 0u;
+  }
+
+  if ((Candidates == NULL) || (Count == 0u)) {
+    return false;
+  }
+
+  for (i = 0; i < Count; i++) {
+    if (!AppleEspNvramIsVolumeCandidateEligible (&Candidates[i])) {
+      continue;
+    }
+
+    if (!Found) {
+      BestIdx = i;
+      Found   = true;
+      continue;
+    }
+
+    if (Candidates[i].PartitionNumber < Candidates[BestIdx].PartitionNumber) {
+      BestIdx = i;
+    } else if (Candidates[i].PartitionNumber == Candidates[BestIdx].PartitionNumber) {
+      if (BytesCompare (
+            Candidates[i].UniquePartitionGuid,
+            Candidates[BestIdx].UniquePartitionGuid,
+            16u
+            ) < 0)
+      {
+        BestIdx = i;
+      }
+    }
+  }
+
+  if (Found && (OutSelectedIndex != NULL)) {
+    *OutSelectedIndex = BestIdx;
+  }
+
+  return Found;
+}
