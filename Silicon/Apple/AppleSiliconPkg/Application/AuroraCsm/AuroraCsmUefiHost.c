@@ -2727,7 +2727,7 @@ AuroraCsmEntryPoint (
 
   CsmMachineDestroy (M);
   if (H->MtpReady) {
-    AuroraMtpHwPublishHandoff (&H->Mtp);
+    AuroraMtpHwYieldToConIn (&H->Mtp);
   }
 
   // Free AP stacks, JIT caches, boot blocks, and trampoline

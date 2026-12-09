@@ -22,6 +22,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <IndustryStandard/Acpi.h>
 #include <Protocol/AcpiSystemDescriptionTable.h>
 #include <Protocol/AcpiTable.h>
+#include <Protocol/AppleMtpConsoleControl.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/FirmwareVolume2.h>
 #include <Protocol/GraphicsOutput.h>
@@ -973,6 +974,49 @@ DumpConsoleVariable (
   Returns value from GetPlatformPreffered Console, which will be the handle and device path
   of the device console
 **/
+STATIC
+VOID
+AddAppleMtpKeyboardToConIn (
+  VOID
+  )
+{
+  APPLE_MTP_CONSOLE_CONTROL_PROTOCOL  *MtpCtrl = NULL;
+  EFI_STATUS                          Status;
+  #pragma pack(1)
+  struct {
+    VENDOR_DEVICE_PATH        Vendor;
+    EFI_DEVICE_PATH_PROTOCOL  End;
+  } MtpDevPath;
+  #pragma pack()
+
+  Status = gBS->LocateProtocol (&gAppleMtpConsoleControlProtocolGuid, NULL, (VOID **)&MtpCtrl);
+  if (EFI_ERROR (Status) || (MtpCtrl == NULL)) {
+    return;
+  }
+
+  MtpDevPath.Vendor.Header.Type      = HARDWARE_DEVICE_PATH;
+  MtpDevPath.Vendor.Header.SubType   = HW_VENDOR_DP;
+  MtpDevPath.Vendor.Header.Length[0] = (UINT8)(sizeof (VENDOR_DEVICE_PATH) & 0xFFu);
+  MtpDevPath.Vendor.Header.Length[1] = (UINT8)((sizeof (VENDOR_DEVICE_PATH) >> 8) & 0xFFu);
+  CopyGuid (&MtpDevPath.Vendor.Guid, &gAppleMtpConsoleDevicePathGuid);
+  MtpDevPath.End.Type      = END_DEVICE_PATH_TYPE;
+  MtpDevPath.End.SubType   = END_ENTIRE_DEVICE_PATH_SUBTYPE;
+  MtpDevPath.End.Length[0] = END_DEVICE_PATH_LENGTH;
+  MtpDevPath.End.Length[1] = 0u;
+
+  Status = EfiBootManagerUpdateConsoleVariable (
+             ConIn,
+             (EFI_DEVICE_PATH_PROTOCOL *)&MtpDevPath,
+             NULL
+             );
+  DEBUG ((
+    DEBUG_INFO,
+    "%a: registered Apple MTP keyboard in ConIn - %r\n",
+    __FUNCTION__,
+    Status
+    ));
+}
+
 EFI_HANDLE
 EFIAPI
 DeviceBootManagerBeforeConsole (
@@ -984,6 +1028,7 @@ DeviceBootManagerBeforeConsole (
     RemoveUsbKeyboardFromConIn ();
   }
 
+  AddAppleMtpKeyboardToConIn ();
   MsBootOptionsLibRegisterDefaultBootOptions ();
   *PlatformConsoles = GetPlatformConsoleList ();
 

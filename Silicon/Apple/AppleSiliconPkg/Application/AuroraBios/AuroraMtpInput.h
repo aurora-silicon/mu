@@ -412,6 +412,11 @@ AuroraMtpHwPublishHandoff (
   );
 
 VOID
+AuroraMtpHwYieldToConIn (
+  IN OUT AURORA_MTP_CONTEXT  *Ctx
+  );
+
+VOID
 AuroraMtpHwResume (
   IN OUT AURORA_MTP_CONTEXT  *Ctx
   );

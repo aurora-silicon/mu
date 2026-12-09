@@ -2049,7 +2049,7 @@ AuroraBiosEntryPoint (
 
       case AURORA_ACTION_SAVE_AND_BOOT:
         SaveBiosConfig (Host);
-        AuroraMtpHwPublishHandoff (&Host->Mtp);
+        AuroraMtpHwYieldToConIn (&Host->Mtp);
         Host->State.PendingAction = AURORA_ACTION_NONE;
         Running = FALSE;
         break;
@@ -2063,7 +2063,7 @@ AuroraBiosEntryPoint (
         break;
 
       case AURORA_ACTION_DISCARD_AND_BOOT:
-        AuroraMtpHwPublishHandoff (&Host->Mtp);
+        AuroraMtpHwYieldToConIn (&Host->Mtp);
         Host->State.PendingAction = AURORA_ACTION_NONE;
         Running = FALSE;
         break;
@@ -2095,7 +2095,7 @@ AuroraBiosEntryPoint (
 
           if (Tgt != NULL && Tgt->InUse) {
             SaveBiosConfig (Host);
-            AuroraMtpHwPublishHandoff (&Host->Mtp);
+            AuroraMtpHwYieldToConIn (&Host->Mtp);
             ClearGopScreen (Host->Gop);
             if (gST->ConOut != NULL) {
               gST->ConOut->EnableCursor (gST->ConOut, TRUE);
@@ -2185,7 +2185,7 @@ AuroraBiosEntryPoint (
 
       case AURORA_ACTION_LAUNCH_SHELL:
         Host->State.PendingAction = AURORA_ACTION_NONE;
-        AuroraMtpHwPublishHandoff (&Host->Mtp);
+        AuroraMtpHwYieldToConIn (&Host->Mtp);
         ClearGopScreen (Host->Gop);
         if (gST->ConOut != NULL) {
           gST->ConOut->EnableCursor (gST->ConOut, TRUE);

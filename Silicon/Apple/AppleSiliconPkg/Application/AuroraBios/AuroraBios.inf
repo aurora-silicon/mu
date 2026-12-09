@@ -60,6 +60,7 @@
   gEfiGlobalVariableGuid
 
 [Protocols]
+  gAppleMtpConsoleControlProtocolGuid
   gEfiAbsolutePointerProtocolGuid
   gEfiBlockIoProtocolGuid
   gEfiGraphicsOutputProtocolGuid

@@ -70,6 +70,7 @@
   gEfiEventPreReadyToBootGuid
   gEfiEventAfterReadyToBootGuid
   gDfciSettingsManagerVarNamespace
+  gAppleMtpConsoleDevicePathGuid
 
 [Protocols]
   gEfiAcpiSdtProtocolGuid           ## CONSUMES
@@ -84,6 +85,7 @@
   gEfiSimpleFileSystemProtocolGuid  ## CONSUMES
   gEfiSimpleNetworkProtocolGuid     ## CONSUMES
   gEfiPxeBaseCodeProtocolGuid       ## CONSUMES
+  gAppleMtpConsoleControlProtocolGuid ## CONSUMES
 
 [Pcd]
   gPcBdsPkgTokenSpaceGuid.PcdPowerAndThermalRetries

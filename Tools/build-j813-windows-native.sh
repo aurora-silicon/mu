@@ -12,7 +12,7 @@ case "$profile" in
     internal-storage)
         ans=true
         ans_block_io=TRUE
-        mtp_hid_build=FALSE
+        mtp_hid_build=TRUE
         ;;
     internal-storage-windows|internal-storage-windows-n1|internal-storage-windows-n1-gpu|internal-storage-windows-n1-gpu-disp)
         # internal-storage, plus the \_SB.ANS0 ACPI device Windows needs to bind
@@ -23,12 +23,11 @@ case "$profile" in
         ans=true
         ans_block_io=TRUE
         ans_acpi=TRUE
-        # Must stay identical to internal-storage above except for ans_acpi.
-        # It was briefly TRUE here, which made this profile differ from the
-        # proven one in two ways at once; the resulting boot spun inside Mu
-        # (guest PCs clustered under the Mu vbar, framebuffer at 0.03 fps) and
-        # never reached Setup, and the second variable made that unattributable.
-        mtp_hid_build=FALSE
+        # AppleMtpHidDxe now drives DockChannel non-blockingly (never touching
+        # /arm-io/mtp ASC), registers native ConIn keyboard input for BDS/Shell/
+        # bootmgfw, and publishes the CRC32-verified 'MTPH' preboot handoff for
+        # AuroraBios and Windows AppleMtpHid.sys.
+        mtp_hid_build=TRUE
         ;;
     storage-probe)
         ans=true
