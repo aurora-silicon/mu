@@ -38,13 +38,13 @@
 
 //
 // Core system MMIO: PMGR, AIC, watchdog, GPIO, UART, DARTs, ANS, USB-DRD/ATC
-// controllers, and every other peripheral the device tree places. 10 window(s).
+// controllers, and every other peripheral the device tree places. 7 window(s).
 //
 // USB-DRD2 / DART-USB2 live at 0xF02000000..0xF04000000; keep that window
 // tightly 32 MiB so it stays strictly clear of Aura's synthetic vGICv3
 // distributor at 0xF00000000 and redistributors at 0xF10000000.
 //
-#define APPLE_CORE_SYSTEM_MMIO_RANGE_COUNT 10
+#define APPLE_CORE_SYSTEM_MMIO_RANGE_COUNT 7
 
 #define APPLE_CORE_SYSTEM_MMIO_RANGE_1_BASE 0x200000000
 #define APPLE_CORE_SYSTEM_MMIO_RANGE_1_SIZE SIZE_1GB
@@ -67,14 +67,6 @@
 #define APPLE_CORE_SYSTEM_MMIO_RANGE_7_BASE 0xF02000000
 #define APPLE_CORE_SYSTEM_MMIO_RANGE_7_SIZE SIZE_32MB
 
-#define APPLE_CORE_SYSTEM_MMIO_RANGE_8_BASE 0x912000000
-#define APPLE_CORE_SYSTEM_MMIO_RANGE_8_SIZE SIZE_32MB
-
-#define APPLE_CORE_SYSTEM_MMIO_RANGE_9_BASE 0xD12000000
-#define APPLE_CORE_SYSTEM_MMIO_RANGE_9_SIZE SIZE_32MB
-
-#define APPLE_CORE_SYSTEM_MMIO_RANGE_10_BASE 0x1112000000
-#define APPLE_CORE_SYSTEM_MMIO_RANGE_10_SIZE SIZE_32MB
 //
 // PCIe. 1 window(s).
 //

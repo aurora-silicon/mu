@@ -37,8 +37,9 @@
 #include <Library/T6030FamilyVirtualMemoryMapDefines.h>
 
 //
-// T6030 uses 4 core MMIO range(s) + 1 PCIe range(s) + DRAM +
-// framebuffer + terminator = 8 descriptors, plus headroom.
+// T6030 uses 7 core MMIO range(s) + 1 PCIe range(s) + DRAM +
+// framebuffer + optional wireless DART reservation + terminator = 12
+// descriptors, plus headroom.
 // Generated alongside the window list above -- keep the two in step.
 //
 #define MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS 24
@@ -607,9 +608,6 @@ VOID BuildVirtualMemoryMap(OUT ARM_MEMORY_REGION_DESCRIPTOR **VirtualMemoryMap)
   MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_5_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_5_SIZE);
   MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_6_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_6_SIZE);
   MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_7_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_7_SIZE);
-  MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_8_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_8_SIZE);
-  MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_9_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_9_SIZE);
-  MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_10_BASE, APPLE_CORE_SYSTEM_MMIO_RANGE_10_SIZE);
 
   //
   // PCIe: config space, then the BAR windows decoded from `ranges`. Without
