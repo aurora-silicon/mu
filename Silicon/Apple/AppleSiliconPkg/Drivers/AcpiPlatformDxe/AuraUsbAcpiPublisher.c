@@ -433,7 +433,9 @@ STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
     .ChipId               = 0x6030U,
     .BoardId              = 0x04U,
     .BoardName            = "J514s",
-    .PolicyChosenProp     = NULL,
+    /* Aura (proxyclient j514s-v1 and the untethered ESP path) writes this once the port 2
+     * axi2af stage-2 alias below exists: no USB-C tables against an older Aura. */
+    .PolicyChosenProp     = "aura,windows-usb-j514s-v1",
     .MaxPorts             = 3U,
     .MaxSections          = 128U,
     .TypecOemTableId      = "J514TYPC",
