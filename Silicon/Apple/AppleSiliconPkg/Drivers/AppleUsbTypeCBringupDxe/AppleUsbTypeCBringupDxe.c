@@ -41,6 +41,87 @@
 #include <Library/AppleDTLib.h>
 
 #include <Drivers/AppleUsbTypeCBringupDxe.h>
+#include "AppleXhciQuiesceCore.h"
+
+#define APPLE_MAX_REGISTERED_XHCI  8u
+
+typedef struct {
+  UINT64  Base;
+  UINT64  Size;
+} APPLE_REGISTERED_XHCI;
+
+STATIC APPLE_REGISTERED_XHCI  mRegisteredXhci[APPLE_MAX_REGISTERED_XHCI];
+STATIC UINTN                  mRegisteredXhciCount = 0;
+
+STATIC
+UINT32
+AppleXhciMmioRead32 (
+  VOID    *Ctx,
+  UINT32  Offset
+  )
+{
+  CONST APPLE_REGISTERED_XHCI  *Reg = (CONST APPLE_REGISTERED_XHCI *)Ctx;
+
+  return MmioRead32 ((UINTN)(Reg->Base + Offset));
+}
+
+STATIC
+VOID
+AppleXhciMmioWrite32 (
+  VOID    *Ctx,
+  UINT32  Offset,
+  UINT32  Value
+  )
+{
+  CONST APPLE_REGISTERED_XHCI  *Reg = (CONST APPLE_REGISTERED_XHCI *)Ctx;
+
+  MmioWrite32 ((UINTN)(Reg->Base + Offset), Value);
+}
+
+STATIC
+VOID
+AppleXhciMmioStallUs (
+  VOID    *Ctx,
+  UINT32  Microseconds
+  )
+{
+  (VOID)Ctx;
+  MicroSecondDelay (Microseconds);
+}
+
+STATIC CONST APPLE_XHCI_MMIO_OPS  mXhciQuiesceOps = {
+  AppleXhciMmioRead32,
+  AppleXhciMmioWrite32,
+  AppleXhciMmioStallUs
+};
+
+STATIC
+VOID
+EFIAPI
+AppleUsbTypeCBringupExitBootServicesCallback (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  UINTN  i;
+
+  (VOID)Event;
+  (VOID)Context;
+
+  //
+  // Quiesce any xHCI controller touched by UEFI XhciDxe with a clean
+  // USBCMD.HCRST + IMAN/USBSTS clear so no stale EfiBootServicesData ring
+  // pointers or pending interrupts survive into Windows USBXHCI.sys, while
+  // leaving DWC3 core/PHY/PIPE configuration (>= 0xC000) intact.
+  //
+  for (i = 0; i < mRegisteredXhciCount; i++) {
+    (VOID)AppleXhciQuiesceController (
+            &mXhciQuiesceOps,
+            &mRegisteredXhci[i],
+            mRegisteredXhci[i].Size
+            );
+  }
+}
 
 //
 // This driver is just a stub to bringup register the DWC3 controller(s) as a non-discoverable XHCI controller(s), which
@@ -1530,6 +1611,10 @@ AppleUsbTypeCBringupDxeBringupCallback(IN EFI_EVENT Event, IN VOID *Context)
     if (EFI_ERROR(Status)) {
       DEBUG((DEBUG_ERROR, "AppleUsbTypeCBringupDxeBringupCallback: controller %d "
              "registration failed: %r\n", Dwc3Index, Status));
+    } else if (mRegisteredXhciCount < APPLE_MAX_REGISTERED_XHCI) {
+      mRegisteredXhci[mRegisteredXhciCount].Base = Dwc3ControllerBaseAddr;
+      mRegisteredXhci[mRegisteredXhciCount].Size = Dwc3ControllerRegSize;
+      mRegisteredXhciCount++;
     }
   }
   return;
@@ -1545,6 +1630,7 @@ AppleUsbTypeCBringupDxeInitialize(
 {
     EFI_STATUS               Status;
     EFI_EVENT                EndOfDxeEvent;
+    EFI_EVENT                ExitBootServicesEvent;
     //
     // The UsbHcd code in edk2-platforms for NXP platforms (which also use DWC3 controllers) registers the initialization to take place at the end of DXE phase.
     // I'm not quite sure why this is the case, but to avoid problems, do likewise.
@@ -1557,6 +1643,14 @@ AppleUsbTypeCBringupDxeInitialize(
                                 NULL,
                                 &gEfiEndOfDxeEventGroupGuid,
                                 &EndOfDxeEvent);
+    if (!EFI_ERROR(Status)) {
+      (VOID)gBS->CreateEventEx(EVT_NOTIFY_SIGNAL,
+                               TPL_NOTIFY,
+                               AppleUsbTypeCBringupExitBootServicesCallback,
+                               NULL,
+                               &gEfiEventExitBootServicesGuid,
+                               &ExitBootServicesEvent);
+    }
 
     return Status;
 }

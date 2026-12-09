@@ -84,6 +84,7 @@
   gEdkiiVariablePolicyProtocolGuid  ## CONSUMES
   gEfiSimpleFileSystemProtocolGuid  ## CONSUMES
   gEfiSimpleNetworkProtocolGuid     ## CONSUMES
+  gEfiPciIoProtocolGuid             ## CONSUMES
   gEfiPxeBaseCodeProtocolGuid       ## CONSUMES
   gAppleEspNvramProtocolGuid        ## CONSUMES
   gAppleMtpConsoleControlProtocolGuid ## CONSUMES

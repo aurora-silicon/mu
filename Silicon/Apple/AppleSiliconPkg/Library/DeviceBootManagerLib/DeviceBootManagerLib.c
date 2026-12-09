@@ -20,6 +20,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Guid/DfciPacketHeader.h>
 
 #include <IndustryStandard/Acpi.h>
+#include <IndustryStandard/Pci.h>
 #include <Protocol/AcpiSystemDescriptionTable.h>
 #include <Protocol/AcpiTable.h>
 #include <Protocol/AppleEspNvram.h>
@@ -28,6 +29,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Protocol/FirmwareVolume2.h>
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/OnScreenKeyboard.h>
+#include <Protocol/PciIo.h>
 #include <Protocol/PxeBaseCode.h>
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/SimpleNetwork.h>
@@ -1456,6 +1458,42 @@ AuroraLoadNvramBiosConfig (
 
 STATIC
 VOID
+AuroraConnectUsbHostControllers (
+  VOID
+  )
+{
+  EFI_HANDLE           *Handles = NULL;
+  UINTN                Count    = 0;
+  UINTN                I;
+  EFI_PCI_IO_PROTOCOL  *PciIo;
+  UINT8                ClassCode[3];
+
+  if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiPciIoProtocolGuid, NULL, &Count, &Handles)) &&
+      (Handles != NULL))
+  {
+    for (I = 0; I < Count; I++) {
+      if (EFI_ERROR (gBS->HandleProtocol (Handles[I], &gEfiPciIoProtocolGuid, (VOID **)&PciIo)) ||
+          (PciIo == NULL))
+      {
+        continue;
+      }
+
+      if (EFI_ERROR (PciIo->Pci.Read (PciIo, EfiPciIoWidthUint8, PCI_CLASSCODE_OFFSET, sizeof (ClassCode), ClassCode))) {
+        continue;
+      }
+
+      // Connect USB host controllers (Base=0x0C Serial Bus, Sub=0x03 USB, PI=0x30 xHCI / 0x20 EHCI / 0x10 OHCI / 0x00 UHCI).
+      if ((ClassCode[2] == PCI_CLASS_SERIAL) && (ClassCode[1] == PCI_CLASS_SERIAL_USB)) {
+        gBS->ConnectController (Handles[I], NULL, NULL, TRUE);
+      }
+    }
+
+    FreePool (Handles);
+  }
+}
+
+STATIC
+VOID
 AuroraConnectBlockIoForEsp (
   VOID
   )
@@ -2761,6 +2799,8 @@ AuroraTryPreferredArmBoot (
 
   if (Cfg->ArmBootDeviceOrder == AURORA_ARM_BOOT_USB_FIRST) {
     DEBUG ((DEBUG_ERROR, "[Bds] Aurora ARM64 Boot Order = External USB First\n"));
+    AuroraConnectUsbHostControllers ();
+    AuroraConnectBlockIoForEsp ();
     Status = AuroraProbeFsVolumesForLoader (TRUE, TRUE, HasPref ? PrefPath16 : NULL, TRUE);
     if (!EFI_ERROR (Status)) {
       return EFI_SUCCESS;
