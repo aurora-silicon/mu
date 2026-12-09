@@ -4,7 +4,7 @@ from pathlib import Path
 import argparse,hashlib,json,shutil,subprocess
 ROOT=Path(__file__).resolve().parents[2]
 REL='Silicon/Apple/AppleSiliconPkg/Drivers/AppleNANDStorageDxe/Shared'
-BASE='f60538a3cf327e0c08d04e438d188f102a5d4525'
+BASE='88a406bb25d28699701c13b3353f643525456ce8'
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 def find_clang():
     hb=Path('/opt/homebrew/opt/llvm/bin/clang')

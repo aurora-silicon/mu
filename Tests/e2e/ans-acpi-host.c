@@ -126,8 +126,9 @@ static EFI_STATUS Install(EFI_ACPI_TABLE_PROTOCOL *This, void *Table, UINTN Size
 int main(int argc, char **argv) {
   assert(argc == 2);
   if (!strcmp(argv[1], "missing")) Missing = true;
+  if (!strcmp(argv[1], "present")) Missing = false;
   if (!strcmp(argv[1], "zero")) CtrlBase = 0;
-  if (!strcmp(argv[1], "short")) CtrlSize = 0xf000;
+  if (!strcmp(argv[1], "short")) { Missing = false; CtrlSize = 0xf000; }
   if (!strcmp(argv[1], "unaligned-base")) CtrlBase++;
   if (!strcmp(argv[1], "unaligned-size")) CtrlSize++;
   if (!strcmp(argv[1], "wrap")) CtrlBase = UINT64_MAX - 0xfff;
