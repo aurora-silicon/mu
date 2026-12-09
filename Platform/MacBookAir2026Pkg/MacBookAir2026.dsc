@@ -48,4 +48,4 @@
 
 [PcdsFixedAtBuild.common]
   # Deliberately after the !includes so machine console scaling wins over family defaults.
-  gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor|1
+  gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor|2

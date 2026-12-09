@@ -69,6 +69,7 @@ jobs:
             AppleMtpConIn \
             AppleRtcCore \
             CarrierAhciHandshake \
+            GraphicsConsoleScale \
             J804GpuHandoff \
             J804InputHandshake \
             J804ScanoutHandshake \

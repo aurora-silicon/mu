@@ -528,10 +528,12 @@ AuroraBiosStateInit (
   BiosZero (State, sizeof (*State));
 
   // On Apple Silicon notched Retina panels (e.g. 2560x1664 = 64px notch + 2560x1600,
-  // 3024x1964 = 74px notch + 3024x1890, 3456x2234 = 74px notch + 3456x2160), keep the
-  // notch strip pure black so the entire BIOS header sits cleanly below the notch!
+  // 2880x1864 = 64px notch + 2880x1800, 3024x1964 = 74px notch + 3024x1890,
+  // 3456x2234 = 74px notch + 3456x2160), keep the notch strip pure black so the
+  // entire BIOS header sits cleanly below the notch!
   State->TopInsetPx = 0;
-  if (GopWidth == 2560 && GopHeight == 1664) {
+  if ((GopWidth == 2560 && GopHeight == 1664) ||
+      (GopWidth == 2880 && GopHeight == 1864)) {
     State->TopInsetPx = 64;
   } else if ((GopWidth == 3024 && GopHeight == 1964) ||
              (GopWidth == 3456 && GopHeight == 2234)) {

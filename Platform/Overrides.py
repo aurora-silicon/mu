@@ -187,6 +187,13 @@ OVERRIDES = (
         override="AppleSiliconPkg/Override/PcBdsPkg/MsBootPolicy/MsBootPolicy.inf",
         source="mu_plus 99c64080efb2 + fa4cfd83ae6b",
     ),
+    Override(
+        name="GraphicsConsoleDxe",
+        kind="module",
+        original="MdeModulePkg/Universal/Console/GraphicsConsoleDxe/GraphicsConsoleDxe.inf",
+        override="AppleSiliconPkg/Override/MdeModulePkg/Universal/Console/GraphicsConsoleDxe/GraphicsConsoleDxe.inf",
+        source="mu_basecore 11a8cedbb166 (HiDPI Blt glyph scaling on native 1:1 GOP)",
+    ),
 )
 
 
