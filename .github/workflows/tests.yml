@@ -66,6 +66,7 @@ jobs:
           set -eu
           for suite in \
             AppleMtpConIn \
+            AppleRtcCore \
             CarrierAhciHandshake \
             J804GpuHandoff \
             J804InputHandshake \

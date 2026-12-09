@@ -1024,6 +1024,25 @@ DeviceBootManagerBeforeConsole (
   BDS_CONSOLE_CONNECT_ENTRY  **PlatformConsoles
   )
 {
+  EFI_TIME  RtcNow;
+
+  if ((gRT != NULL) && !EFI_ERROR (gRT->GetTime (&RtcNow, NULL))) {
+    DEBUG ((
+      DEBUG_INFO,
+      "%a: RTC %04u-%02u-%02u %02u:%02u:%02u.%03u UTC (tz=%d dl=%u)\n",
+      __FUNCTION__,
+      RtcNow.Year,
+      RtcNow.Month,
+      RtcNow.Day,
+      RtcNow.Hour,
+      RtcNow.Minute,
+      RtcNow.Second,
+      RtcNow.Nanosecond / 1000000u,
+      (INTN)RtcNow.TimeZone,
+      (UINTN)RtcNow.Daylight
+      ));
+  }
+
   if (!PcdGetBool (PcdAppleConnectUsbKeyboardConsole)) {
     RemoveUsbKeyboardFromConIn ();
   }
