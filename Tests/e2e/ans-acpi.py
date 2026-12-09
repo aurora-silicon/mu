@@ -54,11 +54,16 @@ def main():
             result = json.loads(run.stdout); result.update(platform=platform, case=case)
             if args.expect_unfixed:
                 assert result['published'] and result['memory'] == EXPECTED
-            elif (platform == 8142 and case == 'normal') or (platform == 8103 and case != 'disabled'):
+            elif (platform == 8142 and case == 'normal'):
                 assert result['published'] and result['status'] == 0
-                assert result['memory'] == EXPECTED + ([[0x4c5cc0000, 0x10000]] if platform == 8142 else [])
+                assert result['memory'] == EXPECTED + [[0x4c5cc0000, 0x10000]]
                 assert result['sta'] == 15 and result['cca'] == 1 and result['irq'] == 996
-                assert result['ctrl_reads'] == (1 if platform == 8142 else 0)
+                assert result['ctrl_reads'] == 2
+            elif platform == 8103 and case != 'disabled':
+                assert result['published'] and result['status'] == 0
+                assert result['memory'] == EXPECTED
+                assert result['sta'] == 15 and result['cca'] == 1 and result['irq'] == 996
+                assert result['ctrl_reads'] == 1
             else:
                 assert not result['published'] and result['status'] != 0
             results.append(result)

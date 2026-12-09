@@ -267,7 +267,7 @@ def build(out, label, sources, loop_override=None):
             path.write_text('#include "acpi-table-loop-host.h"\n' + flatten(sources[name], sources))
             units.append(str(path))
     binary = out / label / 'loop'
-    command = ['clang', '-std=c17', '-O1', '-g', '-Wall', '-Wextra', '-Werror',
+    command = ['clang', '-std=c17', '-D_GNU_SOURCE', '-O1', '-g', '-Wall', '-Wextra', '-Werror',
                '-Wno-unused-parameter', '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
                '-I', str(inc), str(ROOT / HOST)] + units + ['-o', str(binary)]
     result = subprocess.run(command, text=True, capture_output=True)
