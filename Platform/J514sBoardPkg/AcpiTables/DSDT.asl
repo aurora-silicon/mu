@@ -3,7 +3,7 @@
   M3 Pro, Mac15,6 / T6030, Board-ID 0x04).
 
   All MMIO apertures and interrupt numbers below come directly from the live
-  macOS 27.3 J514s ADT and match T6030FamilyPkg CSRT.aslc and Aura's
+  macOS 27.3 J514s ADT and match J514sBoardPkg CSRT.aslc and Aura's
   hv_aic_aliases_t6030[].
 
   Copyright (c) 2026 Aurora Silicon

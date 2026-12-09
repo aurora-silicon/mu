@@ -13,6 +13,7 @@
   VERSION_STRING                 = 1.0
 
 [Sources]
+  CSRT.aslc
   DBG2.aslc
   DSDT.asl
   KBL.asl
@@ -29,6 +30,7 @@
   MdePkg/MdePkg.dec
   MdeModulePkg/MdeModulePkg.dec
   AppleSiliconPkg/AppleSiliconPkg.dec
+  T6030FamilyPkg/T6030FamilyPkg.dec
 
 [FixedPcd]
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultCreatorId          ## CONSUMES
@@ -37,4 +39,5 @@
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemTableId         ## CONSUMES
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemRevision        ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUartBase
+  gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount
   gEfiMdePkgTokenSpaceGuid.PcdPciExpressBaseAddress
