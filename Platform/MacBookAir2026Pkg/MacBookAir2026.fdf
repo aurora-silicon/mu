@@ -155,9 +155,6 @@ FvNameGuid         = 84c90f2e-22a5-4c84-a199-a17f7ea7cf6d
   # Already present in AppleSiliconPkg.dsc.inc's [Components] and already being
   # built -- it was simply never placed in the FV.
   #
-!if $(AIC_BUILD) == FALSE
-!else
-!endif
 
   #
   # PCIe Support (required to bring up USB-A among other fun stuff)

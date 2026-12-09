@@ -67,20 +67,6 @@
   # Library instance that understands Zero Touch
   #
   ZeroTouchSettingsLib|ZeroTouchPkg/Library/ZeroTouchSettings/ZeroTouchSettings.inf
-  SafeIntLib|MdePkg/Library/BaseSafeIntLib/BaseSafeIntLib.inf
-  BmpSupportLib|MdeModulePkg/Library/BaseBmpSupportLib/BaseBmpSupportLib.inf
-  #
-  # Null library for displaying device state
-  #
-  DisplayDeviceStateLib|MsGraphicsPkg/Library/DisplayDeviceStateLibNull/DisplayDeviceStateLibNull.inf
-  #
-  # This library is for showing the main system boot graphics.
-  #
-  BootGraphicsLib|MsGraphicsPkg/Library/BootGraphicsLib/BootGraphicsLib.inf
-  #
-  # BootGraphicsProviderLib that uses PCDs and raw files in the firmware volumes
-  #
-  BootGraphicsProviderLib|OemPkg/Library/BootGraphicsProviderLib/BootGraphicsProviderLib.inf
   #
   # This library contains access functions for dealing with the copying of an MS_UI_THEME
   #
