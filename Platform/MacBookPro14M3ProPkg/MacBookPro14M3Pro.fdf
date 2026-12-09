@@ -152,7 +152,10 @@ FvNameGuid         = 02e6c12f-69f7-4626-b5de-e3cfd6c0dc56
   # FV FileSystem
 
   #
-  # PCIe support is disabled for now.
+  # PCIe support is disabled for now. UEFI runs no PCI bus driver; Windows
+  # enumerates apcie from the DSDT's PCI0 and MCFG, which AcpiPlatformDxe
+  # publishes only once Aura has handed apcie over
+  # (PcdApplePcieHandoffAcpiPolicy).
   #
   #INF AppleSiliconPkg/Drivers/AppleSiliconPciPlatformDxe/AppleSiliconPciPlatformDxe.inf
   #INF AppleSiliconPkg/Drivers/AppleBootTimeEmbeddedFirmwareHelperDxe/AppleBootTimeEmbeddedFirmwareHelperDxe.inf

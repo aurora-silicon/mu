@@ -53,3 +53,5 @@
   # J514s DSDT (AUSD/X*EN) and MTP SSDT participate in Aura runtime policies.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsbDisabledAcpiPolicy|TRUE
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpAcpiPolicy|TRUE
+  # PCI0 and MCFG only when Aura powered apcie and handed its DART over.
+  gAppleSiliconPkgTokenSpaceGuid.PcdApplePcieHandoffAcpiPolicy|TRUE

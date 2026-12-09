@@ -160,6 +160,11 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsbDisabledAcpiPolicy|FALSE|BOOLEAN|0x00004739
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleCpuFreqAcpiPolicy|FALSE|BOOLEAN|0x0000473A
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpAcpiPolicy|FALSE|BOOLEAN|0x0000473B
+  # The board DSDT defines \_SB.PCEN and gates PCI0 on it: AcpiPlatformDxe sets
+  # PCEN, and publishes MCFG, only when PEI published the wireless DART
+  # reservation HOB, i.e. it authenticated the NWH2 descriptor Aura writes after
+  # powering the PCIe root complex. Needs NTASI_ENABLE_WIRELESS_DART_HANDOFF.
+  gAppleSiliconPkgTokenSpaceGuid.PcdApplePcieHandoffAcpiPolicy|FALSE|BOOLEAN|0x00004794
   # USB2 PHY host-mode bring-up on ATC ports with a USB2 event block, for boards
   # whose USB2 goes through an eUSB2 repeater (J514s). The defaults keep the
   # behaviour of every other board.

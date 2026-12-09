@@ -26,6 +26,13 @@ DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", "J514s", 0x6030)
         Name (X2EN, Zero)
 
         //
+        // AcpiPlatformDxe sets PCEN once Aura has powered apcie and handed its
+        // DART over (PcdApplePcieHandoffAcpiPolicy); until then PCI0 stays
+        // hidden, so Windows never reads ECAM on an unpowered root complex.
+        //
+        Name (PCEN, Zero)
+
+        //
         // PCI0 -- /arm-io/apcie (T6030 PCIe root complex).
         //   ADT reg[0]: ECAM 0x580000000 (size 0x10000000)
         //   ADT ranges:
@@ -63,7 +70,11 @@ DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", "J514s", 0x6030)
 
             Method (_STA)
             {
-                Return (0x0F)
+                If (PCEN)
+                {
+                    Return (0x0F)
+                }
+                Return (Zero)
             }
         }
 
