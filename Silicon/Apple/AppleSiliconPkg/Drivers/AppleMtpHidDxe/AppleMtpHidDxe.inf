@@ -1,36 +1,22 @@
+## @file
+#  AppleMtpHidDxe - Native UEFI ConIn keyboard console driver over Apple MTP
+#  DockChannel (M2-and-later Apple Silicon laptops, including J813 & J815).
 #
-#
-#  Module Name:
-#    AppleMtpHidDxe.inf
-#
-#  Abstract:
-#    Internal keyboard transport for Apple silicon laptops whose keyboard hangs
-#    off the MTP (Multi-Touch Processor) over dockchannel -- M2-and-later,
-#    including J704 (M5). Stage 1 surveys the hardware; the eventual goal is a
-#    HID_IO_PROTOCOL producer that Project Mu's HidKeyboardDxe consumes.
-#
-#  Environment:
-#    UEFI Driver Execution Environment (DXE)
-#
-#  License:
-#    Copyright (c) 2026 Aurora Silicon
-#    SPDX-License-Identifier: BSD-2-Clause-Patent
-#
-#    Register layout is derived from m1n1 (MIT):
-#      proxyclient/m1n1/hw/dockchannel.py
-#      proxyclient/m1n1/hw/asc.py
-#      proxyclient/experiments/mtp.py
-#
+#  Copyright (c) 2026 Aurora Silicon
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
 
 [Defines]
   INF_VERSION                    = 0x0001000c
   BASE_NAME                      = AppleMtpHidDxe
   FILE_GUID                      = 0a22f551-80a7-4d6c-a5c6-0b1de41c6353
   MODULE_TYPE                    = DXE_DRIVER
-  VERSION_STRING                 = 1.0
+  VERSION_STRING                 = 2.0
   ENTRY_POINT                    = AppleMtpHidDxeInitialize
 
 [Sources]
+  AppleMtpConInCore.c
+  AppleMtpConInCore.h
   AppleMtpHidDxe.c
 
 [Packages]
@@ -41,15 +27,33 @@
   AppleSiliconPkg/AppleSiliconPkg.dec
 
 [LibraryClasses]
+  AppleDTLib
   BaseLib
   BaseMemoryLib
+  CacheMaintenanceLib
   DebugLib
+  DxeServicesTableLib
   IoLib
+  MemoryAllocationLib
+  PcdLib
   TimerLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
   UefiLib
-  AppleDTLib
+
+[Guids]
+  gAppleMtpConsoleDevicePathGuid
+  gEfiEventExitBootServicesGuid
+
+[Protocols]
+  gEfiDevicePathProtocolGuid            ## PRODUCES
+  gEfiSimpleTextInProtocolGuid          ## PRODUCES
+  gEfiSimpleTextInputExProtocolGuid     ## PRODUCES
+  gAppleMtpConsoleControlProtocolGuid   ## PRODUCES
+
+[Pcd]
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingSize
 
 [Depex]
   TRUE

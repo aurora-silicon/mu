@@ -30,6 +30,7 @@
 #include <Library/PcdLib.h>
 #include <Library/TimerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <Protocol/AppleMtpConsoleControl.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/SimpleFileSystem.h>
 #define MTP_ZERO(P, S)    ZeroMem ((P), (S))
@@ -2040,6 +2041,99 @@ M6InHwPoll (
   BiosState->Info.MtpTpReports = Ctx->TpReports;
 }
 
+static VOID
+MtpConsoleControlSuspend (
+  VOID
+  )
+{
+  APPLE_MTP_CONSOLE_CONTROL_PROTOCOL  *Ctrl = NULL;
+
+  if (!EFI_ERROR (gBS->LocateProtocol (&gAppleMtpConsoleControlProtocolGuid, NULL, (VOID **)&Ctrl)) &&
+      Ctrl != NULL && Ctrl->Suspend != NULL) {
+    (VOID)Ctrl->Suspend (Ctrl);
+  }
+}
+
+static VOID
+MtpConsoleControlResume (
+  VOID
+  )
+{
+  APPLE_MTP_CONSOLE_CONTROL_PROTOCOL  *Ctrl = NULL;
+
+  if (!EFI_ERROR (gBS->LocateProtocol (&gAppleMtpConsoleControlProtocolGuid, NULL, (VOID **)&Ctrl)) &&
+      Ctrl != NULL && Ctrl->Resume != NULL) {
+    (VOID)Ctrl->Resume (Ctrl);
+  }
+}
+
+static BOOLEAN
+MtpTryAdoptPrebootHandoff (
+  IN OUT AURORA_MTP_CONTEXT  *Ctx
+  )
+{
+  AURORA_MTP_PREBOOT_HANDOFF  *Src;
+  AURORA_MTP_PREBOOT_HANDOFF  *Copy;
+  UINT32                      Idx;
+  BOOLEAN                     Adopted = FALSE;
+
+  if (Ctx == NULL || Ctx->StagingVa == 0ULL ||
+      Ctx->StagingSize < AURORA_MTP_HANDOFF_OFFSET + sizeof (AURORA_MTP_PREBOOT_HANDOFF)) {
+    return FALSE;
+  }
+
+  Src  = (AURORA_MTP_PREBOOT_HANDOFF *)(UINTN)(Ctx->StagingVa + AURORA_MTP_HANDOFF_OFFSET);
+  Copy = AllocatePool (sizeof (*Copy));
+  if (Copy == NULL) {
+    return FALSE;
+  }
+
+  InvalidateDataCacheRange ((VOID *)Src, sizeof (*Src));
+  CopyMem (Copy, Src, sizeof (*Copy));
+  if (AuroraMtpValidatePrebootHandoff (Copy)) {
+    MTP_COPY (Ctx->TxSeq, Copy->TxSeq, sizeof (Ctx->TxSeq));
+    AuroraMtpStreamConsume (&Ctx->Stream);
+    for (Idx = 0u; Idx < Copy->InitStreamLen; Idx++) {
+      AURORA_MTP_PACKET  Pkt;
+      BOOLEAN            Ready = FALSE;
+      if (AuroraMtpStreamPushByte (&Ctx->Stream, Copy->InitStream[Idx], &Pkt, &Ready) && Ready) {
+        HandleDecodedPacket (Ctx, &Pkt, 0u, NULL);
+        AuroraMtpStreamConsume (&Ctx->Stream);
+      }
+    }
+    AuroraMtpStreamConsume (&Ctx->Stream);
+
+    if (Ctx->Stm.Present && (Copy->Flags & AURORA_MTP_HANDOFF_FLAG_STM_READY) != 0u) {
+      Ctx->Stm.Enabled = TRUE;
+      Ctx->Stm.Ready   = TRUE;
+    }
+    if (Ctx->Keyboard.Present && (Copy->Flags & AURORA_MTP_HANDOFF_FLAG_KB_READY) != 0u) {
+      Ctx->Keyboard.Enabled = TRUE;
+      Ctx->Keyboard.Ready   = TRUE;
+    }
+    if (Ctx->MultiTouch.Present && (Copy->Flags & AURORA_MTP_HANDOFF_FLAG_MT_READY) != 0u) {
+      Ctx->MultiTouch.Enabled = TRUE;
+      Ctx->MultiTouch.Ready   = TRUE;
+    }
+
+    Adopted = (Ctx->Stm.Present || Ctx->Keyboard.Present || Ctx->MultiTouch.Present);
+    if (Adopted) {
+      DEBUG ((
+        DEBUG_ERROR,
+        "[AURORA MTP] Adopted preboot 'MTPH' handoff (flags=0x%x initBytes=%u stm=%u kb=%u mt=%u)\r\n",
+        Copy->Flags,
+        Copy->InitStreamLen,
+        Ctx->Stm.Ready ? 1u : 0u,
+        Ctx->Keyboard.Ready ? 1u : 0u,
+        Ctx->MultiTouch.Ready ? 1u : 0u
+        ));
+    }
+  }
+
+  FreePool (Copy);
+  return Adopted;
+}
+
 BOOLEAN
 AuroraMtpHwInit (
   OUT AURORA_MTP_CONTEXT  *Ctx
@@ -2108,6 +2202,9 @@ AuroraMtpHwInit (
   Ctx->StagingDva  = PcdGet64 (PcdAppleMtpStagingDva);
   Ctx->StagingSize = PcdGet32 (PcdAppleMtpStagingSize);
 
+  // Suspend AppleMtpHidDxe (if active) before taking exclusive DockChannel ownership
+  MtpConsoleControlSuspend ();
+
   // Mask channel-1 IRQ while UEFI polls DockChannel directly
   {
     UINT32  Mask = MmioRead32 ((UINTN)(Ctx->IrqBase + AURORA_DC_IRQ_MASK));
@@ -2125,24 +2222,27 @@ AuroraMtpHwInit (
     MmioRead32 ((UINTN)(Ctx->DataBase + AURORA_DC_DATA_RX_COUNT))
     ));
 
-  // Step 1: Drain initial INIT (0xF0) packets emitted by prebooted MTP RTKit
-  StartMs      = UefiNowMs ();
-  LastPacketMs = StartMs;
-  LastCount    = 0;
-  while ((UefiNowMs () - StartMs) < 900u) {
-    MtpDrainRx (Ctx, UefiNowMs (), NULL);
-    if (Ctx->PacketsRx != LastCount) {
-      LastCount    = Ctx->PacketsRx;
-      LastPacketMs = UefiNowMs ();
+  // Step 1: Adopt existing 'MTPH' handoff (published by AppleMtpHidDxe) or drain
+  // initial 0xF0 INIT packets emitted by prebooted MTP RTKit.
+  if (!MtpTryAdoptPrebootHandoff (Ctx)) {
+    StartMs      = UefiNowMs ();
+    LastPacketMs = StartMs;
+    LastCount    = 0;
+    while ((UefiNowMs () - StartMs) < 900u) {
+      MtpDrainRx (Ctx, UefiNowMs (), NULL);
+      if (Ctx->PacketsRx != LastCount) {
+        LastCount    = Ctx->PacketsRx;
+        LastPacketMs = UefiNowMs ();
+      }
+      if (Ctx->Stm.InitComplete && Ctx->Keyboard.InitComplete && Ctx->MultiTouch.InitComplete) {
+        break;
+      }
+      if ((Ctx->Stm.InitComplete || Ctx->Keyboard.InitComplete) &&
+          (UefiNowMs () - LastPacketMs) >= 250u) {
+        break;
+      }
+      MicroSecondDelay (2000);
     }
-    if (Ctx->Stm.InitComplete && Ctx->Keyboard.InitComplete && Ctx->MultiTouch.InitComplete) {
-      break;
-    }
-    if ((Ctx->Stm.InitComplete || Ctx->Keyboard.InitComplete) &&
-        (UefiNowMs () - LastPacketMs) >= 250u) {
-      break;
-    }
-    MicroSecondDelay (2000);
   }
 
   if (!Ctx->Stm.Present && !Ctx->Keyboard.Present && !Ctx->MultiTouch.Present) {
@@ -2154,7 +2254,7 @@ AuroraMtpHwInit (
   Ctx->Available = TRUE;
 
   // Step 2: Enable STM first (required ordering barrier on Apple MTP firmware)
-  if (Ctx->Stm.Present) {
+  if (Ctx->Stm.Present && !Ctx->Stm.Ready) {
     if (MtpSendEnableInterface (Ctx, Ctx->Stm.Interface)) {
       Ctx->Stm.Enabled = TRUE;
       StartMs = UefiNowMs ();
@@ -2170,7 +2270,7 @@ AuroraMtpHwInit (
   }
 
   // Step 3: Enable built-in Keyboard (requires ZERO firmware!)
-  if (Ctx->Keyboard.Present) {
+  if (Ctx->Keyboard.Present && !Ctx->Keyboard.Ready) {
     if (MtpSendEnableInterface (Ctx, Ctx->Keyboard.Interface)) {
       Ctx->Keyboard.Enabled = TRUE;
       Ctx->Keyboard.Ready   = TRUE;
@@ -2181,7 +2281,7 @@ AuroraMtpHwInit (
   }
 
   // Step 4: Load tpmtfw.bin (ESP or Windows NTFS) & bootstrap MultiTouch Trackpad!
-  if (Ctx->MultiTouch.Present && Ctx->StagingVa != 0ULL && Ctx->StagingSize >= 0x10000u) {
+  if (Ctx->MultiTouch.Present && !Ctx->MultiTouch.Ready && Ctx->StagingVa != 0ULL && Ctx->StagingSize >= 0x10000u) {
     UINT8  *FwContainer = AllocatePool (AURORA_MTP_FW_MAX_CONTAINER);
     UINTN  FwLen        = 0;
 
@@ -2355,6 +2455,17 @@ AuroraMtpHwPublishHandoff (
 }
 
 VOID
+AuroraMtpHwYieldToConIn (
+  IN OUT AURORA_MTP_CONTEXT  *Ctx
+  )
+{
+  AuroraMtpHwPublishHandoff (Ctx);
+  if (Ctx != NULL && !Ctx->UseCarrierMailbox) {
+    MtpConsoleControlResume ();
+  }
+}
+
+VOID
 AuroraMtpHwResume (
   IN OUT AURORA_MTP_CONTEXT  *Ctx
   )
@@ -2364,6 +2475,17 @@ AuroraMtpHwResume (
   }
   if (Ctx->UseCarrierMailbox && Ctx->MailboxBase != 0ULL) {
     MmioWrite32 ((UINTN)(Ctx->MailboxBase + AURORA_M6IN_REG_CTRL), AURORA_M6IN_CTRL_ENABLE | AURORA_M6IN_CTRL_RESET);
+    return;
+  }
+
+  // Re-acquire exclusive DockChannel ownership from AppleMtpHidDxe.
+  MtpConsoleControlSuspend ();
+  AuroraMtpStreamConsume (&Ctx->Stream);
+  if (Ctx->IrqBase != 0ULL && Ctx->CfgBase != 0ULL) {
+    UINT32  Mask = MmioRead32 ((UINTN)(Ctx->IrqBase + AURORA_DC_IRQ_MASK));
+    MmioWrite32 ((UINTN)(Ctx->IrqBase + AURORA_DC_IRQ_MASK), Mask & ~0x0Cu);
+    MmioWrite32 ((UINTN)(Ctx->IrqBase + AURORA_DC_IRQ_FLAG), 0x0Cu);
+    MmioWrite32 ((UINTN)(Ctx->CfgBase + AURORA_DC_CFG_RX_THRESH), 1u);
   }
 }
 
