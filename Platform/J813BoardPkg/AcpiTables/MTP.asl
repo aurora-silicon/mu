@@ -55,7 +55,13 @@
   SPDX-License-Identifier: MIT
 **/
 
-DefinitionBlock ("MTP.aml", "SSDT", 0x02, "Apple", "J813MTP", 0x00000001)
+// Board parameters. The defaults are J813's; see DSDT.asl.
+#ifndef T8142_MTP_OEM_TABLE_ID
+#define T8142_MTP_OEM_TABLE_ID    "J813MTP"
+#define T8142_MTP_FIRMWARE_NAME   "apple/tpmtfw-j813.bin"
+#endif
+
+DefinitionBlock ("MTP.aml", "SSDT", 0x02, "Apple", T8142_MTP_OEM_TABLE_ID, 0x00000001)
 {
     Scope (\_SB)
     {
@@ -211,7 +217,7 @@ DefinitionBlock ("MTP.aml", "SSDT", 0x02, "Apple", "J813MTP", 0x00000001)
                     Package () { "ntasp,mtp-dart-fault-gsiv", 1275 },
                     Package () { "ntasp,mtp-afe-reset-gpio", 28 },
                     Package () { "ntasp,mtp-stm-reset-gpio", 29 },
-                    Package () { "ntasp,mtp-firmware-name", "apple/tpmtfw-j813.bin" },
+                    Package () { "ntasp,mtp-firmware-name", T8142_MTP_FIRMWARE_NAME },
                     Package () { "ntasp,mtp-fw-staging-dva", 0x0000000001800000 },
                     Package () { "ntasp,mtp-fw-staging-phys", 0x0000010020000000 },
                     Package () { "ntasp,mtp-fw-staging-size", 0x100000 },

@@ -64,6 +64,21 @@
 //
 #define T8142_PMU_IRQ_UNKNOWN 23
 
+//
+// Whether Windows may start E-core 0. A platform whose hypervisor leaves cpu0
+// parked builds with -DT8142_CPU0_ENABLED=0, for this file and for the board
+// DSDT (CPU0._STA): the two must agree. See the E-core 0 note below.
+//
+#ifndef T8142_CPU0_ENABLED
+#define T8142_CPU0_ENABLED 1
+#endif
+
+#if T8142_CPU0_ENABLED
+#define T8142_CPU0_GICC_FLAGS EFI_ACPI_6_3_GIC_ENABLED
+#else
+#define T8142_CPU0_GICC_FLAGS 0
+#endif
+
 #pragma pack (1)
 
 typedef struct {
@@ -153,7 +168,7 @@ MULTIPLE_APIC_DESCRIPTION_TABLE Madt = {
     // with this flag set -- Windows must be booted from an installed image.
     //
     EFI_ACPI_6_3_GICC_STRUCTURE_INIT( // E-core 0
-        0, 0, GET_MPIDR(0, 0, 0, 0), EFI_ACPI_6_3_GIC_ENABLED, T8142_PMU_IRQ_UNKNOWN, 0,
+        0, 0, GET_MPIDR(0, 0, 0, 0), T8142_CPU0_GICC_FLAGS, T8142_PMU_IRQ_UNKNOWN, 0,
         0, 0, 25, 0 /* GicRBase */, T8142_J813_E_EFFICIENCY_CLASS, 0),
     EFI_ACPI_6_3_GICC_STRUCTURE_INIT( // E-core 1
         1, 1, GET_MPIDR(0, 0, 0, 1), EFI_ACPI_6_3_GIC_ENABLED, T8142_PMU_IRQ_UNKNOWN, 0,
