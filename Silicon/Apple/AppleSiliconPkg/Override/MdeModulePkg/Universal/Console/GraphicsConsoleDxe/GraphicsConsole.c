@@ -881,6 +881,9 @@ GraphicsConsoleConOutOutputString (
   UINTN                          Index;
   INT32                          OriginAttribute;
   EFI_TPL                        OldTpl;
+  UINT32                         GlyphScale;
+  UINTN                          CellWidth;
+  UINTN                          CellHeight;
 
   if (This->Mode->Mode == -1) {
     //
@@ -896,10 +899,6 @@ GraphicsConsoleConOutOutputString (
   // Current mode
   //
   Mode           = This->Mode->Mode;
-  UINT32                        GlyphScale;
-  UINTN                         CellWidth;
-  UINTN                         CellHeight;
-
   Private        = GRAPHICS_CONSOLE_CON_OUT_DEV_FROM_THIS (This);
   GraphicsOutput = Private->GraphicsOutput;
 
