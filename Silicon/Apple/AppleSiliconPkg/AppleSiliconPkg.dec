@@ -160,6 +160,15 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsbDisabledAcpiPolicy|FALSE|BOOLEAN|0x00004739
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleCpuFreqAcpiPolicy|FALSE|BOOLEAN|0x0000473A
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpAcpiPolicy|FALSE|BOOLEAN|0x0000473B
+  # USB2 PHY host-mode bring-up on ATC ports with a USB2 event block, for boards
+  # whose USB2 goes through an eUSB2 repeater (J514s). The defaults keep the
+  # behaviour of every other board.
+  #   Usb2HostVbusForce: the USB2PHY_SIG VBUS force bits to leave set (the
+  #     others in 0x0F are cleared); 0x0F forces all four, 0x03 only VBUSDET.
+  #   PowerOffUsb2WhenIdle: FALSE keeps GUSB2PHYCFG SUSPHY and ENBLSLPM clear,
+  #     so the host never parks or L1-sleeps the USB2 PHY.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsb2HostVbusForce|0x0F|UINT32|0x00004792
+  gAppleSiliconPkgTokenSpaceGuid.PcdApplePowerOffUsb2WhenIdle|TRUE|BOOLEAN|0x00004793
 
   # Exclusive J516c unified GPU+panel resource owner (AURA6031 / GPUF.asl):
   # build-time allow gate for /chosen/aura,windows-unified-display-v1 = 1.

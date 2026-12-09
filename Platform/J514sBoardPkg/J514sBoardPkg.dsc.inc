@@ -26,6 +26,13 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsFat32DataWriteVolumeLabel|"WINESP"
 
   #
+  # USB2 on the Type-C ports goes through eUSB2 repeaters: force only VBUSDET
+  # (0x03) in host mode, and keep the USB2 PHY out of suspend and L1.
+  #
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsb2HostVbusForce|0x03
+  gAppleSiliconPkgTokenSpaceGuid.PcdApplePowerOffUsb2WhenIdle|FALSE
+
+  #
   # 851 is /arm-io/ans interrupts[4] (< 1020, identity-mapped; no CSRT alias needed).
   #
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPublishedInterrupt|851
