@@ -37,9 +37,9 @@ that they claimed measurements and cited scripts (`tools/verify-j416s-av-adt.py`
 `j474s-adt.bin`) that never existed. Sharing one package keeps the addresses,
 which were always right, and drops the false claims about where they came from.
 
-A machine that turns out to differ stops sharing and gets its own package. That
-is what `MacBookProLate2025Pkg` already is for J704, whose DSDT genuinely
-differs from J813's.
+A machine that turns out to differ stops sharing and gets its own package, like
+`J815BoardPkg` next to `J813BoardPkg`. If only a few values differ, that package
+can include the other board's tables and set those values, like `J704BoardPkg`.
 
 ## What is not here
 

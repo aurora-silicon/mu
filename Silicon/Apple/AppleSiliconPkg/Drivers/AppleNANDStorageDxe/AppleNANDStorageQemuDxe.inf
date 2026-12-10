@@ -64,6 +64,8 @@
 [Pcd]
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPublishBlockIo    ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPreserveForOs     ## CONSUMES
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsAllowEspWrite     ## CONSUMES
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsKeepIbootSart     ## CONSUMES
 
 [Depex]
   TRUE

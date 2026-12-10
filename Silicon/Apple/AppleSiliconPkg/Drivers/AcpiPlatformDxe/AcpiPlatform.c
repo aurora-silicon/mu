@@ -441,9 +441,11 @@ AppleApplyUsbDisabledPolicy (
     AML_NODE_HANDLE  X0Node = NULL;
     AML_NODE_HANDLE  X1Node = NULL;
     AML_NODE_HANDLE  X2Node = NULL;
+    AML_NODE_HANDLE  X3Node = NULL;
     UINT64           X0En   = (!Disabled && (dt_get ("usb-drd0") != NULL)) ? 1 : 0;
     UINT64           X1En   = (!Disabled && (dt_get ("usb-drd1") != NULL)) ? 1 : 0;
     UINT64           X2En   = (!Disabled && (dt_get ("usb-drd2") != NULL)) ? 1 : 0;
+    UINT64           X3En   = (!Disabled && (dt_get ("usb-drd3") != NULL)) ? 1 : 0;
 
     if (!EFI_ERROR (AmlFindNode (Root, "\\_SB.X0EN", &X0Node)) && (X0Node != NULL)) {
       Status = AmlNameOpUpdateInteger ((AML_OBJECT_NODE_HANDLE)X0Node, X0En);
@@ -463,6 +465,12 @@ AppleApplyUsbDisabledPolicy (
         goto Done;
       }
     }
+    if (!EFI_ERROR (AmlFindNode (Root, "\\_SB.X3EN", &X3Node)) && (X3Node != NULL)) {
+      Status = AmlNameOpUpdateInteger ((AML_OBJECT_NODE_HANDLE)X3Node, X3En);
+      if (EFI_ERROR (Status)) {
+        goto Done;
+      }
+    }
     Status = AmlSerializeDefinitionBlock (Root, &Updated);
     if (!EFI_ERROR (Status)) {
       gBS->FreePool (*Table);
@@ -470,8 +478,8 @@ AppleApplyUsbDisabledPolicy (
       Updated = NULL;
       DEBUG ((
         DEBUG_INIT | DEBUG_INFO,
-        "Aura USB: policy applied (AUSD=%u X0EN=%llu X1EN=%llu X2EN=%llu)\n",
-        Disabled, X0En, X1En, X2En
+        "Aura USB: policy applied (AUSD=%u X0EN=%llu X1EN=%llu X2EN=%llu X3EN=%llu)\n",
+        Disabled, X0En, X1En, X2En, X3En
         ));
     }
   }

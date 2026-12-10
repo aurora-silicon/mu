@@ -9,6 +9,7 @@
   PLATFORM_NAME                  = MacBookAir2026
   DEFINE NTASI_SOC_HAS_PCIE      = 1
   DEFINE T8142_BOARD_PKG         = J813BoardPkg
+  DEFINE T8142_FAMILY_DSC_INC    = MacBookAirFamilyPkg/MacBookAirFamily.dsc.inc
 
   PLATFORM_GUID                  = 35B1C834-FE1C-4656-BBDB-E5C6B6B3D48B
   PLATFORM_VERSION               = 1.0
@@ -44,7 +45,7 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber|"Mac17,3"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku|"MacBook Air (Mac17,3)"
 
-!include MacBookAirFamilyPkg/T8142MacBookAir.dsc.inc
+!include T8142FamilyPkg/T8142MacBook.dsc.inc
 
 [PcdsFixedAtBuild.common]
   # Deliberately after the !includes so machine console scaling wins over family defaults.

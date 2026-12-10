@@ -18,13 +18,35 @@
  **/
 #include <IndustryStandard/Acpi65.h>
 
- DefinitionBlock("DSDT.aml", "DSDT", 0x02, "Apple", "J813", 0x8142) {
+//
+// Board parameters. The defaults are J813's; a board with the same layout
+// defines its own values and includes this file (J704BoardPkg).
+//
+// XHC1 is the second published xHCI controller. T8142_XHC1_ENABLE names the
+// integer AcpiPlatformDxe sets from the ADT: XnEN follows usb-drdn.
+//
+#ifndef T8142_DSDT_OEM_TABLE_ID
+#define T8142_DSDT_OEM_TABLE_ID  "J813"
+#endif
+#ifndef T8142_XHC1_ENABLE
+#define T8142_XHC1_ENABLE        X1EN
+#define T8142_XHC1_BASE          0x40A280000
+#define T8142_XHC1_LIMIT         0x40A2917FF
+#define T8142_XHC1_GSIV          994
+#endif
+// Must agree with MADT_Static.aslc, which takes the same define.
+#ifndef T8142_CPU0_ENABLED
+#define T8142_CPU0_ENABLED       1
+#endif
+
+ DefinitionBlock("DSDT.aml", "DSDT", 0x02, "Apple", T8142_DSDT_OEM_TABLE_ID, 0x8142) {
     Scope(\_SB) {
         // AcpiPlatformDxe sets AUSD for Aura's explicit no-USB policy, and sets
-        // X0EN/X1EN from live guest ADT presence (proxy port stays hidden).
+        // X0EN and T8142_XHC1_ENABLE from live guest ADT presence (proxy port
+        // stays hidden).
         Name (AUSD, Zero)
         Name (X0EN, One)
-        Name (X1EN, Zero)
+        Name (T8142_XHC1_ENABLE, Zero)
         //
         // Cluster low power states. On T8101/T8103, there are only 2 clusters, the P and E core clusters,
         // so should be easier to track
@@ -183,9 +205,11 @@
             }
         }
 
-        // XHC1 -- Left-rear Type-C port (usb-drd1, 0x40A280000, GSIV 994 -> AIC 1574).
-        // Enabled by AcpiPlatformDxe only when usb-drd1 survives in the guest ADT
-        // (i.e. when Aura's debug proxy is not using ATC1).
+        // XHC1 -- the second published controller. On J813 it is the left-rear Type-C
+        // port (usb-drd1, 0x40A280000, GSIV 994 -> AIC 1574); a board that includes
+        // this file sets T8142_XHC1_* to its own. Enabled by AcpiPlatformDxe only when
+        // that controller survives in the guest ADT (i.e. when Aura's debug proxy is
+        // not using its port).
         Device (XHC1) {
             Name (_HID, "PNP0D15")
             Name (_UID, One)
@@ -201,13 +225,13 @@
                         NonCacheable,         // Cacheable
                         ReadWrite,            // ReadAndWrite
                         0,                    // AddressGranularity - GRA
-                        0x40A280000,          // AddressMinimum - MIN
-                        0x40A2917FF,          // AddressMaximum - MAX
+                        T8142_XHC1_BASE,      // AddressMinimum - MIN
+                        T8142_XHC1_LIMIT,     // AddressMaximum - MAX
                         0,                    // AddressTranslation - TRA
                         0x11800               // RangeLength - LEN
                         )
                     Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) {
-                        994
+                        T8142_XHC1_GSIV
                     }
                 })
                 Return (RBUF)
@@ -217,7 +241,7 @@
                 If (AUSD) {
                     Return (Zero)
                 }
-                If (LNot (X1EN)) {
+                If (LNot (T8142_XHC1_ENABLE)) {
                     Return (Zero)
                 }
                 Return (0xF)
@@ -343,7 +367,11 @@
                         Return (PLPI)
                     }
                     Method (_STA) {
+#if T8142_CPU0_ENABLED
                         Return (0xF)
+#else
+                        Return (Zero)
+#endif
                     }
                 }
                 Device(CPU1) {

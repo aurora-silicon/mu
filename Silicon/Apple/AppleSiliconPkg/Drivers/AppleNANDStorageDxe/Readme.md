@@ -35,7 +35,11 @@ when Mu starts. Mu must choose its RTKit path from that observed state:
   coprocessor running and preserves all shared buffers and SART grants. The
   Windows AppleNvme driver then takes its warm `WAKE` path and programs wholly
   new queues. If the bounded controller shutdown fails, reserved queue memory
-  keeps the still-live DMA master from targeting pages Windows can reclaim.
+  keeps the still-live DMA master from targeting pages Windows can reclaim;
+- a build without that live handoff stops the coprocessor and closes every SART
+  entry. With `PcdAppleAnsKeepIbootSart`, iBoot's entries stay armed for an OS
+  driver that restarts the coprocessor cold, but only if every range they name
+  is outside the UEFI memory map or was free RAM that Mu reserved.
 
 The `internal-storage` J414s build build is the only build that enables
 DXE bring-up, read-only Block I/O, and live OS handoff together. Other builds

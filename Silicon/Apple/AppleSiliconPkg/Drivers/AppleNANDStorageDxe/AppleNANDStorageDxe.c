@@ -835,12 +835,19 @@ AnsGetMemoryMapSnapshot (
   and queue buffers already use EfiReservedMemoryType; this closes the same
   ownership gap for buffers allocated before Mu began executing.
 
+  A cold handoff that keeps iBoot's entries armed (PcdAppleAnsKeepIbootSart)
+  has the same gap: the next cold start of the coprocessor regains DMA
+  permission to every range they name.  It depends on this function too, and
+  is stricter: persistent memory has an owner that keeps using it in the OS,
+  runtime services or ACPI NVS for example, so it fails closed as well.
+
   Ranges are rounded to the AArch64 reserved-memory granularity and merged.
   Conventional-RAM intersections are converted to EfiReservedMemoryType;
   persistent memory and addresses absent from the UEFI memory map are already
   unavailable to Windows and need no conversion.  Any intersection with a
   reclaimable non-conventional allocation fails closed: the EBS callback will
-  take the cold stop-and-revoke path instead of preserving a live DMA master.
+  take the cold stop-and-revoke path, which closes every entry, instead of
+  preserving a live DMA master or an inherited grant.
 **/
 STATIC EFI_STATUS
 AnsReserveInheritedSartMemory (
@@ -983,14 +990,16 @@ AnsReserveInheritedSartMemory (
       }
 
       CoveredBytes += IntersectionEnd - IntersectionBase;
-      if (AnsMemoryTypePersistsIntoOs ((EFI_MEMORY_TYPE)Descriptor->Type)) {
+      if (FixedPcdGetBool (PcdAppleAnsPreserveForOs) &&
+          AnsMemoryTypePersistsIntoOs ((EFI_MEMORY_TYPE)Descriptor->Type))
+      {
         continue;
       }
 
       if (Descriptor->Type != EfiConventionalMemory) {
         ANS_DEBUG ((
           DEBUG_ERROR,
-          "AppleANS: inherited SART range 0x%Lx..0x%Lx intersects reclaimable memory type %u at 0x%Lx..0x%Lx\n",
+          "AppleANS: inherited SART range 0x%Lx..0x%Lx intersects memory type %u, which cannot be reserved, at 0x%Lx..0x%Lx\n",
           (UINT64)Ranges[Index].Base,
           (UINT64)Ranges[Index].End,
           (UINT32)Descriptor->Type,
@@ -1030,7 +1039,7 @@ AnsReserveInheritedSartMemory (
   if (EFI_ERROR (Status)) {
     ANS_DEBUG ((
       DEBUG_ERROR,
-      "AppleANS: inherited SART memory reservation failed at range %Lu/%Lu (%r); live RTKit handoff is DISABLED and EBS will stop ANS and revoke all grants\n",
+      "AppleANS: inherited SART memory reservation failed at range %Lu/%Lu (%r); EBS will stop ANS and revoke all grants\n",
       (UINT64)Index,
       (UINT64)RangeCount,
       Status
@@ -1095,7 +1104,7 @@ AnsReserveInheritedSartMemory (
 
     ANS_DEBUG ((
       DEBUG_INFO,
-      "AppleANS: inherited SART RAM RESERVED for live OS handoff: 0x%Lx..0x%Lx (%Lu pages)\n",
+      "AppleANS: inherited SART RAM RESERVED across the OS handoff: 0x%Lx..0x%Lx (%Lu pages)\n",
       (UINT64)Reservations[Index].Base,
       (UINT64)Reservations[Index].End,
       (UINT64)Pages
@@ -1111,6 +1120,74 @@ AnsReserveInheritedSartMemory (
   return EFI_SUCCESS;
 }
 #endif
+
+/**
+  Whether ExitBootServices may leave iBoot's SART entries armed for the OS.
+
+  The platform must ask for it, and AnsReserveInheritedSartMemory() must have
+  succeeded: every range those entries name is then outside the UEFI memory
+  map or reserved by that function.  A build that hands over a live
+  coprocessor has its own path and ignores the request.
+**/
+STATIC BOOLEAN
+AnsMayKeepIbootSart (
+  IN CONST APPLE_ANS_DEVICE  *Device
+  )
+{
+  return FixedPcdGetBool (PcdAppleAnsKeepIbootSart) &&
+         !FixedPcdGetBool (PcdAppleAnsPreserveForOs) &&
+         Device->InheritedSartMemoryReserved;
+}
+
+/**
+  Close the SART window for the OS, and read back what was closed.
+
+  Closes every entry, or every entry except iBoot's when AnsMayKeepIbootSart()
+  allows it.  If one of the other entries still reads back armed, iBoot's are
+  closed as well.  Only call this once the coprocessor is confirmed halted.
+
+  @param[out] StillArmed  Entries that should be closed and still read back
+                          armed.
+  @param[out] IbootKept   TRUE when iBoot's entries were left armed.
+
+  @return NTASI_SART_RUNTIME_OK when StillArmed is 0.
+**/
+STATIC int
+AnsCloseSartForOs (
+  IN OUT APPLE_ANS_DEVICE  *Device,
+  OUT    unsigned int      *StillArmed,
+  OUT    BOOLEAN           *IbootKept
+  )
+{
+  unsigned int  Entry;
+  uint8_t       Flags;
+  uint64_t      Paddr;
+  uint64_t      Size;
+
+  *StillArmed = 0;
+  *IbootKept  = FALSE;
+  if (AnsMayKeepIbootSart (Device)) {
+    ntasi_sart_runtime_clear_owned (&Device->Sart);
+    for (Entry = 0; Entry < NTASI_SART_MAX_ENTRIES; Entry++) {
+      if ((Device->Sart.protected_entries & (1u << Entry)) != 0) {
+        continue;
+      }
+
+      if ((ntasi_sart_runtime_read (&Device->Sart, Entry, &Flags, &Paddr, &Size) !=
+           NTASI_SART_RUNTIME_OK) || (Flags != 0))
+      {
+        (*StillArmed)++;
+      }
+    }
+
+    if (*StillArmed == 0) {
+      *IbootKept = TRUE;
+      return NTASI_SART_RUNTIME_OK;
+    }
+  }
+
+  return ntasi_sart_runtime_close_all (&Device->Sart, StillArmed);
+}
 
 //
 // RTKit shared-buffer allocator.
@@ -1546,6 +1623,14 @@ AnsScanEspWriteRanges (
   UINTN                       Index;
 
   Device->EspWriteRangeCount = 0;
+  if (!FixedPcdGetBool (PcdAppleAnsAllowEspWrite)) {
+    //
+    // No range recorded: AnsWriteBlocks refuses every LBA and the media is
+    // published ReadOnly.
+    //
+    return;
+  }
+
   BlockSize  = Device->BlockDevice.media.block_size;
   BlockCount = Device->BlockDevice.media.block_count;
   if ((BlockSize < 512u) || (BlockSize > 16384u) || (BlockCount < 4ULL)) {
@@ -2593,6 +2678,15 @@ AnsExitBootServices (
     // it is loaded in every build that carries ANS, whether or not this
     // driver ever booted the IOP.
     //
+    // THE ONE EXCEPTION is PcdAppleAnsKeepIbootSart, for an OS driver that
+    // resets ANS and sets CPU_CONTROL.RUN. On J704 one iBoot entry covers the
+    // DRAM the ANS firmware runs from; with it closed, that driver never sees
+    // the core run or say HELLO. iBoot's entries are kept only when
+    // AnsReserveInheritedSartMemory() showed that nothing in the OS uses any
+    // range they name, so the hazard above does not arise. Otherwise the whole
+    // window is closed, as everywhere else: no internal disk in the OS is
+    // better than a DMA grant over its memory.
+    //
     // Safe here and nowhere earlier: the coprocessor's run bit is confirmed
     // clear on this path, so no grant is being revoked out from under a live
     // DMA. close_all() reads every entry back, so "SART is shut" is a
@@ -2600,9 +2694,9 @@ AnsExitBootServices (
     //
     unsigned int  StillArmed;
     int           CloseResult;
+    BOOLEAN       IbootKept;
 
-    StillArmed  = 0;
-    CloseResult = ntasi_sart_runtime_close_all (&Device->Sart, &StillArmed);
+    CloseResult = AnsCloseSartForOs (Device, &StillArmed, &IbootKept);
     if (CloseResult != NTASI_SART_RUNTIME_OK) {
       ANS_DEBUG ((
         DEBUG_ERROR,
@@ -2612,6 +2706,13 @@ AnsExitBootServices (
         (UINT64)StillArmed,
         (UINT64)NTASI_SART_MAX_ENTRIES,
         CloseResult
+        ));
+    } else if (IbootKept) {
+      ANS_DEBUG ((
+        DEBUG_INFO,
+        "AppleANS: handoff complete; coprocessor halted, Mu's SART entries "
+        "cleared and verified closed, iBoot's kept armed over memory the OS "
+        "cannot reclaim, shared buffers left reserved for the OS\n"
         ));
     } else {
       ANS_DEBUG ((
@@ -3366,14 +3467,19 @@ AppleNANDStorageDxeInitialize (
   // Snapshot the filter as iBoot left it, before this driver adds anything.
   DumpSartState (Device, "as-inherited-from-iBoot");
 
-  if (FixedPcdGetBool (PcdAppleAnsPreserveForOs)) {
+  if (FixedPcdGetBool (PcdAppleAnsPreserveForOs) ||
+      FixedPcdGetBool (PcdAppleAnsKeepIbootSart))
+  {
     Stage  = "reserve-inherited-sart-memory";
     Status = AnsReserveInheritedSartMemory (Device);
     Device->InheritedSartMemoryReserved = EFI_ERROR (Status) ? FALSE : TRUE;
     if (EFI_ERROR (Status)) {
       ANS_DEBUG ((
         DEBUG_ERROR,
-        "AppleANS: live OS ownership handoff is unavailable because inherited SART memory could not be made non-reclaimable; Mu may still use ANS, but ExitBootServices will take the bounded cold stop/revoke path\n"
+        "AppleANS: %a because inherited SART memory could not be made non-reclaimable; Mu may still use ANS, but ExitBootServices will take the bounded cold stop/revoke path\n",
+        FixedPcdGetBool (PcdAppleAnsPreserveForOs) ?
+        "live OS ownership handoff is unavailable" :
+        "iBoot's SART entries will not be kept for the OS"
         ));
     }
   }
@@ -3452,6 +3558,7 @@ AppleNANDStorageDxeInitialize (
     // and READS BACK every entry including iBoot's -- clear_owned() would only
     // revoke grants this driver made and would leave all five armed. The PMGR
     // reset after it is already gated on the run bit being confirmed low.
+    // PcdAppleAnsKeepIbootSart is the exception: see AnsCloseSartForOs().
     //
     // Registering the event is therefore the entire fix. The ASC transport is
     // initialised here only so the callback has a handle to stop the CPU
@@ -3493,7 +3600,8 @@ AppleNANDStorageDxeInitialize (
         ANS_DEBUG ((
           DEBUG_WARN,
           "AppleANS: ExitBootServices quiesce ARMED -- the coprocessor run bit will be cleared and "
-          "every SART entry closed and verified before Windows starts.\n"
+          "every SART entry%a closed and verified before Windows starts.\n",
+          AnsMayKeepIbootSart (Device) ? " except iBoot's" : ""
           ));
         NtasiDumpReservedMemoryMap ("AppleANS");
         mAns = Device;

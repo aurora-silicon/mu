@@ -1,9 +1,9 @@
 #
-# Shared T8142 MacBook Air (M5, 2026: J813 13-inch / J815 15-inch) DSC include.
+# Shared T8142 MacBook (M5: J704 / J813 / J815) DSC include.
 #
 # Machine DSCs set their platform identity ([Defines], T8142_SYSTEM_MEMORY_SIZE,
-# SMBIOS model strings, board package include, and any machine-specific options)
-# and include this file.
+# SMBIOS model strings, T8142_BOARD_PKG, T8142_FAMILY_DSC_INC, and any
+# machine-specific options) and include this file.
 #
 # Copyright (c) 2026 Aurora Silicon
 # SPDX-License-Identifier: BSD-2-Clause-Patent
@@ -42,7 +42,7 @@
   $(T8142_BOARD_PKG)/AcpiTables/DeviceAcpiTables.inf
 
 !include $(T8142_BOARD_PKG)/$(T8142_BOARD_PKG).dsc.inc
-!include MacBookAirFamilyPkg/MacBookAirFamily.dsc.inc
+!include $(T8142_FAMILY_DSC_INC)
 !include T8142FamilyPkg/T8142FamilyPkg.dsc.inc
 !include AppleSiliconPkg/AppleSiliconPkg.dsc.inc
 !include AppleSiliconPkg/FrontpageDsc.inc

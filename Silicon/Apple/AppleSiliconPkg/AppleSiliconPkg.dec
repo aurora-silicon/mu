@@ -97,6 +97,18 @@
   # AppleNvme can take its explicit warm-adoption path. Only internal-storage
   # boot builds may enable this together with DXE bring-up and Block I/O.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPreserveForOs|FALSE|BOOLEAN|0x00004722
+  # TRUE lets the published Block I/O write inside partitions of GPT type EFI
+  # System Partition; every other LBA is always write-protected. FALSE makes
+  # the Block I/O read-only for the whole internal disk.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsAllowEspWrite|TRUE|BOOLEAN|0x0000473C
+  # FALSE closes every SART entry at ExitBootServices, iBoot's included. TRUE
+  # closes only the grants Mu added and leaves iBoot's armed, for an OS driver
+  # that restarts the ANS firmware cold: on J704 that firmware runs from DRAM
+  # behind an iBoot SART entry. Every range iBoot granted must be outside the
+  # UEFI memory map, or free RAM that Mu then reserves. If a range is over
+  # memory in use, runtime services and ACPI NVS included, Mu closes every
+  # entry as with FALSE. Ignored when PcdAppleAnsPreserveForOs is TRUE.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsKeepIbootSart|FALSE|BOOLEAN|0x0000473D
   # Exact four-byte PMGR power-state registers, exported to NTAS2003's ACPI
   # _CRS. RETRACTED 2026-07-30: earlier comments here and on Mu's own ANS
   # bring-up code claimed touching ANS/SART/mailbox MMIO before this PMGR
