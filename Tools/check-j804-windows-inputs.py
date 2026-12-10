@@ -29,7 +29,9 @@ ROOT = Path(__file__).resolve().parents[1]
 OVERRIDE = 'Silicon/Apple/AppleSiliconPkg/Override'
 MODULES = {
     'ArmPkg/Library/ArmExceptionLib':
-        '8c8d3d41ad8f69c30aef6d7d0403a8de3b6c300baf93bdc04983dd9b9fb7dd22',
+        # Synced after mu#23 (847a3b5) dropped DEBUG prints in ArmExceptionLib.c;
+        # matches Tools/check-j813-exception-base.py updated in mu#46 (52f4bf4).
+        '2b96c4b8d47d74bbcb91460f86484e23547fcf8266d1ffe4e600bd055d1195f2',
     'ArmPkg/Drivers/CpuDxe':
         'd7725ebe2a65d0ba567e03301945794c91353f415dfa4b0c9302742c022efb8e',
     'EmbeddedPkg/Library/PrePiLib':
