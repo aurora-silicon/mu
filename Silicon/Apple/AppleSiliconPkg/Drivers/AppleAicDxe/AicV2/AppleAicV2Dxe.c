@@ -18,8 +18,11 @@
 #include "AppleAicDxe.h"
 #include <Library/AppleSysRegs.h>
 #include <Library/ArmGenericTimerCounterLib.h>
+#include <Library/ArmHvcLib.h>
+#include <Library/BaseMemoryLib.h>
 #include <Library/AppleDTLib.h>
 #include <Library/PcdLib.h>
+#include <AuroraNv2Ctl.h>
 
 #define APPLE_FAST_IPI_STATUS_PENDING BIT(0)
 #define AIC_TIMER_REFLECT_CALL_MAGIC 0x4e54414943ULL /* "NTAIC" */
@@ -87,6 +90,28 @@ AppleAicV2TimerReflectionActive (
     }
 
     return Active;
+}
+
+STATIC
+BOOLEAN
+AppleAicV2UnderAuraEl2 (
+    VOID
+    )
+{
+    UINT64        CurrentEl;
+    ARM_HVC_ARGS  Call;
+
+    __asm__ __volatile__ ("mrs %0, CurrentEL" : "=r" (CurrentEl));
+    if (((CurrentEl >> 2) & 3) == 1) {
+        return TRUE;
+    }
+
+    ZeroMem (&Call, sizeof (Call));
+    Call.Arg0 = AURORA_NV2_CTL_MAGIC;
+    Call.Arg1 = AURORA_NV2_CTL_OP_QUERY;
+    ArmCallHvc (&Call);
+    return (Call.Arg0 == AURORA_NV2_CTL_ACK) &&
+           ((Call.Arg1 & AURORA_NV2_CTL_CAP_ARMED) != 0ULL);
 }
 
 STATIC VOID
@@ -858,10 +883,11 @@ VOID EFIAPI AppleAicV2ExitBootServicesEvent(
     }
 
     //disable the AIC controller (AICv2/v3 CONFIG.ENABLE; on AICv1 under EL2 Aura,
-    //write 0 to virtual doorbell offset 0x14 so Aura observes ExitBootServices)
+    //including Virtual EL2 / SW-vEL2, write 0 to virtual doorbell offset 0x14 so
+    //Aura observes ExitBootServices and claims the emulated GICv3 for OS handoff)
     if (mAicVersion == APPLE_AIC_VERSION_2 || mAicVersion == APPLE_AIC_VERSION_3) {
         MmioAnd32(AicV2Base + AIC_V2_CONFIG, AicConfigValue);
-    } else if (mAicVersion == APPLE_AIC_VERSION_1 && AppleAicV2TimerReflectionActive()) {
+    } else if (mAicVersion == APPLE_AIC_VERSION_1 && AppleAicV2UnderAuraEl2()) {
         MmioWrite32(AicV2Base + AIC_V2_CONFIG, 0);
     }
 
