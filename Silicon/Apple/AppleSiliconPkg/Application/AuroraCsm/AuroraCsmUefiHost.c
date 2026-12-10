@@ -226,6 +226,7 @@ typedef struct {
 
   // Live presentation & serial telemetry
   UINT64                             TimerFreq;
+  BOOLEAN                            UseCntvct;
   UINT32                             LastPresentW;
   UINT32                             LastPresentH;
   UINT32                             PresentCount;
@@ -240,6 +241,19 @@ UefiNowNs (
   IN CONST UEFI_CSM_HOST_CTX  *H
   )
 {
+#if defined(__aarch64__) || defined(_M_ARM64)
+  // Prefer untrapped CNTVCT_EL0 when live so UefiNowNs (PM_TMR/HPET/PIT/RTC/WRMSR TSC)
+  // stays locked to the exact same virtual-counter epoch as inline JIT RDTSC even when
+  // Aura EL2 advances CNTVOFF_EL2 for stolen_time during HvXfer USB block streaming.
+  if (H != NULL && H->UseCntvct) {
+    UINT64  Vct = 0ULL;
+    __asm__ volatile ("mrs %0, cntvct_el0" : "=r"(Vct));
+    if (H->TimerFreq == 24000000ULL) {
+      return (Vct / 3ULL) * 125ULL + ((Vct % 3ULL) * 125ULL) / 3ULL;
+    }
+    return GetTimeInNanoSecond (Vct);
+  }
+#endif
   UINT64  Ticks = GetPerformanceCounter ();
   if (H != NULL && H->TimerFreq == 1000000000ULL) {
     return Ticks;
@@ -2441,6 +2455,17 @@ AuroraCsmEntryPoint (
     return EFI_OUT_OF_RESOURCES;
   }
   H->TimerFreq = GetPerformanceCounterProperties (NULL, NULL);
+#if defined(__aarch64__) || defined(_M_ARM64)
+  {
+    UINT64  V0 = 0ULL, V1 = 0ULL;
+    __asm__ volatile ("mrs %0, cntvct_el0" : "=r"(V0));
+    if (gBS != NULL) {
+      gBS->Stall (5);
+    }
+    __asm__ volatile ("mrs %0, cntvct_el0" : "=r"(V1));
+    H->UseCntvct = (V1 > V0);
+  }
+#endif
   UefiInitWallClockBase (H);
   H->NumVcpus = 1u;
 
