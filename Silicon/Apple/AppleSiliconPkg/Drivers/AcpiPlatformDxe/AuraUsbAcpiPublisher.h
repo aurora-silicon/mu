@@ -87,7 +87,7 @@ typedef struct {
   UINT32  GuestPortMask;
   UINT32  SectionCount;
   UINT32  Crc32;
-  UINT32  Reserved;
+  UINT32  ProxyUsb4PortMask; /* Subset of GuestPortMask where Aura owns USB2/DWC3 and guest owns USB4/CIO only */
   /* Followed by SectionCount AURA_USBC_HANDOFF_SECTION descriptors, then payload bytes. */
 } AURA_USBC_HANDOFF_HEADER;
 

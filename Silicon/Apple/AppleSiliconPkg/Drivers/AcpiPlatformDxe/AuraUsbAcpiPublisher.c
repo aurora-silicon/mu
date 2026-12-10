@@ -715,21 +715,23 @@ VOID
 BuilderFinalize (
   IN OUT HANDOFF_BUILDER            *B,
   IN     CONST AURA_USB_BOARD_DESC  *Board,
-  IN     UINT32                     GuestPortMask
+  IN     UINT32                     GuestPortMask,
+  IN     UINT32                     ProxyUsb4PortMask
   )
 {
   AURA_USBC_HANDOFF_HEADER  Hdr;
 
   ZeroMem (&Hdr, sizeof (Hdr));
-  Hdr.Magic         = AURA_USBC_HANDOFF_MAGIC;
-  Hdr.Version       = AURA_USBC_HANDOFF_VERSION;
-  Hdr.TotalSize     = B->Capacity;
-  Hdr.UsedBytes     = B->PayloadCursor;
-  Hdr.ChipId        = Board->ChipId;
-  Hdr.BoardId       = Board->BoardId;
-  Hdr.GuestPortMask = GuestPortMask;
-  Hdr.SectionCount  = B->SectionCount;
-  Hdr.Crc32         = 0;
+  Hdr.Magic             = AURA_USBC_HANDOFF_MAGIC;
+  Hdr.Version           = AURA_USBC_HANDOFF_VERSION;
+  Hdr.TotalSize         = B->Capacity;
+  Hdr.UsedBytes         = B->PayloadCursor;
+  Hdr.ChipId            = Board->ChipId;
+  Hdr.BoardId           = Board->BoardId;
+  Hdr.GuestPortMask     = GuestPortMask;
+  Hdr.SectionCount      = B->SectionCount;
+  Hdr.Crc32             = 0;
+  Hdr.ProxyUsb4PortMask = ProxyUsb4PortMask;
 
   CopyMem (B->Buffer, &Hdr, sizeof (Hdr));
   CopyMem (
@@ -1170,6 +1172,8 @@ AuraInstallUsbTables (
   UINT32                     BoardId = 0;
   CONST AURA_USB_BOARD_DESC  *Board;
   UINT32                     GuestMask = 0;
+  UINT32                     ProxyUsb4Mask = 0;
+  UINT32                     RequestedProxyUsb4Mask = 0;
   UINT32                     p;
   HANDOFF_BUILDER            TypecBuilder;
   HANDOFF_BUILDER            Usb4Builder;
@@ -1216,13 +1220,26 @@ AuraInstallUsbTables (
     }
   }
 
+  /* Optional same-port proxy USB2 + guest USB4/CIO mask published by Aura. */
+  Prop = dt_get_prop ("/chosen", "aura,proxy-usb4-port-mask", &Len);
+  if ((Prop != NULL) && (Len == sizeof (RequestedProxyUsb4Mask))) {
+    CopyMem (&RequestedProxyUsb4Mask, Prop, sizeof (RequestedProxyUsb4Mask));
+  }
+
   for (p = 0; p < Board->MaxPorts; p++) {
     CHAR8  DrdName[16];
     CHAR8  PhyName[16];
+    CHAR8  AcioName[16];
     AsciiSPrint (DrdName, sizeof (DrdName), "usb-drd%u", p);
     AsciiSPrint (PhyName, sizeof (PhyName), "atc-phy%u", p);
+    AsciiSPrint (AcioName, sizeof (AcioName), "acio%u", p);
     if ((dt_get (DrdName) != NULL) && (dt_get (PhyName) != NULL)) {
       GuestMask |= (1U << p);
+    } else if (((RequestedProxyUsb4Mask & (1U << p)) != 0) &&
+               (dt_get (PhyName) != NULL) && (dt_get (AcioName) != NULL))
+    {
+      GuestMask     |= (1U << p);
+      ProxyUsb4Mask |= (1U << p);
     }
   }
 
@@ -1262,10 +1279,12 @@ AuraInstallUsbTables (
       AUSPMA_RX_TOP_PMAFSM_RX_CTRL_EQ_CDRLOCK_ON_START, 0U
       );
 
-    /* 2. Extract live ADT usb-drd tunables. */
-    AsciiSPrint (NodeName, sizeof (NodeName), "usb-drd%u", p);
-    Node = dt_get (NodeName);
-    BuilderExtractFromNode (&TypecBuilder, Node, (UINT16)p, mDrdTunables, ARRAY_SIZE (mDrdTunables));
+    /* 2. Extract live ADT usb-drd tunables (skip on proxy-shared USB4-only ports). */
+    if ((ProxyUsb4Mask & (1U << p)) == 0) {
+      AsciiSPrint (NodeName, sizeof (NodeName), "usb-drd%u", p);
+      Node = dt_get (NodeName);
+      BuilderExtractFromNode (&TypecBuilder, Node, (UINT16)p, mDrdTunables, ARRAY_SIZE (mDrdTunables));
+    }
 
     /* 3. Extract live ADT acio + DROM + dart-acio + apciec + dart-apciec tunables. */
     AsciiSPrint (NodeName, sizeof (NodeName), "acio%u", p);
@@ -1327,13 +1346,14 @@ AuraInstallUsbTables (
     }
   }
 
-  BuilderFinalize (&TypecBuilder, Board, GuestMask);
-  BuilderFinalize (&Usb4Builder, Board, GuestMask);
+  BuilderFinalize (&TypecBuilder, Board, GuestMask, ProxyUsb4Mask);
+  BuilderFinalize (&Usb4Builder, Board, GuestMask, ProxyUsb4Mask);
 
   DEBUG ((
     DEBUG_INIT | DEBUG_INFO,
-    "Aura USB-C/USB4 handoff built (%a): TYPC=%u sections (%u B), USB4=%u sections (%u B)\n",
+    "Aura USB-C/USB4 handoff built (%a): guest=0x%x proxy_usb4=0x%x TYPC=%u sections (%u B), USB4=%u sections (%u B)\n",
     Board->BoardName,
+    GuestMask, ProxyUsb4Mask,
     TypecBuilder.SectionCount, TypecBuilder.PayloadCursor,
     Usb4Builder.SectionCount, Usb4Builder.PayloadCursor
     ));
