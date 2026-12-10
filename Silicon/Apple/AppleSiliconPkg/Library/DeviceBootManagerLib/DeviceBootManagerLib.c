@@ -1299,7 +1299,12 @@ DeviceBootManagerProcessBootCompletion (
   if ((Status == EFI_UNSUPPORTED) && (gST->ConOut != NULL) && (gST->ConOut->Mode != NULL) &&
       (gST->ConOut->Mode->MaxMode > 0))
   {
-    Status = gST->ConOut->SetMode (gST->ConOut, gST->ConOut->Mode->MaxMode - 1);
+    UINTN  TargetMode = (UINTN)(gST->ConOut->Mode->MaxMode - 1);
+    if ((UINTN)gST->ConOut->Mode->Mode == TargetMode) {
+      Status = EFI_SUCCESS;
+    } else {
+      Status = gST->ConOut->SetMode (gST->ConOut, TargetMode);
+    }
   }
   if (EFI_ERROR (Status) != FALSE) {
     DEBUG ((DEBUG_ERROR, "%a Unabled to set console mode - %r\n", __FUNCTION__, Status));
@@ -3021,10 +3026,11 @@ AuroraCheckBiosBootRequest (
     }
   }
 
-  // Brief 800ms window after ConIn connects so F2/F12/DEL/B (Setup) or C (CSM) can
-  // reliably enter even when BootTimeoutSec=0 or on a fresh config.
+  // Give a comfortable hotkey window after ConIn connects so F2/F12/DEL/B (Setup)
+  // or C (CSM) can reliably be pressed on a fresh config (4s) or when BootTimeoutSec=0 (2s).
+  // Pressing Enter or Space skips the wait immediately.
   if (TimeoutMs == 0) {
-    TimeoutMs = 800u;
+    TimeoutMs = HaveCfg ? 2000u : 4000u;
   }
 
   if (TimeoutMs > 0 && gST->ConIn != NULL) {
@@ -3075,6 +3081,11 @@ AuroraCheckBiosBootRequest (
       ElapsedMs += 50;
     }
     AuroraClearBootCornerBanner (&Banner);
+    // When CSM POST screen was rendered full-screen and cleared on timeout,
+    // restore the centered BGRT boot logo so Windows keeps it during boot.
+    if (!FastMode && ShowSplash && CsmEnabled) {
+      (VOID)DisplayBootGraphic (BG_SYSTEM_LOGO);
+    }
   }
 
   return FALSE;
