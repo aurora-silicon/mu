@@ -548,7 +548,7 @@ AuroraBiosConfigSetDefaults (
   Cfg->Magic              = AURORA_BIOS_CONFIG_MAGIC;
   Cfg->Version            = AURORA_BIOS_CONFIG_VERSION;
   Cfg->PerformanceProfile = AURORA_PROFILE_BALANCED;
-  Cfg->BootTimeoutSec     = 3u;
+  Cfg->BootTimeoutSec     = 4u;
   Cfg->FastBoot           = 0u;
   Cfg->BootSplashLogo     = 1u;
   Cfg->DefaultBootTarget  = AURORA_BOOT_TARGET_OS;
