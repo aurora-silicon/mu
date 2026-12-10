@@ -130,21 +130,11 @@
                     Prefetchable, ReadWrite, 0,
                     0x00000006a0000000, 0x00000006bfffffff, 0, 0x20000000)
             })
-            Name (_PRT, Package () {
-                Package () { 0x0000FFFF, 0, 0, 990 },
-                Package () { 0x0000FFFF, 1, 0, 991 },
-                Package () { 0x0000FFFF, 2, 0, 992 },
-                Package () { 0x0000FFFF, 3, 0, 993 }
-            })
-            Device (RP00) {
-                Name (_ADR, Zero)
-                Name (_PRT, Package () {
-                    Package () { 0x0000FFFF, 0, 0, 990 },
-                    Package () { 0x0000FFFF, 1, 0, 991 },
-                    Package () { 0x0000FFFF, 2, 0, 992 },
-                    Package () { 0x0000FFFF, 3, 0, 993 }
-                })
-            }
+            // T8103 apcie0 delivers PCIe device interrupts as hardware MSIs via
+            // PORT_MSIADDR 0xfffff000 -> AIC1 lines [704, 736) (32 vectors),
+            // registered by HalExtAppleInterruptController as a V2m MSI bank.
+            // Omit _PRT (matching J414s/J516c) so pci.sys never falls back to
+            // Active-Low legacy INTx lines that Apple AIC hardware cannot express.
             Method (_STA) { Return (0x0f) }
         }
 
