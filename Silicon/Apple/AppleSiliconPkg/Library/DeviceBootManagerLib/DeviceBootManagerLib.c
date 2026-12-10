@@ -1509,7 +1509,7 @@ AuroraLoadNvramBiosConfig (
                          &Sz,
                          &Tmp
                          )) &&
-      Sz == sizeof (Tmp) &&
+      ((Sz == sizeof (Tmp)) || AuroraBiosConfigMigrateV8InPlace (&Tmp, Sz, AuroraBdsCrc32)) &&
       Tmp.Magic == AURORA_BIOS_CONFIG_MAGIC &&
       Tmp.Version == AURORA_BIOS_CONFIG_VERSION &&
       Tmp.Crc32 == AuroraBdsCrc32 (&Tmp, OFFSET_OF (AURORA_BIOS_CONFIG, Crc32))) {
@@ -1604,7 +1604,7 @@ AuroraScanSimpleFsForBiosConfig (
     if (!EFI_ERROR (Root->Open (Root, &File, AURORA_BIOS_CONFIG_ESP_PATH, EFI_FILE_MODE_READ, 0)) && File != NULL) {
       ZeroMem (&Tmp, sizeof (Tmp));
       if (!EFI_ERROR (File->Read (File, &Sz, &Tmp)) &&
-          Sz == sizeof (Tmp) &&
+          ((Sz == sizeof (Tmp)) || AuroraBiosConfigMigrateV8InPlace (&Tmp, Sz, AuroraBdsCrc32)) &&
           Tmp.Magic == AURORA_BIOS_CONFIG_MAGIC &&
           Tmp.Version == AURORA_BIOS_CONFIG_VERSION &&
           Tmp.Crc32 == AuroraBdsCrc32 (&Tmp, OFFSET_OF (AURORA_BIOS_CONFIG, Crc32))) {
@@ -1668,7 +1668,7 @@ AuroraLoadBiosConfig (
                   &Tmp
                   );
   if (!EFI_ERROR (Status) &&
-      VarSize == sizeof (Tmp) &&
+      ((VarSize == sizeof (Tmp)) || AuroraBiosConfigMigrateV8InPlace (&Tmp, VarSize, AuroraBdsCrc32)) &&
       Tmp.Magic == AURORA_BIOS_CONFIG_MAGIC &&
       Tmp.Version == AURORA_BIOS_CONFIG_VERSION &&
       Tmp.Crc32 == AuroraBdsCrc32 (&Tmp, OFFSET_OF (AURORA_BIOS_CONFIG, Crc32))) {

@@ -192,7 +192,7 @@ LoadConfigFromEsp (
       ReadSize = sizeof (Tmp);
       ZeroMem (&Tmp, sizeof (Tmp));
       if (!EFI_ERROR (File->Read (File, &ReadSize, &Tmp)) &&
-          ReadSize == sizeof (Tmp) &&
+          ((ReadSize == sizeof (Tmp)) || AuroraBiosConfigMigrateV8InPlace (&Tmp, ReadSize, AuroraBiosCrc32)) &&
           AuroraBiosConfigValidate (&Tmp)) {
         CopyMem (Cfg, &Tmp, sizeof (Tmp));
         Status = EFI_SUCCESS;
@@ -316,7 +316,9 @@ LoadBiosConfig (
                     &VarSize,
                     &Loaded
                     );
-    if (!EFI_ERROR (Status) && VarSize == sizeof (Loaded) && AuroraBiosConfigValidate (&Loaded)) {
+    if (!EFI_ERROR (Status) &&
+        ((VarSize == sizeof (Loaded)) || AuroraBiosConfigMigrateV8InPlace (&Loaded, VarSize, AuroraBiosCrc32)) &&
+        AuroraBiosConfigValidate (&Loaded)) {
       CopyMem (&Host->State.Config, &Loaded, sizeof (Loaded));
       Host->ConfigPersistedFound = TRUE;
     }
