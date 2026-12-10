@@ -338,6 +338,7 @@ enum {
   CTRL_SET_CSM_PXE,
   CTRL_SET_CSM_AUDIO,
   CTRL_SET_CSM_USB,
+  CTRL_SET_CSM_FULL_HEIGHT_SCALE,
   CTRL_SET_UI_THEME,
   CTRL_SET_TBT_IOMMU,
   CTRL_SET_PCIE_REBAR,
@@ -580,6 +581,7 @@ AuroraBiosConfigSetDefaults (
   Cfg->UiTheme                  = AURORA_THEME_AURORA;
   Cfg->PcieResizableBar         = 1u;
   Cfg->TbtIommuMode             = AURORA_TBT_IOMMU_IDENTITY;
+  Cfg->CsmFullHeightScale       = 1u;
   AuroraBiosConfigFinalize (Cfg);
 }
 
@@ -640,7 +642,8 @@ AuroraBiosConfigValidate (
       Cfg->ArmBootDeviceOrder > AURORA_ARM_BOOT_PXE ||
       Cfg->UiTheme >= AURORA_THEME_COUNT ||
       Cfg->PcieResizableBar > 1u ||
-      Cfg->TbtIommuMode >= AURORA_TBT_IOMMU_COUNT) {
+      Cfg->TbtIommuMode >= AURORA_TBT_IOMMU_COUNT ||
+      Cfg->CsmFullHeightScale > 1u) {
     return FALSE;
   }
   return TRUE;
@@ -688,6 +691,7 @@ AuroraBiosCountModified (
   if (A->UiTheme != B->UiTheme)                           Count++;
   if (A->PcieResizableBar != B->PcieResizableBar)         Count++;
   if (A->TbtIommuMode != B->TbtIommuMode)                 Count++;
+  if (A->CsmFullHeightScale != B->CsmFullHeightScale)     Count++;
   if (State->BootOrderDirty)                          Count++;
   return Count;
 }
@@ -1017,6 +1021,7 @@ AuroraBiosBuildLayout (
         AddCtrl (State, PaneX + 12, CsmGrpY + 1 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_PXE, 0);
         AddCtrl (State, PaneX + 12, CsmGrpY + 2 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_AUDIO, 0);
         AddCtrl (State, PaneX + 12, CsmGrpY + 3 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_USB, 0);
+        AddCtrl (State, PaneX + 12, CsmGrpY + 4 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_FULL_HEIGHT_SCALE, 0);
         AddCtrl (State, PaneX + 12, BtnY, 280, 34, AURORA_CTRL_BUTTON, CTRL_BTN_SCAN_USB, 0);
         AddCtrl (State, PaneX + 308, BtnY, 280, 34, AURORA_CTRL_BUTTON, CTRL_BTN_LOAD_DEFAULTS, 0);
         break;
@@ -1450,6 +1455,17 @@ ActivateControl (
         State->Config.CsmUsbEnable
           ? "CSM xHCI + UHCI USB controllers enabled"
           : "CSM guest USB controllers disabled",
+        T->AccentHi
+        );
+      return;
+
+    case CTRL_SET_CSM_FULL_HEIGHT_SCALE:
+      State->Config.CsmFullHeightScale = (State->Config.CsmFullHeightScale == 0u) ? 1u : 0u;
+      AuroraBiosSetStatus (
+        State,
+        State->Config.CsmFullHeightScale
+          ? "CSM Aspect-Preserving Full-Height display scaling enabled"
+          : "CSM Centered Integer (1x/2x) display scaling selected",
         T->AccentHi
         );
       return;
@@ -2579,6 +2595,7 @@ GetControlLabel (
     case CTRL_SET_CSM_PXE:        return "CSM PXE Network Boot";
     case CTRL_SET_CSM_AUDIO:      return "Audio (HDA + SB16)";
     case CTRL_SET_CSM_USB:        return "USB (xHCI + UHCI)";
+    case CTRL_SET_CSM_FULL_HEIGHT_SCALE: return "CSM Full-Height Scale";
     case CTRL_SET_UI_THEME:       return "BIOS Theme";
     case CTRL_SET_TBT_IOMMU:      return "Thunderbolt IOMMU";
     case CTRL_SET_PCIE_REBAR:     return "PCIe Resizable BAR";
@@ -2722,6 +2739,9 @@ GetControlValueStr (
     case CTRL_SET_CSM_USB:
       BiosStrCpy (Out, OutSize, C->CsmUsbEnable ? "Enabled" : "Disabled");
       return;
+    case CTRL_SET_CSM_FULL_HEIGHT_SCALE:
+      BiosStrCpy (Out, OutSize, C->CsmFullHeightScale ? "Aspect-Fit Full" : "Centered (1x/2x)");
+      return;
     case CTRL_SET_UI_THEME:
       BiosStrCpy (Out, OutSize, mAuroraThemes[(C->UiTheme < AURORA_THEME_COUNT) ? C->UiTheme : AURORA_THEME_AURORA].Name);
       return;
@@ -2763,6 +2783,7 @@ GetControlToggleBool (
     case CTRL_SET_CSM_PXE:        return State->Config.CsmPxeEnable != 0u;
     case CTRL_SET_CSM_AUDIO:      return State->Config.CsmAudioEnable != 0u;
     case CTRL_SET_CSM_USB:        return State->Config.CsmUsbEnable != 0u;
+    case CTRL_SET_CSM_FULL_HEIGHT_SCALE: return State->Config.CsmFullHeightScale != 0u;
     case CTRL_SET_PCIE_REBAR:     return State->Config.PcieResizableBar != 0u;
     default:                      return FALSE;
   }
@@ -2830,6 +2851,8 @@ GetItemHelpText (
       return "Enable Intel HD Audio (ICH6 HDA) + Sound Blaster 16 ISA audio devices for x86/x64 CSM guests.";
     case CTRL_SET_CSM_USB:
       return "Enable xHCI (USB 3.0) + UHCI (USB 1.1) host controllers for x86/x64 CSM guests.";
+    case CTRL_SET_CSM_FULL_HEIGHT_SCALE:
+      return "Scale x86/x64 CSM guest display to full native panel height while preserving aspect ratio (default ON). Disable for centered integer 1x/2x scaling.";
     case CTRL_SET_UI_THEME:
       return "Switch Aurora UEFI Setup color theme immediately: Aurora (logo cobalt sapphire & sunrise gold) or Classic Orange.";
     case CTRL_SET_TBT_IOMMU:

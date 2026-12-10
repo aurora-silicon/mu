@@ -160,7 +160,10 @@ typedef struct {
   UINT32                             FbStride;
   BOOLEAN                            FbIs30Bit;
   BOOLEAN                            FbIsRgb;
-  UINT32                             RowScratch[4096];
+  BOOLEAN                            FullHeightScale;
+  UINT32                             RowScratch[8192];
+  UINT32                             SrcPackScratch[4096];
+  UINT16                             ScaleXEnd[4096];
   UINT32                             *LastFrame;
   UINT32                             LastFramePixels;
   BOOLEAN                            LastFrameValid;
@@ -369,6 +372,16 @@ UefiApCEntry (
   if (Blk == NULL || Blk->Machine == 0ULL) {
     return;
   }
+#if defined(__aarch64__) || defined(_M_ARM64)
+  {
+    UINT64  Pfr0 = 0;
+    __asm__ volatile ("mrs %0, id_aa64pfr0_el1" : "=r" (Pfr0));
+    if (((Pfr0 >> 48) & 0xFULL) != 0ULL) {
+      UINT64  DitVal = (1ULL << 24);
+      __asm__ volatile ("msr S3_3_C4_C2_5, %0\n\tisb" : : "r" (DitVal));
+    }
+  }
+#endif
   CsmSetVcpuId ((CSM_U32)Blk->VcpuId);
   CsmRunApWorker ((CSM_MACHINE *)(UINTN)Blk->Machine, (CSM_U32)Blk->VcpuId);
   // Returning enters the trampoline's PSCI CPU_OFF (0x84000002) park sequence.
@@ -525,6 +538,100 @@ UefiBuildApDramOnlyTtbr0 (
   }
   __asm__ volatile ("dsb sy" : : : "memory");
   return (Ttbr0El1 & ~PaMask) | (NewRoot & PaMask);
+}
+
+typedef struct {
+  UINT64  Base;
+  UINT64  Length;
+} UEFI_TTBR0_DEV_RANGE;
+
+STATIC
+VOID
+UefiWalkTtbr0DeviceRanges (
+  IN     UINT64                TablePa,
+  IN     UINT32                Level,
+  IN     UINT64                VaBase,
+  IN     UINT32                Entries,
+  IN     UINT32                PageShift,
+  IN     UINT32                LevelBits,
+  IN     UINT64                PaMask,
+  IN     UINT64                MairEl1,
+  IN OUT UEFI_TTBR0_DEV_RANGE  *Out,
+  IN OUT UINT32                *Count,
+  IN     UINT32                MaxCount
+  )
+{
+  CONST UINT64  *Tbl   = (CONST UINT64 *)(UINTN)TablePa;
+  UINT32        Shift  = PageShift + (3u - Level) * LevelBits;
+  UINT64        Stride = 1ULL << Shift;
+
+  for (UINT32 i = 0; i < Entries && *Count < MaxCount; i++) {
+    UINT64  D  = Tbl[i];
+    UINT64  Va = VaBase + (UINT64)i * Stride;
+    if ((D & 1ULL) == 0ULL) {
+      continue;
+    }
+    if (Level < 3u && (D & 3ULL) == 3ULL) {
+      UefiWalkTtbr0DeviceRanges (D & PaMask, Level + 1u, Va, Entries,
+                                 PageShift, LevelBits, PaMask, MairEl1,
+                                 Out, Count, MaxCount);
+    } else {
+      UINT32  AttrIdx  = (UINT32)((D >> 2) & 7ULL);
+      UINT8   MairByte = (UINT8)((MairEl1 >> (AttrIdx * 8u)) & 0xFFULL);
+      // AF=1 and Device memory (MAIR[7:4] == 0)
+      if (((D & (1ULL << 10)) != 0ULL) && ((MairByte & 0xF0u) == 0x00u)) {
+        if (*Count > 0u && Out[*Count - 1u].Base + Out[*Count - 1u].Length == Va) {
+          Out[*Count - 1u].Length += Stride;
+        } else {
+          Out[*Count].Base   = Va;
+          Out[*Count].Length = Stride;
+          (*Count)++;
+        }
+      }
+    }
+  }
+}
+
+STATIC
+UINT32
+UefiCollectTtbr0DeviceRanges (
+  OUT UEFI_TTBR0_DEV_RANGE  *Out,
+  IN  UINT32                MaxCount
+  )
+{
+  UINT64  Ttbr0El1 = 0, TcrEl1 = 0, MairEl1 = 0;
+  UINT32  Tg0, T0Sz, IaBits, Entries, StartLevel, PageShift, LevelBits;
+  UINT64  PaMask;
+  UINT32  Count = 0;
+
+  __asm__ volatile (
+    "mrs %0, ttbr0_el1\n\t"
+    "mrs %1, tcr_el1\n\t"
+    "mrs %2, mair_el1\n\t"
+    : "=r" (Ttbr0El1), "=r" (TcrEl1), "=r" (MairEl1)
+  );
+  Tg0    = (UINT32)((TcrEl1 >> 14) & 3ULL);
+  T0Sz   = (UINT32)(TcrEl1 & 0x3FULL);
+  IaBits = (T0Sz < 64u) ? (64u - T0Sz) : 48u;
+  if (Tg0 == 0u) {
+    Entries    = 512u;
+    PageShift  = 12u;
+    LevelBits  = 9u;
+    PaMask     = 0x0000FFFFFFFFF000ULL;
+    StartLevel = (IaBits > 39u) ? 0u : ((IaBits > 30u) ? 1u : 2u);
+  } else if (Tg0 == 2u) {
+    Entries    = 2048u;
+    PageShift  = 14u;
+    LevelBits  = 11u;
+    PaMask     = 0x0000FFFFFFFFC000ULL;
+    StartLevel = (IaBits > 47u) ? 0u : ((IaBits > 36u) ? 1u : 2u);
+  } else {
+    return 0u;
+  }
+  UefiWalkTtbr0DeviceRanges (Ttbr0El1 & PaMask, StartLevel, 0ULL, Entries,
+                             PageShift, LevelBits, PaMask, MairEl1,
+                             Out, &Count, MaxCount);
+  return Count;
 }
 #endif
 
@@ -1374,9 +1481,10 @@ STATIC CSM_BOOL UefiProxyDiskToBsp (UEFI_CSM_HOST_CTX *H, CSM_U32 DriveId, CSM_U
 STATIC CSM_BOOL UefiReadDisk (void *Ctx, CSM_U32 DriveId, CSM_U64 Off, CSM_U32 Len, void *OutBuf) {
   UEFI_CSM_HOST_CTX  *H = (UEFI_CSM_HOST_CTX *)Ctx;
   if (CsmGetVcpuId () != 0u) {
-    // Pure RAM disk and HvXfer MMIO+RAM are safe directly from APs under CsmDevLock;
-    // UEFI BlockIo/SimpleFileSystem/NTFS protocols must run on BSP via proxy!
-    BOOLEAN  NeedsBsp = (DriveId == CSM_DRIVE_CDROM && H->Iso.Kind != ISO_SRC_HV_XFER) ||
+    // APs run under a DRAM-only Stage-1 TTBR0 (zero MMIO mapped to prevent DMP SErrors),
+    // so both HvXfer MMIO (ISO_SRC_HV_XFER) and UEFI BlockIo/SimpleFS/NTFS protocols
+    // MUST execute on the BSP via the deadlock-free BspService disk proxy!
+    BOOLEAN  NeedsBsp = (DriveId == CSM_DRIVE_CDROM) ||
                         (DriveId == CSM_DRIVE_HDD && H->UsbHddBlk != NULL);
     if (NeedsBsp) {
       return UefiProxyDiskToBsp (H, DriveId, Off, Len, OutBuf, FALSE);
@@ -1387,6 +1495,9 @@ STATIC CSM_BOOL UefiReadDisk (void *Ctx, CSM_U32 DriveId, CSM_U64 Off, CSM_U32 L
 
 STATIC CSM_BOOL UefiWriteDisk (void *Ctx, CSM_U32 DriveId, CSM_U64 Off, CSM_U32 Len, const void *InBuf) {
   UEFI_CSM_HOST_CTX  *H = (UEFI_CSM_HOST_CTX *)Ctx;
+  if (CsmGetVcpuId () != 0u && DriveId == CSM_DRIVE_HDD && H->UsbHddBlk != NULL) {
+    return UefiProxyDiskToBsp (H, DriveId, Off, Len, (void *)InBuf, TRUE);
+  }
   return UefiWriteDiskDirect (H, DriveId, Off, Len, InBuf);
 }
 
@@ -1511,34 +1622,57 @@ PackRow30BitScale1Neon (
 
 STATIC void UefiPresentFb (void *Ctx, const CSM_U32 *Pixels, CSM_U32 W, CSM_U32 H, CSM_U32 Pitch) {
   UEFI_CSM_HOST_CTX  *Host = (UEFI_CSM_HOST_CTX *)Ctx;
-  UINT32             Scale;
   UINT32             DstW, DstH, OffX, OffY;
   UINT32             Y, X;
   BOOLEAN            UseShadow;
   BOOLEAN            AnyDirty = FALSE;
 
-  if (Host->FbBase == NULL || Pixels == NULL || W == 0u || H == 0u) {
+  if (Host->FbBase == NULL || Pixels == NULL || W == 0u || H == 0u ||
+      Host->GopW == 0u || Host->GopH == 0u) {
     return;
   }
+
+  // Compute target rect: Aspect-Preserving Full-Height (default ON) vs Centered Integer 1x/2x
+  if (Host->FullHeightScale) {
+    if ((UINT64)Host->GopW * (UINT64)H >= (UINT64)W * (UINT64)Host->GopH) {
+      DstH = Host->GopH;
+      DstW = (UINT32)(((UINT64)W * (UINT64)Host->GopH) / (UINT64)H);
+    } else {
+      DstW = Host->GopW;
+      DstH = (UINT32)(((UINT64)H * (UINT64)Host->GopW) / (UINT64)W);
+    }
+  } else {
+    UINT32  Scale = (W * 2u <= Host->GopW && H * 2u <= Host->GopH) ? 2u : 1u;
+    DstW = (W * Scale <= Host->GopW) ? (W * Scale) : Host->GopW;
+    DstH = (H * Scale <= Host->GopH) ? (H * Scale) : Host->GopH;
+  }
+  if (DstW == 0u) DstW = 1u;
+  if (DstH == 0u) DstH = 1u;
+  if (DstW > Host->GopW) DstW = Host->GopW;
+  if (DstH > Host->GopH) DstH = Host->GopH;
+  if (DstW > (UINT32)(sizeof (Host->RowScratch) / sizeof (Host->RowScratch[0]))) {
+    DstW = (UINT32)(sizeof (Host->RowScratch) / sizeof (Host->RowScratch[0]));
+  }
+  OffX = (Host->GopW - DstW) / 2u;
+  OffY = (Host->GopH - DstH) / 2u;
+
   if (W != Host->LastPresentW || H != Host->LastPresentH) {
     ZeroMem (Host->FbBase, (UINTN)Host->GopH * Host->FbStride * sizeof (UINT32));
     Host->LastPresentW   = W;
     Host->LastPresentH   = H;
     Host->LastFrameValid = FALSE;
+    if (W <= (UINT32)(sizeof (Host->ScaleXEnd) / sizeof (Host->ScaleXEnd[0]))) {
+      for (UINT32 SrcX = 0u; SrcX < W; SrcX++) {
+        UINT32  EndX = (UINT32)(((UINT64)(SrcX + 1u) * (UINT64)DstW) / (UINT64)W);
+        if (EndX > DstW) EndX = DstW;
+        Host->ScaleXEnd[SrcX] = (UINT16)EndX;
+      }
+    }
   }
   UseShadow = (Host->LastFrame != NULL && (UINT64)W * (UINT64)H <= (UINT64)Host->LastFramePixels);
 
-  Scale = 1u;
-  if (W * 2u <= Host->GopW && H * 2u <= Host->GopH) {
-    Scale = 2u;
-  }
-  DstW = (W * Scale <= Host->GopW) ? (W * Scale) : Host->GopW;
-  DstH = (H * Scale <= Host->GopH) ? (H * Scale) : Host->GopH;
-  OffX = (Host->GopW - DstW) / 2u;
-  OffY = (Host->GopH - DstH) / 2u;
-
-  if (Scale == 2u) {
-    UINT32  LimitW    = (DstW < 4096u) ? DstW : 4096u;
+  if (DstW == W * 2u && DstH == H * 2u) {
+    UINT32  LimitW    = DstW;
     UINT32  SrcPixels = LimitW >> 1;
     UINTN   RowBytes  = (UINTN)W * sizeof (UINT32);
     for (UINT32 SrcY = 0; SrcY < H && (SrcY * 2u) < DstH; SrcY++) {
@@ -1570,11 +1704,71 @@ STATIC void UefiPresentFb (void *Ctx, const CSM_U32 *Pixels, CSM_U32 W, CSM_U32 
         CopyMem (Dst1, Host->RowScratch, (UINTN)LimitW * sizeof (UINT32));
       }
     }
+  } else if (DstW >= W && DstH >= H &&
+             W <= (UINT32)(sizeof (Host->ScaleXEnd) / sizeof (Host->ScaleXEnd[0]))) {
+    UINT32  LimitW   = DstW;
+    UINTN   RowBytes = (UINTN)W * sizeof (UINT32);
+    for (UINT32 SrcY = 0u; SrcY < H; SrcY++) {
+      UINT32  DstY0 = (UINT32)(((UINT64)SrcY * (UINT64)DstH) / (UINT64)H);
+      UINT32  DstY1 = (UINT32)(((UINT64)(SrcY + 1u) * (UINT64)DstH) / (UINT64)H);
+      if (DstY1 > DstH) DstY1 = DstH;
+      if (DstY1 <= DstY0) {
+        continue;
+      }
+      const CSM_U32  *Src = Pixels + (UINTN)SrcY * Pitch;
+      if (UseShadow) {
+        UINT32  *Prev = Host->LastFrame + (UINTN)SrcY * W;
+        if (Host->LastFrameValid && CompareMem (Prev, Src, RowBytes) == 0) {
+          continue;
+        }
+        CopyMem (Prev, Src, RowBytes);
+      }
+      AnyDirty = TRUE;
+      if (DstW == W) {
+#if defined(__aarch64__) || defined(_M_ARM64)
+        if (Host->FbIs30Bit) {
+          PackRow30BitScale1Neon (Src, Host->RowScratch, LimitW);
+        } else
+#endif
+        {
+          for (X = 0u; X < LimitW; X++) {
+            Host->RowScratch[X] = PackPixel (Host, Src[X]);
+          }
+        }
+      } else {
+        UINT32  DstX = 0u;
+#if defined(__aarch64__) || defined(_M_ARM64)
+        if (Host->FbIs30Bit) {
+          PackRow30BitScale1Neon (Src, Host->SrcPackScratch, W);
+          for (UINT32 SrcX = 0u; SrcX < W; SrcX++) {
+            UINT32  P    = Host->SrcPackScratch[SrcX];
+            UINT32  EndX = Host->ScaleXEnd[SrcX];
+            while (DstX < EndX) {
+              Host->RowScratch[DstX++] = P;
+            }
+          }
+        } else
+#endif
+        {
+          for (UINT32 SrcX = 0u; SrcX < W; SrcX++) {
+            UINT32  P    = PackPixel (Host, Src[SrcX]);
+            UINT32  EndX = Host->ScaleXEnd[SrcX];
+            while (DstX < EndX) {
+              Host->RowScratch[DstX++] = P;
+            }
+          }
+        }
+      }
+      for (UINT32 DstY = DstY0; DstY < DstY1; DstY++) {
+        UINT32  *Dst = Host->FbBase + (UINTN)(OffY + DstY) * Host->FbStride + OffX;
+        CopyMem (Dst, Host->RowScratch, (UINTN)LimitW * sizeof (UINT32));
+      }
+    }
   } else {
-    UINT32  LimitW   = (DstW < 4096u) ? DstW : 4096u;
+    UINT32  LimitW   = DstW;
     UINTN   RowBytes = (UINTN)W * sizeof (UINT32);
     for (Y = 0; Y < DstH; Y++) {
-      UINT32         SrcY = (DstH == H) ? Y : (Y * H / DstH);
+      UINT32         SrcY = (DstH == H) ? Y : (UINT32)(((UINT64)Y * (UINT64)H) / (UINT64)DstH);
       const CSM_U32  *Src = Pixels + (UINTN)SrcY * Pitch;
       if (UseShadow && DstH == H) {
         UINT32  *Prev = Host->LastFrame + (UINTN)SrcY * W;
@@ -1591,7 +1785,7 @@ STATIC void UefiPresentFb (void *Ctx, const CSM_U32 *Pixels, CSM_U32 W, CSM_U32 
 #endif
       {
         for (X = 0; X < LimitW; X++) {
-          UINT32  SrcX = (DstW == W) ? X : (X * W / DstW);
+          UINT32  SrcX = (DstW == W) ? X : (UINT32)(((UINT64)X * (UINT64)W) / (UINT64)DstW);
           Host->RowScratch[X] = PackPixel (Host, Src[SrcX]);
         }
       }
@@ -2019,7 +2213,9 @@ STATIC BOOLEAN LoadCsmConfigFromEsp (
     }
     if (!EFI_ERROR (Root->Open (Root, &File, AURORA_BIOS_CONFIG_ESP_PATH, EFI_FILE_MODE_READ, 0)) && File != NULL) {
       ZeroMem (&Tmp, sizeof (Tmp));
-      if (!EFI_ERROR (File->Read (File, &ReadSz, &Tmp)) && ReadSz == sizeof (Tmp) && CsmConfigValid (&Tmp)) {
+      if (!EFI_ERROR (File->Read (File, &ReadSz, &Tmp)) &&
+          ((ReadSz == sizeof (Tmp)) || AuroraBiosConfigMigrateV8InPlace (&Tmp, ReadSz, CsmCfgCrc32)) &&
+          CsmConfigValid (&Tmp)) {
         CopyMem (CfgOut, &Tmp, sizeof (Tmp));
         Found = TRUE;
       }
@@ -2044,7 +2240,8 @@ STATIC VOID LoadCsmSettings (
   OUT BOOLEAN        *PxeEnable,
   OUT BOOLEAN        *AudioEnable,
   OUT BOOLEAN        *UsbEnable,
-  OUT BOOLEAN        *ExternalUsbBoot
+  OUT BOOLEAN        *ExternalUsbBoot,
+  OUT BOOLEAN        *FullHeightScale
   )
 {
   AURORA_BIOS_CONFIG  Cfg;
@@ -2064,13 +2261,16 @@ STATIC VOID LoadCsmSettings (
   *AudioEnable     = TRUE;
   *UsbEnable       = TRUE;
   *ExternalUsbBoot = TRUE;
+  *FullHeightScale = TRUE;
 
   // Prefer persistent ESP \EFI\Aurora\bios.cfg first (survives reboot), then NVRAM
   if (LoadCsmConfigFromEsp (&Cfg)) {
     Loaded = TRUE;
   } else {
     St = gRT->GetVariable (AURORA_BIOS_CONFIG_VAR_NAME, &mAuroraBiosCfgGuid, NULL, &Sz, &Cfg);
-    if (!EFI_ERROR (St) && Sz == sizeof (Cfg) && CsmConfigValid (&Cfg)) {
+    if (!EFI_ERROR (St) &&
+        ((Sz == sizeof (Cfg)) || AuroraBiosConfigMigrateV8InPlace (&Cfg, Sz, CsmCfgCrc32)) &&
+        CsmConfigValid (&Cfg)) {
       Loaded = TRUE;
     }
   }
@@ -2097,6 +2297,7 @@ STATIC VOID LoadCsmSettings (
     *AudioEnable     = (Cfg.CsmAudioEnable != 0u);
     *UsbEnable       = (Cfg.CsmUsbEnable != 0u);
     *ExternalUsbBoot = (Cfg.ExternalUsbBoot != 0u);
+    *FullHeightScale = (Cfg.CsmFullHeightScale != 0u);
   }
 }
 
@@ -2251,7 +2452,8 @@ AuroraCsmEntryPoint (
 
   LoadCsmSettings (&BootMode, &WantTso, &WantHwMmu, &ReqVcpus, &ReqRamMiB, IsoName,
                    &H->CsmBootDeviceOrder, &H->CsmNicEnable, &H->CsmPxeEnable,
-                   &H->CsmAudioEnable, &H->CsmUsbEnable, &H->ExternalUsbBoot);
+                   &H->CsmAudioEnable, &H->CsmUsbEnable, &H->ExternalUsbBoot,
+                   &H->FullHeightScale);
   if (H->CsmNicEnable) {
     UefiInitHostSnp (H);
   }
@@ -2577,10 +2779,11 @@ AuroraCsmEntryPoint (
     return EFI_LOAD_ERROR;
   }
 
-  DEBUG ((DEBUG_ERROR, "[CSM] Starting x86/x86_64 guest: Mode=%u vCPUs=%u RAM=%luMiB@0x%lx VRAM=0x%lx TSO=%u JIT=%u\r\n",
+  DEBUG ((DEBUG_ERROR, "[CSM] Starting x86/x86_64 guest: Mode=%u vCPUs=%u RAM=%luMiB@0x%lx VRAM=0x%lx TSO=%u JIT=%u Scale=%a\r\n",
           (UINT32)M->ActiveBootMode, M->NumVcpus, RamBytes / (1024ULL * 1024ULL),
           (UINT64)RamAddr, (UINT64)VramAddr,
-          M->TsoActive ? 1u : 0u, M->JitEnabled ? 1u : 0u));
+          M->TsoActive ? 1u : 0u, M->JitEnabled ? 1u : 0u,
+          H->FullHeightScale ? "AspectFit" : "Centered"));
 
   // Refresh Award-style Aurora CSM POST screen with final live ISO, RAM, MMU & SMP status
   {
@@ -2617,9 +2820,13 @@ AuroraCsmEntryPoint (
           if (Len == 0ULL) {
             continue;
           }
-          // Never guard the active HvXfer doorbell window
+          // Never guard the active HvXfer doorbell or M6 Carrier Input Mailbox windows
           if (H->Iso.XferBase != 0ULL &&
               H->Iso.XferBase >= Base && H->Iso.XferBase < Base + Len) {
+            continue;
+          }
+          if (H->Mtp.UseCarrierMailbox && H->Mtp.MailboxBase != 0ULL &&
+              H->Mtp.MailboxBase >= Base && H->Mtp.MailboxBase < Base + Len) {
             continue;
           }
           // Guard unused high SoC/GPU/PCIe/ECAM MMIO windows (>= 0x4C0000000) and
@@ -2644,10 +2851,89 @@ AuroraCsmEntryPoint (
           DEBUG ((DEBUG_ERROR, "[CSM] Guarded %u unused GCD MMIO region(s) on BSP (Stage-1 AF=0)\r\n", GuardedCount));
         }
       }
+
+#if defined(__aarch64__) || defined(_M_ARM64)
+      // On Apple SoC families whose platform MMIO windows are mapped directly in
+      // TTBR0_EL1 without GCD descriptors (e.g. T6031/T6030/T6032/T602X/T810X),
+      // walk live Stage-1 TTBR0_EL1 Device mappings directly and guard unused high
+      // GPU/PCIe/media MMIO windows (>= 0x400000000, or >= 0x4C0000000 when a USB
+      // BlockIo HDD is active) while preserving all active boot/input/Xfer/SNP MMIO.
+      if (GuardedCount == 0u) {
+        UEFI_TTBR0_DEV_RANGE  DevRanges[32];
+        UINT32                DevCount = UefiCollectTtbr0DeviceRanges (DevRanges, 32u);
+        UINT64                MinGuardBase = (H->UsbHddBlk != NULL) ? 0x4C0000000ULL : 0x400000000ULL;
+
+        for (UINT32 d = 0; d < DevCount && GuardedCount < 32u; d++) {
+          UINT64  RBase = DevRanges[d].Base;
+          UINT64  REnd  = RBase + DevRanges[d].Length;
+          if (REnd <= MinGuardBase) {
+            continue;
+          }
+          UINT64  GBase = (RBase < MinGuardBase) ? MinGuardBase : RBase;
+          UINT64  GLen  = REnd - GBase;
+          // Only guard coarse (>= 256 MiB) unused GPU/PCIe/media windows so small
+          // active USB-DRD / DWC3 controller windows (e.g. 32 MiB) stay accessible.
+          if (GLen < 0x10000000ULL) {
+            continue;
+          }
+          // Never guard active HvXfer, MTP DockChannel, M6 Carrier Mailbox, or active SNP PCIe
+          if (H->Iso.XferBase != 0ULL && H->Iso.XferBase >= GBase && H->Iso.XferBase < REnd) {
+            continue;
+          }
+          if (H->MtpReady) {
+            if ((H->Mtp.IrqBase >= GBase && H->Mtp.IrqBase < REnd) ||
+                (H->Mtp.CfgBase >= GBase && H->Mtp.CfgBase < REnd) ||
+                (H->Mtp.DataBase >= GBase && H->Mtp.DataBase < REnd) ||
+                (H->Mtp.UseCarrierMailbox && H->Mtp.MailboxBase >= GBase && H->Mtp.MailboxBase < REnd)) {
+              continue;
+            }
+          }
+          if (H->HostSnpReady && GBase < 0x600000000ULL && REnd > 0x580000000ULL) {
+            continue;
+          }
+          if (!EFI_ERROR (CpuArch->SetMemoryAttributes (
+                                     CpuArch, GBase, GLen,
+                                     EFI_MEMORY_UC | EFI_MEMORY_RP | EFI_MEMORY_XP))) {
+            Guarded[GuardedCount].Base     = GBase;
+            Guarded[GuardedCount].Length   = GLen;
+            Guarded[GuardedCount].OrigAttr = EFI_MEMORY_UC | EFI_MEMORY_XP;
+            DEBUG ((DEBUG_ERROR, "[CSM] Guarded Stage-1 MMIO [0x%lx..0x%lx) on BSP (AF=0)\r\n", GBase, REnd));
+            GuardedCount++;
+          }
+        }
+        if (GuardedCount > 0u) {
+          DEBUG ((DEBUG_ERROR, "[CSM] Guarded %u unused Stage-1 TTBR0 MMIO region(s) on BSP (AF=0)\r\n", GuardedCount));
+        }
+      }
+#endif
     }
 
     H->Machine = M;
     __atomic_store_n (&M->Running, CSM_TRUE, __ATOMIC_RELEASE);
+
+#if defined(__aarch64__) || defined(_M_ARM64)
+    // Enable ARMv8.4 PSTATE.DIT=1 on BSP (disables Apple Silicon M3+ P-core DMP
+    // hardware speculative dereferencing of 64-bit guest data values across ALL
+    // identity-mapped MMIO windows on TTBR0_EL1 without touching UEFI peripheral
+    // mappings). Restored cleanly on CSM exit.
+    UINT64   SavedBspDit = 0;
+    BOOLEAN  BspDitSet   = FALSE;
+    {
+      UINT64  Pfr0 = 0;
+      __asm__ volatile ("mrs %0, id_aa64pfr0_el1" : "=r" (Pfr0));
+      if (((Pfr0 >> 48) & 0xFULL) != 0ULL) {
+        UINT64  NewDit;
+        UINT64  ReadBack = 0;
+        __asm__ volatile ("mrs %0, S3_3_C4_C2_5" : "=r" (SavedBspDit));
+        NewDit = SavedBspDit | (1ULL << 24);
+        __asm__ volatile ("msr S3_3_C4_C2_5, %0\n\tisb" : : "r" (NewDit));
+        __asm__ volatile ("mrs %0, S3_3_C4_C2_5" : "=r" (ReadBack));
+        BspDitSet = TRUE;
+        DEBUG ((DEBUG_ERROR, "[CSM] Hardware PSTATE.DIT=%u active on BSP (Apple Silicon DMP disabled)\r\n",
+                (UINT32)((ReadBack >> 24) & 1ULL)));
+      }
+    }
+#endif
 
 #if defined(__aarch64__) || defined(_M_ARM64)
     // Launch secondary P-cores via standard ARM PSCI CPU_ON (0xC4000003)
@@ -2731,6 +3017,12 @@ AuroraCsmEntryPoint (
       }
       gBS->Stall (5000); // Allow APs to finish PSCI CPU_OFF SMC cleanly
     }
+
+#if defined(__aarch64__) || defined(_M_ARM64)
+    if (BspDitSet) {
+      __asm__ volatile ("msr S3_3_C4_C2_5, %0\n\tisb" : : "r" (SavedBspDit));
+    }
+#endif
 
     if (CpuArch != NULL) {
       for (UINT32 g = 0; g < GuardedCount; g++) {
