@@ -14,7 +14,6 @@
         "MacBookPro14M3.fdf",
         "MacBookPro14M3Max.fdf",
         "MacBookPro14M3Max14Core.fdf",
-        "MacBookPro14M3Pro.fdf",
         "MacBookPro14M4.fdf",
         "MacBookPro14Max2023.fdf",
         "MacBookPro14MaxLate2021.fdf",
@@ -512,7 +511,8 @@
       "name": "shape-7",
       "platforms": [
         "MacBookAir15M5.fdf",
-        "MacBookAir2026.fdf"
+        "MacBookAir2026.fdf",
+        "MacBookPro14M3Pro.fdf"
       ],
       "modules": [
         "INF AppleSiliconPkg/Override/Generated/MdeModulePkg/Core/Dxe/DxeMain.inf",

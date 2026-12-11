@@ -37,6 +37,7 @@
 
 #include <IndustryStandard/Acpi.h>
 #include <IndustryStandard/Acpi63.h>
+#include <IndustryStandard/WirelessHandoff.h>
 #include <Drivers/NtasiMadtTrim.h>
 #include <IndustryStandard/WirelessHandoff.h>
 #include <IndustryStandard/GpuBackingPool.h>
@@ -528,6 +529,114 @@ AppleCpuFreqTableAdmitted (
   return TRUE;
 }
 
+//
+// TRUE when PEI published the wireless DART reservation HOB. It does so only
+// after authenticating the NWH2 v2 descriptor, which Aura writes once it has
+// powered apcie and armed its DART: the root complex behind PCI0 is up.
+//
+STATIC
+BOOLEAN
+ApplePcieHandoffPresent (
+  VOID
+  )
+{
+  STATIC CONST EFI_GUID                      HobGuid = NTASI_WIRELESS_DART_RESERVATION_HOB_GUID;
+  VOID                                       *GuidHob;
+  CONST NTASI_WIRELESS_DART_RESERVATION_HOB  *Reservation;
+
+  GuidHob = GetFirstGuidHob (&HobGuid);
+  if (GuidHob == NULL) {
+    return FALSE;
+  }
+  Reservation = GET_GUID_HOB_DATA (GuidHob);
+  return (GET_GUID_HOB_DATA_SIZE (GuidHob) >= sizeof (*Reservation)) &&
+         (Reservation->Signature == NTASI_WIRELESS_DART_RESERVATION_HOB_SIGNATURE) &&
+         (Reservation->Version == NTASI_WIRELESS_DART_RESERVATION_HOB_VERSION) &&
+         (Reservation->StructureSize == sizeof (*Reservation));
+}
+
+//
+// Boards that opt in via PcdApplePcieHandoffAcpiPolicy define \_SB.PCEN and
+// gate PCI0's _STA on it. Set it from ApplePcieHandoffPresent().
+//
+STATIC
+EFI_STATUS
+AppleApplyPcieHandoffPolicy (
+  IN OUT EFI_ACPI_COMMON_HEADER  **Table
+  )
+{
+  EFI_ACPI_DESCRIPTION_HEADER  *Header  = (EFI_ACPI_DESCRIPTION_HEADER *)*Table;
+  EFI_ACPI_DESCRIPTION_HEADER  *Updated = NULL;
+  AML_ROOT_NODE_HANDLE         Root     = NULL;
+  AML_NODE_HANDLE              Enable   = NULL;
+  BOOLEAN                      Present;
+  EFI_STATUS                   Status;
+
+  if (!FixedPcdGetBool (PcdApplePcieHandoffAcpiPolicy) ||
+      (Header->Signature != SIGNATURE_32 ('D', 'S', 'D', 'T')))
+  {
+    return EFI_SUCCESS;
+  }
+
+  Present = ApplePcieHandoffPresent ();
+  Status  = AmlParseDefinitionBlock (Header, &Root);
+  if (EFI_ERROR (Status)) {
+    goto Done;
+  }
+  Status = AmlFindNode (Root, "\\_SB.PCEN", &Enable);
+  if (EFI_ERROR (Status) || (Enable == NULL)) {
+    Status = EFI_COMPROMISED_DATA;
+    goto Done;
+  }
+  Status = AmlNameOpUpdateInteger ((AML_OBJECT_NODE_HANDLE)Enable, Present ? 1 : 0);
+  if (EFI_ERROR (Status)) {
+    goto Done;
+  }
+  Status = AmlSerializeDefinitionBlock (Root, &Updated);
+  if (!EFI_ERROR (Status)) {
+    gBS->FreePool (*Table);
+    *Table  = (EFI_ACPI_COMMON_HEADER *)Updated;
+    Updated = NULL;
+    DEBUG ((
+      DEBUG_INIT | DEBUG_INFO,
+      "Aura PCIe: %a (PCEN=%u)\n",
+      Present ? "handoff present; PCI0 published" : "no handoff from Aura this boot; PCI0 hidden",
+      Present ? 1U : 0U
+      ));
+  }
+
+Done:
+  if (Updated != NULL) {
+    gBS->FreePool (Updated);
+  }
+  if (Root != NULL) {
+    AmlDeleteTree (Root);
+  }
+  return Status;
+}
+
+STATIC
+BOOLEAN
+AppleMcfgTableAdmitted (
+  IN CONST EFI_ACPI_DESCRIPTION_HEADER  *Table,
+  IN UINTN                              Size
+  )
+{
+  if (Size < sizeof (*Table)) {
+    return FALSE;
+  }
+  if ((Table->Signature != SIGNATURE_32 ('M', 'C', 'F', 'G')) ||
+      !FixedPcdGetBool (PcdApplePcieHandoffAcpiPolicy))
+  {
+    return TRUE;
+  }
+  if (!ApplePcieHandoffPresent ()) {
+    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura PCIe: no handoff from Aura this boot; MCFG withheld\n"));
+    return FALSE;
+  }
+  return TRUE;
+}
+
 STATIC
 BOOLEAN
 AppleMtpTableAdmitted (
@@ -718,6 +827,7 @@ AcpiPlatformEntryPoint (
       }
       if (!AppleN1TableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
           !AppleMtpTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
+          !AppleMcfgTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
           !AppleG17GpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
           !AppleJ813DisplayTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
           !AppleJ516cGpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size))
@@ -730,6 +840,12 @@ AcpiPlatformEntryPoint (
       Status = AppleApplyUsbDisabledPolicy (&CurrentTable);
       if (EFI_ERROR (Status)) {
         DEBUG ((DEBUG_ERROR, "Aura USB: policy rejected; DSDT publication aborted: %r\n", Status));
+        gBS->FreePool (CurrentTable);
+        return EFI_ABORTED;
+      }
+      Status = AppleApplyPcieHandoffPolicy (&CurrentTable);
+      if (EFI_ERROR (Status)) {
+        DEBUG ((DEBUG_ERROR, "Aura PCIe: policy rejected; DSDT publication aborted: %r\n", Status));
         gBS->FreePool (CurrentTable);
         return EFI_ABORTED;
       }

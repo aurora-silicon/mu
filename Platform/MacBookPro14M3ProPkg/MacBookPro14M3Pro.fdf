@@ -107,17 +107,17 @@ FvNameGuid         = 02e6c12f-69f7-4626-b5de-e3cfd6c0dc56
   # See AppleSiliconPkg/AppleSiliconFvMain.fdf.inc.
   #
   DEFINE PLATFORM_PKG = MacBookPro14M3ProPkg
-  DEFINE PLATFORM_BOARD_PKG = GenericBoardPkg
+  DEFINE PLATFORM_BOARD_PKG = J514sBoardPkg
   DEFINE PLATFORM_FAMILY_PKG = MacBookProFamilyPkg
   DEFINE PLATFORM_SOC_PKG = T6030FamilyPkg
   DEFINE PLATFORM_NAND_SLOT = LATE
   DEFINE PLATFORM_ENABLE_DART = TRUE
-  DEFINE PLATFORM_ENABLE_PCI = TRUE
+  DEFINE PLATFORM_ENABLE_PCI = FALSE
   DEFINE PLATFORM_ENABLE_APPLE_PCI = FALSE
   DEFINE PLATFORM_ENABLE_GPIO = TRUE
   DEFINE PLATFORM_ENABLE_TYPEC = TRUE
   DEFINE PLATFORM_ENABLE_MTP_HID = FALSE
-  DEFINE PLATFORM_ENABLE_SERIAL_DXE = FALSE
+  DEFINE PLATFORM_ENABLE_SERIAL_DXE = TRUE
   DEFINE PLATFORM_ENABLE_COLORBARS = FALSE
   DEFINE PLATFORM_ENABLE_GENERIC_ACPI = TRUE
 
@@ -152,7 +152,10 @@ FvNameGuid         = 02e6c12f-69f7-4626-b5de-e3cfd6c0dc56
   # FV FileSystem
 
   #
-  # PCIe support is disabled for now.
+  # PCIe support is disabled for now. UEFI runs no PCI bus driver; Windows
+  # enumerates apcie from the DSDT's PCI0 and MCFG, which AcpiPlatformDxe
+  # publishes only once Aura has handed apcie over
+  # (PcdApplePcieHandoffAcpiPolicy).
   #
   #INF AppleSiliconPkg/Drivers/AppleSiliconPciPlatformDxe/AppleSiliconPciPlatformDxe.inf
   #INF AppleSiliconPkg/Drivers/AppleBootTimeEmbeddedFirmwareHelperDxe/AppleBootTimeEmbeddedFirmwareHelperDxe.inf

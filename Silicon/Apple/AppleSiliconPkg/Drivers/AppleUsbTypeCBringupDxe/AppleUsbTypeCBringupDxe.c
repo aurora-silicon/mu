@@ -178,6 +178,7 @@ AppleUsbTypeCBringupExitBootServicesCallback (
 //
 #define DWC3_GUSB3PIPECTL_SUSPHY  BIT17
 #define DWC3_GUSB2PHYCFG_SUSPHY   BIT6
+#define DWC3_GUSB2PHYCFG_ENBLSLPM BIT8
 
 // Current Asahi dwc3_core_soft_reset() device-side reset contract.
 #define DWC3_DCTL_RUN_STOP         BIT31
@@ -205,6 +206,7 @@ AppleUsbTypeCBringupExitBootServicesCallback (
 #define ATCPHY_EVT_USB2_CTL         0x00
 #define ATCPHY_EVT_USB2_CTL_EVT_EN  BIT0
 #define ATCPHY_EVT_USB2_CTL_LOAD    BIT3
+#define ATCPHY_EVT_USB2_CNT         0x20
 
 #define ATCPHY_USB2PHY_USBCTL                 0x00
 #define ATCPHY_USB2PHY_USBCTL_MODE_MASK       0x7
@@ -666,7 +668,18 @@ STATIC EFI_STATUS AtcPhyPowerOnUsb2AfterDwc3Release(IN UINT32 PortIndex,
   UINT32 SigBits = ATCPHY_USB2PHY_SIG_VBUS |
                    (IsT8020 ? ATCPHY_USB2PHY_SIG_HOST : 0u);
 
-  MmioOr32(Usb2Phy + ATCPHY_USB2PHY_SIG, SigBits);
+  if (UseUsb2Evt) {
+    // Host mode: leave set only the board's VBUS force bits. The default 0x0F
+    // forces all four, as before; a board whose USB2 goes through an eUSB2
+    // repeater (J514s) forces VBUSDET only (0x03) and clears the device-only
+    // VBUSVLDEXT force bits.
+    UINT32 Force = PcdGet32 (PcdAppleUsb2HostVbusForce) & ATCPHY_USB2PHY_SIG_VBUS;
+    MmioAndThenOr32(Usb2Phy + ATCPHY_USB2PHY_SIG,
+                    ~(UINT32)(ATCPHY_USB2PHY_SIG_VBUS & ~Force),
+                    Force | (IsT8020 ? ATCPHY_USB2PHY_SIG_HOST : 0u));
+  } else {
+    MmioOr32(Usb2Phy + ATCPHY_USB2PHY_SIG, SigBits);
+  }
   MicroSecondDelay(10);
   MmioAnd32(Usb2Phy + ATCPHY_USB2PHY_CTL, ~(UINT32)ATCPHY_USB2PHY_CTL_SIDDQ);
   MicroSecondDelay(10);
@@ -703,8 +716,22 @@ STATIC EFI_STATUS AtcPhyPowerOnUsb2AfterDwc3Release(IN UINT32 PortIndex,
     return EFI_DEVICE_ERROR;
   }
 
-  DEBUG((DEBUG_INFO, "AtcPhyPowerOnUsb2AfterDwc3Release: port %d USB2 PHY live "
-                     "after DWC3 release (CTL=0x%x)\n", PortIndex, Ctl));
+  if (UseUsb2Evt && (Usb2Evt != 0)) {
+    // DEBUG builds only, and only on ports with a USB2 event block.
+    DEBUG((DEBUG_INFO, "AtcPhyPowerOnUsb2AfterDwc3Release: port %d USB2 PHY live "
+                       "after DWC3 release (USBCTL=0x%x CTL=0x%x SIG=0x%x MISCTUNE=0x%x "
+                       "EVT_CTL=0x%x EVT_CNT=0x%x)\n",
+                       PortIndex,
+                       MmioRead32(Usb2Phy + ATCPHY_USB2PHY_USBCTL),
+                       Ctl,
+                       MmioRead32(Usb2Phy + ATCPHY_USB2PHY_SIG),
+                       MmioRead32(Usb2Phy + ATCPHY_USB2PHY_MISCTUNE),
+                       MmioRead32(Usb2Evt + ATCPHY_EVT_USB2_CTL),
+                       MmioRead32(Usb2Evt + ATCPHY_EVT_USB2_CNT)));
+  } else {
+    DEBUG((DEBUG_INFO, "AtcPhyPowerOnUsb2AfterDwc3Release: port %d USB2 PHY live "
+                       "after DWC3 release (CTL=0x%x)\n", PortIndex, Ctl));
+  }
   return EFI_SUCCESS;
 }
 
@@ -1524,6 +1551,20 @@ AppleUsbTypeCBringupDxeInitializeUsbController(IN UINT32 PortIndex,
       MmioAnd32((UINTN)&Dwc3Controller->GUsb3PipeCtl[0], ~(UINT32)DWC3_GUSB3PIPECTL_SUSPHY);
       MmioOr32((UINTN)&Dwc3Controller->GUsb2PhyCfg[0], DWC3_GUSB2PHYCFG_SUSPHY);
       MemoryFence();
+    } else if (!PcdGetBool (PcdApplePowerOffUsb2WhenIdle)) {
+      // Boards whose USB2 goes through an eUSB2 repeater (J514s): keep USB3
+      // SUSPHY set for the PIPE switch, but keep USB2 SUSPHY and ENBLSLPM clear
+      // so Windows usbxhci.sys does not park or L1-sleep the USB2 PHY
+      // (tunable_DRD_USB31_GBL_HOST sets ENBLSLPM=BIT8).
+      UINT32 Usb3Before = MmioRead32((UINTN)&Dwc3Controller->GUsb3PipeCtl[0]);
+      UINT32 Usb2Before = MmioRead32((UINTN)&Dwc3Controller->GUsb2PhyCfg[0]);
+      MmioOr32((UINTN)&Dwc3Controller->GUsb3PipeCtl[0], DWC3_GUSB3PIPECTL_SUSPHY);
+      MmioAnd32((UINTN)&Dwc3Controller->GUsb2PhyCfg[0],
+                ~(UINT32)(DWC3_GUSB2PHYCFG_SUSPHY | DWC3_GUSB2PHYCFG_ENBLSLPM));
+      MemoryFence();
+      DEBUG((DEBUG_INFO, "Dwc3Susphy(USB2 kept awake): GUSB3PIPECTL 0x%x -> 0x%x, GUSB2PHYCFG 0x%x -> 0x%x\n",
+             Usb3Before, MmioRead32((UINTN)&Dwc3Controller->GUsb3PipeCtl[0]),
+             Usb2Before, MmioRead32((UINTN)&Dwc3Controller->GUsb2PhyCfg[0])));
     } else {
       // T8122 / T6031 enables both USB3 and USB2 SUSPHY.
       Dwc3EnableSusphy(Dwc3Controller);

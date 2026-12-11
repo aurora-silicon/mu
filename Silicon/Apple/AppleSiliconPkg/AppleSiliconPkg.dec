@@ -97,6 +97,14 @@
   # AppleNvme can take its explicit warm-adoption path. Only internal-storage
   # boot builds may enable this together with DXE bring-up and Block I/O.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPreserveForOs|FALSE|BOOLEAN|0x00004722
+  # Also allow ESP-range writes to one Microsoft Basic Data partition: one of
+  # at most 1 GiB whose first sector is a FAT32 boot sector with this volume
+  # label (BS_VolLab, compared space-padded to 11 bytes). Empty (default)
+  # allows writes to EFI System Partitions only. A board whose Windows boot
+  # files live on a FAT32 data partition (macOS diskutil gives a new FAT32
+  # partition the Basic Data type, and no GPT name) names its label in its
+  # BoardPkg .dsc.inc.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsFat32DataWriteVolumeLabel|""|VOID*|0x00004791
   # Exact four-byte PMGR power-state registers, exported to NTAS2003's ACPI
   # _CRS. RETRACTED 2026-07-30: earlier comments here and on Mu's own ANS
   # bring-up code claimed touching ANS/SART/mailbox MMIO before this PMGR
@@ -168,6 +176,20 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsbDisabledAcpiPolicy|FALSE|BOOLEAN|0x00004739
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleCpuFreqAcpiPolicy|FALSE|BOOLEAN|0x0000473A
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpAcpiPolicy|FALSE|BOOLEAN|0x0000473B
+  # The board DSDT defines \_SB.PCEN and gates PCI0 on it: AcpiPlatformDxe sets
+  # PCEN, and publishes MCFG, only when PEI published the wireless DART
+  # reservation HOB, i.e. it authenticated the NWH2 descriptor Aura writes after
+  # powering the PCIe root complex. Needs NTASI_ENABLE_WIRELESS_DART_HANDOFF.
+  gAppleSiliconPkgTokenSpaceGuid.PcdApplePcieHandoffAcpiPolicy|FALSE|BOOLEAN|0x00004794
+  # USB2 PHY host-mode bring-up on ATC ports with a USB2 event block, for boards
+  # whose USB2 goes through an eUSB2 repeater (J514s). The defaults keep the
+  # behaviour of every other board.
+  #   Usb2HostVbusForce: the USB2PHY_SIG VBUS force bits to leave set (the
+  #     others in 0x0F are cleared); 0x0F forces all four, 0x03 only VBUSDET.
+  #   PowerOffUsb2WhenIdle: FALSE keeps GUSB2PHYCFG SUSPHY and ENBLSLPM clear,
+  #     so the host never parks or L1-sleeps the USB2 PHY.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsb2HostVbusForce|0x0F|UINT32|0x00004792
+  gAppleSiliconPkgTokenSpaceGuid.PcdApplePowerOffUsb2WhenIdle|TRUE|BOOLEAN|0x00004793
 
   # Exclusive J516c unified GPU+panel resource owner (AURA6031 / GPUF.asl):
   # build-time allow gate for /chosen/aura,windows-unified-display-v1 = 1.
