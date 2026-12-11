@@ -48,6 +48,7 @@ import argparse
 import re
 import shutil
 import sys
+import uuid
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -277,7 +278,35 @@ def generate(device: str, dts: Path, template: str, platform: str,
                   lambda m: f'{m.group(1)}"{facts["target"] or device}"', text)
     text = re.sub(r'(PcdSmbiosSystemSku\|)"[^"]*"',
                   lambda m: f'{m.group(1)}"{model} ({facts["target"] or device})"', text)
+    # Assign deterministic unique PLATFORM_GUID rather than inheriting the template's.
+    plat_guid = uuid.uuid5(uuid.NAMESPACE_DNS, f"aurora-silicon.mu.{platform}Pkg.platform")
+    text = re.sub(r"(PLATFORM_GUID\s*=\s*)[0-9A-Fa-f-]+", rf"\g<1>{plat_guid}", text, count=1)
     dsc.write_text(text, encoding="utf-8")
+
+    # Assign deterministic unique PACKAGE_NAME, PACKAGE_GUID, and TokenSpaceGuid in .dec.
+    dec = dst / f"{platform}Pkg.dec"
+    if dec.is_file():
+        pkg_name = f"{platform}Pkg"
+        pkg_guid = uuid.uuid5(uuid.NAMESPACE_DNS, f"aurora-silicon.mu.{pkg_name}.package")
+        tok_guid = uuid.uuid5(uuid.NAMESPACE_DNS, f"aurora-silicon.mu.{pkg_name}.tokenspace")
+        tb = tok_guid.bytes
+        tok_c = (
+            f"{{ 0x{int.from_bytes(tb[0:4], 'big'):08x}, "
+            f"0x{int.from_bytes(tb[4:6], 'big'):04x}, "
+            f"0x{int.from_bytes(tb[6:8], 'big'):04x}, "
+            f"{{ {', '.join(f'0x{x:02x}' for x in tb[8:16])} }} }}"
+        )
+        dtxt = dec.read_text(encoding="utf-8")
+        dtxt = re.sub(r"(PACKAGE_NAME\s*=\s*)\S+", rf"\g<1>{pkg_name}", dtxt, count=1)
+        dtxt = re.sub(r"(PACKAGE_GUID\s*=\s*)[0-9A-Fa-f-]+", rf"\g<1>{pkg_guid}", dtxt, count=1)
+        dtxt = re.sub(
+            r"^\s*g\w+TokenSpaceGuid\s*=\s*\{[^\n]+\}",
+            f"  g{pkg_name}TokenSpaceGuid = {tok_c}",
+            dtxt,
+            count=1,
+            flags=re.M,
+        )
+        dec.write_text(dtxt, encoding="utf-8")
 
     if not laptop:
         inf = dst / "AcpiTables" / "DeviceAcpiTables.inf"

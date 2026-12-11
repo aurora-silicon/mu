@@ -19,8 +19,13 @@
 [Sources]
   #Bert.asl
   DBG2.aslc
+  FADT.aslc
   #EINJ.asl
-  #DSDT.asl
+  DSDT.asl
+  MCFG.aslc
+  PBTN.asl
+  SENS.asl
+  SMCG.asl
 
 [Packages]
   ArmPkg/ArmPkg.dec

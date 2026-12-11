@@ -283,7 +283,8 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferWidth|1280
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferHeight|720
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferPixelBpp|32
-  gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor|1
+  # 2x HiDPI glyph scaling on Retina panels (auto-clamps to 1x on 1280x720 fallback).
+  gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor|2
 
 [PcdsDynamicDefault.common]
   gEfiMdeModulePkgTokenSpaceGuid.PcdVideoHorizontalResolution|0

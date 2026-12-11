@@ -30,6 +30,8 @@
 
 [Sources]
   AppleUsbTypeCBringupDxe.c
+  AppleXhciQuiesceCore.c
+  AppleXhciQuiesceCore.h
 
 [Packages]
   MdePkg/MdePkg.dec
@@ -67,6 +69,7 @@
 
 [Guids]
   gEfiEndOfDxeEventGroupGuid
+  gEfiEventExitBootServicesGuid
 
 [Depex]
   TRUE

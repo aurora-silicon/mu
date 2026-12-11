@@ -1238,9 +1238,9 @@ AcpiPlatformEntryPoint (
 
   // Publish board-configured USB-C (TYPC) and USB4 devices with live ADT
   // tunables when guest USB-C ports are active. Non-fatal.
-  Status = AuraInstallUsbTables (AcpiTable);
-  if (EFI_ERROR (Status) && (Status != EFI_NOT_FOUND)) {
-    DEBUG ((DEBUG_ERROR, "Aura USB-C/USB4 ACPI: SSDT installation failed: %r\n", Status));
+  EFI_STATUS  UsbAcpiStatus = AuraInstallUsbTables (AcpiTable);
+  if (EFI_ERROR (UsbAcpiStatus) && (UsbAcpiStatus != EFI_NOT_FOUND)) {
+    DEBUG ((DEBUG_ERROR, "Aura USB-C/USB4 ACPI: SSDT installation failed: %r\n", UsbAcpiStatus));
   }
 
   //
@@ -1261,8 +1261,11 @@ AcpiPlatformEntryPoint (
   //
   NtasiDumpReservedMemoryMap ("AcpiPlatform");
 
-  //
-  // The driver does not require to be kept loaded.
-  //
+  // Keep resident when AuraUsb4PolicyProtocol was installed so BDS/AuroraBios
+  // can synchronize Thunderbolt IOMMU / Resizable BAR policy before OS boot.
+  if (!EFI_ERROR (UsbAcpiStatus)) {
+    return EFI_SUCCESS;
+  }
+
   return EFI_REQUEST_UNLOAD_IMAGE;
 }

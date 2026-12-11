@@ -195,9 +195,12 @@ PrioritizeRamdiskBoot (
     return EFI_OUT_OF_RESOURCES;
   }
 
+  // Use a dedicated high slot (Boot00FE) so AppleEspNvramDxe restoring
+  // persisted Boot0000..Boot000F (e.g. Boot0000=AuroraBios) later in BDS
+  // cannot clobber the appended RAM WinPE option pointed to by BootNext.
   Status = EfiBootManagerInitializeLoadOption (
              &LoadOption,
-             LoadOptionNumberUnassigned,
+             0x00FE,
              LoadOptionTypeBoot,
              LOAD_OPTION_ACTIVE,
              L"NTASI Appended RAM WinPE",

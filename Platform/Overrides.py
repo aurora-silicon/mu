@@ -110,6 +110,7 @@ class Override:
     library_class: str | None = None
     alternatives: tuple = field(default_factory=tuple)
     source: str = ""
+    optional: bool = False
 
 
 DXE_CORE_PATCH = Patch(
@@ -186,6 +187,21 @@ OVERRIDES = (
         original="PcBdsPkg/MsBootPolicy/MsBootPolicy.inf",
         override="AppleSiliconPkg/Override/PcBdsPkg/MsBootPolicy/MsBootPolicy.inf",
         source="mu_plus 99c64080efb2 + fa4cfd83ae6b",
+    ),
+    Override(
+        name="GraphicsConsoleDxe",
+        kind="module",
+        original="MdeModulePkg/Universal/Console/GraphicsConsoleDxe/GraphicsConsoleDxe.inf",
+        override="AppleSiliconPkg/Override/MdeModulePkg/Universal/Console/GraphicsConsoleDxe/GraphicsConsoleDxe.inf",
+        source="mu_basecore 11a8cedbb166 (HiDPI Blt glyph scaling on native 1:1 GOP)",
+    ),
+    Override(
+        name="UsbBusDxe",
+        kind="module",
+        original="MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBusDxe.inf",
+        override="AppleSiliconPkg/Override/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBusDxe.inf",
+        source="mu_basecore 11a8cedbb166 (bounded Stall-backed UsbRootHubInit)",
+        optional=True,
     ),
 )
 
@@ -449,6 +465,9 @@ def prove(report_path: Path, workspace: Path, output_base: Path | None = None, l
                 if a is not None and norm(str(a)) in image_infs:
                     alt_used.append((alt, image_infs[norm(str(a))]))
             if not alt_used:
+                if o.optional:
+                    out.append(f"PASS {o.name}: optional module absent from image; original {o.original} not in the image")
+                    continue
                 out.append(f"FAIL {o.name}: neither {o.override} nor a declared alternative is in the image")
                 failures += 1
                 continue

@@ -59,7 +59,6 @@ TryEmulateJ813PmuAccess (
   UINT32                      Instruction;
   UINT32                      Opcode;
   UINTN                       RegisterIndex;
-  UINT64                      RegisterValue;
 
   Context = SystemContext.SystemContextAArch64;
   if ((ExceptionType != EXCEPT_AARCH64_SYNCHRONOUS_EXCEPTIONS) ||
@@ -77,7 +76,6 @@ TryEmulateJ813PmuAccess (
     }
 
     Context->ELR += sizeof (Instruction);
-    DEBUG ((DEBUG_INFO, "J813: emulated MRS X%u, PMCCNTR_EL0 with CNTPCT_EL0\n", RegisterIndex));
     return TRUE;
   }
 
@@ -87,7 +85,6 @@ TryEmulateJ813PmuAccess (
     }
 
     Context->ELR += sizeof (Instruction);
-    DEBUG ((DEBUG_INFO, "J813: emulated MRS X%u, PMCR_EL0 as disabled\n", RegisterIndex));
     return TRUE;
   }
 
@@ -99,10 +96,7 @@ TryEmulateJ813PmuAccess (
     case 0xD51BEFE0U: // MSR PMCCFILTR_EL0, Xt
     case 0xD51B9C20U: // MSR PMCNTENSET_EL0, Xt
     case 0xD51B9E00U: // MSR PMUSERENR_EL0, Xt
-      RegisterValue = (RegisterIndex < 31U) ?
-                      ((UINT64 *)&Context->X0)[RegisterIndex] : 0;
       Context->ELR += sizeof (Instruction);
-      DEBUG ((DEBUG_INFO, "J813: ignored PMU MSR opcode 0x%08x from X%u=0x%Lx\n", Opcode, RegisterIndex, RegisterValue));
       return TRUE;
     default:
       return FALSE;

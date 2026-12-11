@@ -58,8 +58,8 @@ UNITS = {'g17': 'AuraG17GpuDevice.c', 'disp': 'AuraJ813DisplayDevice.c',
 ASL = pathlib.Path('Platform/J813BoardPkg/AcpiTables')
 HOST = pathlib.Path('Tests/e2e/acpi-table-loop-host.c')
 HOST_H = pathlib.Path('Tests/e2e/acpi-table-loop-host.h')
-QUIET = '7ad68ebf88463054ebc8faca9b16a51f9ecd4e1f'
-BASELINE = '45087b59e756eac1ed3341bf95d5fac4fe70220d'
+QUIET = '55af0b45c7a28eaf904511bf2a453409195bc1e8'
+BASELINE = '8b7b45dd78b8f7ef8b773154417d9836e7127299'
 
 # Boot 147's AURA8170 ranges 3-8 (Windows' allocated resources, GPU.asl order).
 REGIONS = [(0x103fff30000, 0x4000), (0x103fffb8000, 0x4000), (0x103fff38000, 0x80000),
@@ -267,7 +267,7 @@ def build(out, label, sources, loop_override=None):
             path.write_text('#include "acpi-table-loop-host.h"\n' + flatten(sources[name], sources))
             units.append(str(path))
     binary = out / label / 'loop'
-    command = ['clang', '-std=c17', '-O1', '-g', '-Wall', '-Wextra', '-Werror',
+    command = ['clang', '-std=c17', '-D_GNU_SOURCE', '-O1', '-g', '-Wall', '-Wextra', '-Werror',
                '-Wno-unused-parameter', '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
                '-I', str(inc), str(ROOT / HOST)] + units + ['-o', str(binary)]
     result = subprocess.run(command, text=True, capture_output=True)

@@ -41,6 +41,87 @@
 #include <Library/AppleDTLib.h>
 
 #include <Drivers/AppleUsbTypeCBringupDxe.h>
+#include "AppleXhciQuiesceCore.h"
+
+#define APPLE_MAX_REGISTERED_XHCI  8u
+
+typedef struct {
+  UINT64  Base;
+  UINT64  Size;
+} APPLE_REGISTERED_XHCI;
+
+STATIC APPLE_REGISTERED_XHCI  mRegisteredXhci[APPLE_MAX_REGISTERED_XHCI];
+STATIC UINTN                  mRegisteredXhciCount = 0;
+
+STATIC
+UINT32
+AppleXhciMmioRead32 (
+  VOID    *Ctx,
+  UINT32  Offset
+  )
+{
+  CONST APPLE_REGISTERED_XHCI  *Reg = (CONST APPLE_REGISTERED_XHCI *)Ctx;
+
+  return MmioRead32 ((UINTN)(Reg->Base + Offset));
+}
+
+STATIC
+VOID
+AppleXhciMmioWrite32 (
+  VOID    *Ctx,
+  UINT32  Offset,
+  UINT32  Value
+  )
+{
+  CONST APPLE_REGISTERED_XHCI  *Reg = (CONST APPLE_REGISTERED_XHCI *)Ctx;
+
+  MmioWrite32 ((UINTN)(Reg->Base + Offset), Value);
+}
+
+STATIC
+VOID
+AppleXhciMmioStallUs (
+  VOID    *Ctx,
+  UINT32  Microseconds
+  )
+{
+  (VOID)Ctx;
+  MicroSecondDelay (Microseconds);
+}
+
+STATIC CONST APPLE_XHCI_MMIO_OPS  mXhciQuiesceOps = {
+  AppleXhciMmioRead32,
+  AppleXhciMmioWrite32,
+  AppleXhciMmioStallUs
+};
+
+STATIC
+VOID
+EFIAPI
+AppleUsbTypeCBringupExitBootServicesCallback (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  UINTN  i;
+
+  (VOID)Event;
+  (VOID)Context;
+
+  //
+  // Quiesce any xHCI controller touched by UEFI XhciDxe with a clean
+  // USBCMD.HCRST + IMAN/USBSTS clear so no stale EfiBootServicesData ring
+  // pointers or pending interrupts survive into Windows USBXHCI.sys, while
+  // leaving DWC3 core/PHY/PIPE configuration (>= 0xC000) intact.
+  //
+  for (i = 0; i < mRegisteredXhciCount; i++) {
+    (VOID)AppleXhciQuiesceController (
+            &mXhciQuiesceOps,
+            &mRegisteredXhci[i],
+            mRegisteredXhci[i].Size
+            );
+  }
+}
 
 //
 // This driver is just a stub to bringup register the DWC3 controller(s) as a non-discoverable XHCI controller(s), which
@@ -137,6 +218,7 @@
 #define ATCPHY_USB2PHY_CTL_SIDDQ              BIT3
 #define ATCPHY_USB2PHY_SIG                    0x08
 #define ATCPHY_USB2PHY_SIG_VBUS               (BIT0 | BIT1 | BIT2 | BIT3)
+#define ATCPHY_USB2PHY_SIG_HOST               (7u << 12)
 #define ATCPHY_USB2PHY_MISCTUNE               0x1C
 #define ATCPHY_USB2PHY_MISCTUNE_APB_GATE_OFF  BIT29
 #define ATCPHY_USB2PHY_MISCTUNE_REF_GATE_OFF  BIT30
@@ -289,7 +371,8 @@
 #define USB_DART_T8110_TTBR_BASE              0x1400
 #define USB_DART_T8110_TTBR_VALID             BIT0
 
-STATIC EFI_STATUS UsbDartVerifyControllerBypass(IN UINT32 PortIndex) {
+STATIC EFI_STATUS UsbDartVerifyControllerBypass(IN UINT32 PortIndex,
+                                                OUT BOOLEAN *IsT8020Out) {
   CHAR8      NodeName[31];
   dt_node_t  *DartNode;
   CHAR8      *Compatible;
@@ -297,6 +380,10 @@ STATIC EFI_STATUS UsbDartVerifyControllerBypass(IN UINT32 PortIndex) {
   UINT32     Nsid;
   UINT32     TcrBase;
   UINT32     ExpectedTcr;
+
+  if (IsT8020Out != NULL) {
+    *IsT8020Out = FALSE;
+  }
 
   AsciiSPrint(NodeName, ARRAY_SIZE(NodeName), "dart-usb%d", PortIndex);
   DartNode = dt_get(NodeName);
@@ -315,7 +402,11 @@ STATIC EFI_STATUS UsbDartVerifyControllerBypass(IN UINT32 PortIndex) {
   if (AsciiStrCmp(Compatible, "dart,t8110") == 0) {
     TcrBase = USB_DART_T8110_TCR_BASE;
     ExpectedTcr = USB_DART_T8110_TCR_BYPASS;
-  } else if (AsciiStrCmp(Compatible, "dart,t6000") == 0) {
+  } else if (AsciiStrCmp(Compatible, "dart,t6000") == 0 ||
+             AsciiStrCmp(Compatible, "dart,t8020") == 0) {
+    if (IsT8020Out != NULL && AsciiStrCmp(Compatible, "dart,t8020") == 0) {
+      *IsT8020Out = TRUE;
+    }
     Nsid = USB_DART_T8020_NSID;
     TcrBase = USB_DART_T8020_TCR_BASE;
     ExpectedTcr = USB_DART_T8020_TCR_BYPASS;
@@ -460,7 +551,8 @@ STATIC EFI_STATUS AtcPhyReleaseDwc3AfterDart(IN UINT32 PortIndex,
                                              OUT UINTN *Usb2PhyOut,
                                              OUT UINTN *Usb2EvtOut,
                                              OUT BOOLEAN *IsT8142Out,
-                                             OUT BOOLEAN *IsT8122Out) {
+                                             OUT BOOLEAN *IsT8122Out,
+                                             OUT BOOLEAN *IsT8020Out) {
   CHAR8      NodeName[31];
   dt_node_t  *DrdNode;
   dt_node_t  *PhyNode;
@@ -474,7 +566,7 @@ STATIC EFI_STATUS AtcPhyReleaseDwc3AfterDart(IN UINT32 PortIndex,
   BOOLEAN    IsT8122;
   EFI_STATUS Status;
 
-  Status = UsbDartVerifyControllerBypass(PortIndex);
+  Status = UsbDartVerifyControllerBypass(PortIndex, IsT8020Out);
   if (EFI_ERROR(Status)) {
     return Status;
   }
@@ -570,8 +662,11 @@ STATIC EFI_STATUS AtcPhyReleaseDwc3AfterDart(IN UINT32 PortIndex,
 STATIC EFI_STATUS AtcPhyPowerOnUsb2AfterDwc3Release(IN UINT32 PortIndex,
                                                     IN UINTN Usb2Phy,
                                                     IN UINTN Usb2Evt,
-                                                    IN BOOLEAN UseUsb2Evt) {
+                                                    IN BOOLEAN UseUsb2Evt,
+                                                    IN BOOLEAN IsT8020) {
   UINT32 Ctl;
+  UINT32 SigBits = ATCPHY_USB2PHY_SIG_VBUS |
+                   (IsT8020 ? ATCPHY_USB2PHY_SIG_HOST : 0u);
 
   if (UseUsb2Evt) {
     // Host mode: leave set only the board's VBUS force bits. The default 0x0F
@@ -581,9 +676,9 @@ STATIC EFI_STATUS AtcPhyPowerOnUsb2AfterDwc3Release(IN UINT32 PortIndex,
     UINT32 Force = PcdGet32 (PcdAppleUsb2HostVbusForce) & ATCPHY_USB2PHY_SIG_VBUS;
     MmioAndThenOr32(Usb2Phy + ATCPHY_USB2PHY_SIG,
                     ~(UINT32)(ATCPHY_USB2PHY_SIG_VBUS & ~Force),
-                    Force);
+                    Force | (IsT8020 ? ATCPHY_USB2PHY_SIG_HOST : 0u));
   } else {
-    MmioOr32(Usb2Phy + ATCPHY_USB2PHY_SIG, ATCPHY_USB2PHY_SIG_VBUS);
+    MmioOr32(Usb2Phy + ATCPHY_USB2PHY_SIG, SigBits);
   }
   MicroSecondDelay(10);
   MmioAnd32(Usb2Phy + ATCPHY_USB2PHY_CTL, ~(UINT32)ATCPHY_USB2PHY_CTL_SIDDQ);
@@ -1383,6 +1478,7 @@ AppleUsbTypeCBringupDxeInitializeUsbController(IN UINT32 PortIndex,
   UINT32 Usb2PhyCfgReg;
   UINTN PipeHandler;
   UINTN Usb2Phy;
+  BOOLEAN IsT8020 = FALSE;
   UINTN Usb2Evt = 0;
   BOOLEAN IsT8142 = FALSE;
   BOOLEAN IsT8122 = FALSE;
@@ -1398,14 +1494,14 @@ AppleUsbTypeCBringupDxeInitializeUsbController(IN UINT32 PortIndex,
   // instances before this helper releases it.  Release happens immediately
   // before generic DWC3 core init and is reasserted if that init fails.
   //
-  Status = AtcPhyReleaseDwc3AfterDart(PortIndex, &PipeHandler, &Usb2Phy, &Usb2Evt, &IsT8142, &IsT8122);
+  Status = AtcPhyReleaseDwc3AfterDart(PortIndex, &PipeHandler, &Usb2Phy, &Usb2Evt, &IsT8142, &IsT8122, &IsT8020);
   if (EFI_ERROR(Status)) {
     DEBUG((DEBUG_ERROR, "AppleUsbTypeCBringupDxeInitializeUsbController: port %d "
            "reset/DART handoff failed: %r\n", PortIndex, Status));
     return Status;
   }
 
-  Status = AtcPhyPowerOnUsb2AfterDwc3Release(PortIndex, Usb2Phy, Usb2Evt, (IsT8142 || IsT8122));
+  Status = AtcPhyPowerOnUsb2AfterDwc3Release(PortIndex, Usb2Phy, Usb2Evt, (IsT8142 || IsT8122), IsT8020);
   if (EFI_ERROR(Status)) {
     DEBUG((DEBUG_ERROR, "AppleUsbTypeCBringupDxeInitializeUsbController: port %d "
            "USB2 PHY power-on failed: %r\n", PortIndex, Status));
@@ -1571,6 +1667,10 @@ AppleUsbTypeCBringupDxeBringupCallback(IN EFI_EVENT Event, IN VOID *Context)
     if (EFI_ERROR(Status)) {
       DEBUG((DEBUG_ERROR, "AppleUsbTypeCBringupDxeBringupCallback: controller %d "
              "registration failed: %r\n", Dwc3Index, Status));
+    } else if (mRegisteredXhciCount < APPLE_MAX_REGISTERED_XHCI) {
+      mRegisteredXhci[mRegisteredXhciCount].Base = Dwc3ControllerBaseAddr;
+      mRegisteredXhci[mRegisteredXhciCount].Size = Dwc3ControllerRegSize;
+      mRegisteredXhciCount++;
     }
   }
   return;
@@ -1586,6 +1686,7 @@ AppleUsbTypeCBringupDxeInitialize(
 {
     EFI_STATUS               Status;
     EFI_EVENT                EndOfDxeEvent;
+    EFI_EVENT                ExitBootServicesEvent;
     //
     // The UsbHcd code in edk2-platforms for NXP platforms (which also use DWC3 controllers) registers the initialization to take place at the end of DXE phase.
     // I'm not quite sure why this is the case, but to avoid problems, do likewise.
@@ -1598,6 +1699,14 @@ AppleUsbTypeCBringupDxeInitialize(
                                 NULL,
                                 &gEfiEndOfDxeEventGroupGuid,
                                 &EndOfDxeEvent);
+    if (!EFI_ERROR(Status)) {
+      (VOID)gBS->CreateEventEx(EVT_NOTIFY_SIGNAL,
+                               TPL_NOTIFY,
+                               AppleUsbTypeCBringupExitBootServicesCallback,
+                               NULL,
+                               &gEfiEventExitBootServicesGuid,
+                               &ExitBootServicesEvent);
+    }
 
     return Status;
 }

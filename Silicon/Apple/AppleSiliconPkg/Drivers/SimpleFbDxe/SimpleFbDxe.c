@@ -12,7 +12,6 @@
 #include <Library/CpuLib.h>
 #include <Library/DebugLib.h>
 #include <Library/DxeServicesTableLib.h>
-#include <Library/FrameBufferBltLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/PcdLib.h>
 #include <Library/UefiBootServicesTableLib.h>
@@ -79,29 +78,20 @@ DISPLAY_DEVICE_PATH mDisplayDevicePath = {
 
 /// Declares
 
-STATIC FRAME_BUFFER_CONFIGURE *mFrameBufferBltLibConfigure;
-STATIC UINTN mFrameBufferBltLibConfigureSize;
-
 /*
- * Integer-downscaled modes.
+ * Native 1:1 GOP framebuffer.
  *
- * The panel is HiDPI but the UEFI console is not: GraphicsConsoleDxe lays text
- * out on a fixed EFI_GLYPH_WIDTH x EFI_GLYPH_HEIGHT (8 x 19) grid and has no
- * notion of a scale factor, so on J813's 2560 x 1664 panel a glyph is 8 x 19
- * physical pixels and the console is unreadably small no matter how many rows
- * and columns it is given.
+ * SimpleFbDxe always publishes the real hardware scanout as Mode 0 with honest
+ * native HorizontalResolution, VerticalResolution, PixelsPerScanLine,
+ * FrameBufferBase, FrameBufferSize, and EDID. Direct linear-framebuffer
+ * consumers (bootmgfw.efi, Windows BasicDisplay, AuroraBios, AuroraCsm, BGRT)
+ * therefore always receive a coherent scanout regardless of boot path.
  *
- * Rather than teach the console about scaling -- it is MU_BASECORE code shared
- * with every other platform -- publish additional GOP modes at 1/N of the panel
- * and replicate each logical pixel into an N x N block on the way out. A 1/2
- * mode turns an 8 x 19 glyph into 16 x 38 physical pixels while still covering
- * the whole display.
- *
- * Mode 0 is always the native panel, unscaled and blitted by FrameBufferBltLib
- * exactly as before, so anything that wants the real scanout can still ask for
- * it. Only scaled modes take the replication path below.
+ * HiDPI UEFI text console scaling (PcdConsoleScaleDivisor) is handled inside
+ * the GraphicsConsoleDxe override via GOP Blt() rather than by dividing GOP
+ * geometry here.
  */
-#define SIMPLEFB_MAX_MODES 4
+#define SIMPLEFB_MAX_MODES 1
 
 STATIC UINT32               mModeScale[SIMPLEFB_MAX_MODES];
 STATIC UINT32               mModeCount;
@@ -111,52 +101,10 @@ STATIC UINT32               mNativeStridePixels;
 STATIC UINT32               mNativeDepth;
 STATIC EFI_PHYSICAL_ADDRESS mNativeFrameBufferBase;
 
-/*
- * A scaled mode is only worth publishing if what is left is still a sane
- * console. 640 x 480 is the floor the UEFI spec expects any GOP to be able to
- * describe, so stop before dropping under it.
- */
-#define SIMPLEFB_MIN_SCALED_WIDTH  640
-#define SIMPLEFB_MIN_SCALED_HEIGHT 480
-
 STATIC VOID SimpleFbBuildModeList(VOID)
 {
-  UINT32 Divisor = PcdGet32(PcdConsoleScaleDivisor);
-  UINT32 Scale;
-
-  mModeCount = 0;
-
-  /*
-   * Not opted in: publish the panel exactly as it is, one mode, blitted by
-   * FrameBufferBltLib. Byte-for-byte the behaviour every other Mac had before
-   * scaling existed.
-   */
-  if (Divisor <= 1) {
-    mModeScale[mModeCount++] = 1;
-    return;
-  }
-
-  /*
-   * Opted in: publish *only* divided geometry, largest first.
-   *
-   * The unscaled panel is deliberately not offered. PcBdsPkg's MsBootPolicy
-   * calls SetGraphicsConsoleMode(GCM_NATIVE_RES) before launching any boot
-   * option, and GraphicsConsoleHelper then picks the GOP's largest mode and
-   * writes it back into PcdVideoHorizontalResolution/VerticalResolution. A
-   * scaled mode therefore only survives to the application if it *is* the
-   * largest mode -- offering the raw panel above it gets reverted before the
-   * application ever draws, which is exactly what the first attempt did.
-   */
-  for (Scale = Divisor; mModeCount < SIMPLEFB_MAX_MODES; Scale *= 2) {
-    if ((mNativeWidth / Scale) < SIMPLEFB_MIN_SCALED_WIDTH ||
-        (mNativeHeight / Scale) < SIMPLEFB_MIN_SCALED_HEIGHT)
-      break;
-    mModeScale[mModeCount++] = Scale;
-  }
-
-  /* A panel too small to divide still needs one mode to be a valid GOP. */
-  if (mModeCount == 0)
-    mModeScale[mModeCount++] = 1;
+  mModeScale[0] = 1;
+  mModeCount    = 1;
 }
 
 /*
@@ -748,38 +696,14 @@ SimpleFbDxeInitialize(
   mDisplay.Mode->FrameBufferBase = FrameBufferAddress;
   mDisplay.Mode->FrameBufferSize = FrameBufferSize;
 
-  /* Create the FrameBufferBltLib configuration. */
-  Status = FrameBufferBltConfigure(
-      (VOID *)(UINTN)mDisplay.Mode->FrameBufferBase, mDisplay.Mode->Info,
-      mFrameBufferBltLibConfigure, &mFrameBufferBltLibConfigureSize);
-
-  if (Status == RETURN_BUFFER_TOO_SMALL) {
-    mFrameBufferBltLibConfigure = AllocatePool(mFrameBufferBltLibConfigureSize);
-    if (mFrameBufferBltLibConfigure != NULL) {
-      Status = FrameBufferBltConfigure(
-          (VOID *)(UINTN)mDisplay.Mode->FrameBufferBase, mDisplay.Mode->Info,
-          mFrameBufferBltLibConfigure, &mFrameBufferBltLibConfigureSize);
-    }
-  }
-
-  ASSERT_EFI_ERROR(Status);
-
   //
-  // The panel is the 14.2" J414s internal display: 302 x 196 mm, which is what
-  // turns 3024 x 1964 into ~246 DPI for the guest instead of the 96 DPI Windows
-  // assumes when no monitor geometry exists at all.
+  // Publish the true native panel geometry and EDID so every linear-FB
+  // consumer (bootmgfw.efi, Windows BasicDisplay, AuroraBios, AuroraCsm)
+  // sees the exact hardware scanout and stride.
   //
-  /*
-   * FrameBufferBltLib has now captured the real scanout, which is the only
-   * thing it is ever used for (mode scale 1). Mode 0 itself may be a divided
-   * mode, so publish its geometry from here on -- including to the EDID, so
-   * the timing the OS reads matches the framebuffer the GOP hands it.
-   */
-  mDisplay.Mode->Info->HorizontalResolution = mNativeWidth / mModeScale[0];
-  mDisplay.Mode->Info->VerticalResolution   = mNativeHeight / mModeScale[0];
-  if (mModeScale[0] != 1)
-    mDisplay.Mode->Info->PixelsPerScanLine =
-        mDisplay.Mode->Info->HorizontalResolution;
+  mDisplay.Mode->Info->HorizontalResolution = mNativeWidth;
+  mDisplay.Mode->Info->VerticalResolution   = mNativeHeight;
+  mDisplay.Mode->Info->PixelsPerScanLine    = mNativeStridePixels;
 
   SimpleFbBuildEdid(
       mDisplay.Mode->Info->HorizontalResolution,

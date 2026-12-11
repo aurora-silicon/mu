@@ -192,7 +192,6 @@ What it brings, and all of it is worth having:
 - `MacBookAir2026Pkg` and `MacBookProLate2025Pkg`.
 - `AppleMtpHidDxe`. Keyboard and trackpad over MTP inside UEFI. This is the
   difference between an installer you can use and one that needs a USB keyboard.
-- `WindowsPmuCompatDxe`, PMU access compatibility before handoff.
 - `AppleDartIoMmuDxe` identity mapping, which T8142's USB DART requires.
 - It also *reduces* `AcpiPlatform.c`, which is the direction this fork should be
   going anyway.

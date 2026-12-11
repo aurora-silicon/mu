@@ -35,6 +35,10 @@
   MemoryAllocationLib
   PcdLib
   UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
+
+[Guids]
+  gEfiEventReadyToBootGuid
 
 [FixedPcd]
   gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer

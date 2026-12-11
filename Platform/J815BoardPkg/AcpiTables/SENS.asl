@@ -1,5 +1,5 @@
 /** @file
-  J813 (Mac17,3 / T8142 / M5) Mac Sensors ACPI Table.
+  J815 (Mac17,4 / T8142 / M5) Mac Sensors ACPI Table.
 
   Publishes native Windows ACPI devices and thermal zones for all J813
   hardware sensors:

@@ -26,6 +26,7 @@
 #include <Library/IoLib.h>
 #include <Library/PrintLib.h>
 #include <Library/AppleDTLib.h>
+#include <AppendedRamdisk.h>
 
 //Device memory map configuration file for UEFI (this is to help with pagetable initialization)
 #include <Library/T810XFamilyVirtualMemoryMapDefines.h>
@@ -34,6 +35,9 @@
 
 #define DDR_ATTRIBUTES_CACHED           ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK
 #define DDR_ATTRIBUTES_UNCACHED         ARM_MEMORY_REGION_ATTRIBUTE_UNCACHED_UNBUFFERED
+
+STATIC CONST EFI_GUID  mNtasiAppendedRamdiskLocationHobGuid =
+  NTASI_APPENDED_RAMDISK_LOCATION_HOB_GUID;
 
 VOID BuildMemoryTypeInformationHob(VOID);
 
@@ -144,10 +148,14 @@ EFI_STATUS EFIAPI MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 U
   EFI_RESOURCE_ATTRIBUTE_TYPE   ResourceAttributes;
   UINT64                        ResourceLength;
   EFI_PEI_HOB_POINTERS          NextHob;
-  EFI_PHYSICAL_ADDRESS          FdTop;
-  EFI_PHYSICAL_ADDRESS          SystemMemoryTop;
-  EFI_PHYSICAL_ADDRESS          ResourceTop;
-  BOOLEAN                       Found;
+  EFI_PHYSICAL_ADDRESS                 FdTop;
+  EFI_PHYSICAL_ADDRESS                 SystemMemoryTop;
+  EFI_PHYSICAL_ADDRESS                 ResourceTop;
+  EFI_PHYSICAL_ADDRESS                 AppendedTop;
+  CONST NTASI_APPENDED_RAMDISK_HEADER  *AppendedHeader;
+  UINT64                               AppendedReservationSize;
+  NTASI_APPENDED_RAMDISK_LOCATION      AppendedLocation;
+  BOOLEAN                              Found;
 
   // build up virtual memory map
   BuildVirtualMemoryMap(&MemoryTable);
@@ -272,6 +280,63 @@ EFI_STATUS EFIAPI MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 U
 
     ASSERT (Found);
   }
+
+  //
+  // m1n1 / Aura may place a page-sized NTASI header and a GPT/FAT ramdisk
+  // directly after the declared FD region. Keep that range out of PEI/DXE
+  // allocators and publish its physical location to BootRamdiskHelperDxe.
+  //
+  AppendedReservationSize = 0;
+  AppendedHeader          = (CONST NTASI_APPENDED_RAMDISK_HEADER *)(UINTN)FdTop;
+  if (AppendedHeader->Signature == NTASI_APPENDED_RAMDISK_SIGNATURE) {
+    if (!NtasiValidateAppendedRamdisk (
+           AppendedHeader,
+           NTASI_APPENDED_RAMDISK_MAX_MAPPED_SPAN,
+           FALSE,
+           NULL,
+           NULL,
+           &AppendedReservationSize
+           ))
+    {
+      DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: invalid appended ramdisk header at 0x%lx\n", FdTop));
+      return EFI_COMPROMISED_DATA;
+    }
+
+    AppendedTop = FdTop + AppendedReservationSize;
+    if ((AppendedTop < FdTop) ||
+        (AppendedTop > SystemMemoryTop) ||
+        (AppendedReservationSize > MAX_UINT32))
+    {
+      DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: appended ramdisk lies outside T810X system RAM\n"));
+      return EFI_COMPROMISED_DATA;
+    }
+
+    ReserveMemoryRegion (FdTop, (UINT32)AppendedReservationSize);
+
+    AppendedLocation.Signature             = NTASI_APPENDED_RAMDISK_LOCATION_SIGNATURE;
+    AppendedLocation.Version               = NTASI_APPENDED_RAMDISK_LOCATION_VERSION;
+    AppendedLocation.StructureSize         = sizeof (AppendedLocation);
+    AppendedLocation.HeaderPhysicalAddress = FdTop;
+    AppendedLocation.ReservationSize       = AppendedReservationSize;
+    if (BuildGuidDataHob (
+          &mNtasiAppendedRamdiskLocationHobGuid,
+          &AppendedLocation,
+          sizeof (AppendedLocation)
+          ) == NULL)
+    {
+      DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: cannot publish appended ramdisk location HOB\n"));
+      return EFI_OUT_OF_RESOURCES;
+    }
+
+    DEBUG ((
+      DEBUG_INFO,
+      "MemoryInitPeiLib: reserved appended ramdisk and published location HOB at 0x%lx (0x%lx bytes)\n",
+      FdTop,
+      AppendedReservationSize
+      ));
+  } else {
+    DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: no appended ramdisk header at FdTop 0x%lx\n", FdTop));
+  }
   
   //reserve secondary stacks carveouts passed into cpm-impl-reg 
   for(int i = 0; i < PcdGet32(PcdCoreCount); i++){
@@ -289,6 +354,10 @@ EFI_STATUS EFIAPI MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 U
   }
 
 
+
+  // Reserve PrePi's fixed boot_args and ADT copies so DXE never reuses them.
+  ReserveMemoryRegion (FixedPcdGet64 (PcdBootArgsPointer), 0x4000);
+  ReserveMemoryRegion (FixedPcdGet64 (PcdAdtPointer), 0x200000);
 
   // Build Memory Allocation Hob
   InitMmu (MemoryTable);

@@ -44,18 +44,38 @@
 
 [BuildOptions.common]
   GCC:*_*_AARCH64_CC_FLAGS = -DSILICON_PLATFORM=8103
-  *_*_*_CC_FLAGS = -D DISABLE_NEW_DEPRECATED_INTERFACES -D HAS_MEMCPY_INTRINSICS
+  *_*_*_CC_FLAGS = -D DISABLE_NEW_DEPRECATED_INTERFACES -D HAS_MEMCPY_INTRINSICS -DNTASI_J813_PMCCNTR_EMULATION=1 -DT810X_MADT_OMIT_GIC_ITS=1 -DJ313_UNIFIED_LOADER_PROBE=1
+  *_*_*_PP_FLAGS = -DNTASI_J813_PMCCNTR_EMULATION=1 -DT810X_MADT_OMIT_GIC_ITS=1
+  *_*_*_ASLCC_FLAGS = -DT810X_MADT_OMIT_GIC_ITS=1
 
 [PcdsFixedAtBuild.common]
+  gEfiMdeModulePkgTokenSpaceGuid.PcdResetOnMemoryTypeInformationChange|FALSE
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModel|"MacBook Air (Mid 2020)"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber|"MacBookAir10,1"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku|"MacBook Air (MacBookAir10,1)"
-  
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosPCoreMaxFreqMhz|3204
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosBootFreqMhz|3204
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleUartBase|0x235200000
+  gArmTokenSpaceGuid.PcdGicDistributorBase|0xf00000000
+  gArmTokenSpaceGuid.PcdGicRedistributorsBase|0xf10000000
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrResetBase|0x23b7003f0
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieStBase|0x23b700418
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieStSysBase|0
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieSt1SysBase|0
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPublishedInterrupt|590
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsExpectedPhysicalInterrupt|590
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPublishAcpiDevice|TRUE
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPublishBlockIo|TRUE
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPerformDxeBringUp|TRUE
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPreserveForOs|TRUE
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Controllers|2
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsbDisabledAcpiPolicy|TRUE
 
 [Components.common]
 
   MacBookAirMid2020Pkg/AcpiTables/DeviceAcpiTables.inf
 
+!include MacBookAirFamilyPkg/MacBookAirFamily.dsc.inc
 !include T810XFamilyPkg/T810XFamilyPkg.dsc.inc
 !include AppleSiliconPkg/AppleSiliconPkg.dsc.inc
 !include AppleSiliconPkg/FrontpageDsc.inc

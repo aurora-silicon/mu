@@ -143,20 +143,10 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPerformDxeBringUp|$(NTASI_ANS_DXE_BRINGUP)
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPublishBlockIo|$(NTASI_ANS_PUBLISH_BLOCK_IO)
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPreserveForOs|$(NTASI_ANS_PRESERVE_FOR_OS)
-  # J413's only keyboard is internal (MTP over dockchannel), and there is no UEFI
-  # driver for it yet, so the USB class keyboard path in ConIn can never resolve.
-  # Leaving it there makes the console depend on the USB stack, which stalls in
-  # UsbRootHubInit at ReadyToBoot before BDS attempts any boot option -- see
-  # docs/NEXT-STEPS.md attempt 30. XhciDxe stays registered either way.
-  # Set back to TRUE once USB enumeration completes, or once an external USB
-  # keyboard is wanted for the menu.
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectUsbKeyboardConsole|FALSE
-  # THE actual cause of the UsbRootHubInit stall (attempt 31). PostReadyToBoot()
-  # calls EfiBootManagerConnectAll() because the boot target is the internal
-  # Shell; that binds XhciDxe and hangs before the Shell image ever starts.
-  # FALSE gets a Shell prompt over the VUART, from which `connect -r` reproduces
-  # the stall interactively. Set back to TRUE once USB enumeration completes.
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectAllForInternalShell|FALSE
+  # UsbBusDxe override provides bounded Stall-backed UsbRootHubInit and
+  # ExitBootServices xHCI HCRST quiesce, enabling UEFI USB keyboard and Shell enumeration.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectUsbKeyboardConsole|TRUE
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectAllForInternalShell|TRUE
   # The installed resident m1n1 remains the recovery-safe proxy, but the J413
   # launch path RAM-chainloads the current hypervisor before entering Mu.  That
   # hypervisor reserves uart0 and maps it to the secondary USB CDC endpoint, so
@@ -222,37 +212,10 @@ MdeModulePkg/Application/HelloWorld/HelloWorld.inf
 AppleSiliconPkg/Application/StorageProbe/StorageProbe.inf
 
 #
-# Deliberately after the !includes: the last assignment wins, and the family
-# include sets its own value. A block placed above them is silently overridden.
 #
-# J413's panel is 2560 x 1664 and the UEFI console draws glyphs at a fixed
-# 8 x 19 physical pixels, which is unreadable here. Halving the published
-# geometry gives a 1280 x 832 GOP whose pixels SimpleFbDxe replicates 2x2 into
-# the real scanout, so every glyph becomes 16 x 38 physical pixels and the
-# console still covers the whole display (160 columns x 43 rows).
-#
-# The four PcdVideo*Resolution values stay 0 ("use the largest mode the GOP
-# offers") from MacBookAirFamily.dsc.inc: with the divisor applied, the largest
-# mode already IS 1280 x 832, so nothing needs to name a resolution.
-#
-# NOTE: this is the geometry the OS inherits at ExitBootServices, and
-# BasicDisplay has no other source of it on this platform. Set the divisor back
-# to 1 to hand Windows the full 2560 x 1664 scanout again.
-#
-# DISABLED (set to 1) until scaling is safe for direct-framebuffer consumers.
-#
-# A divisor of 2 does give a readable console -- measured 1280x832, Mode 4,
-# glyphs at 16x38 physical pixels covering the panel. But it publishes
-# PixelsPerScanLine=1280 against a scanout that is still 2560 pixels wide with a
-# 2560-pixel stride, and that is only coherent for callers that go through
-# GOP Blt(). bootmgfw.efi and BasicDisplay do not: they take FrameBufferBase and
-# PixelsPerScanLine and write the linear framebuffer directly, so they render
-# with the wrong stride. Observed as a blank screen after bootmgfw.efi loaded.
-#
-# Fixing this properly means keeping the raw panel as the largest GOP mode (so
-# GCM_NATIVE_RES hands the OS a coherent framebuffer) while getting the console
-# onto a scaled mode some other way than being the maximum -- the mode-ordering
-# route in SimpleFbDxe cannot satisfy both at once.
+# Deliberately after the !includes: GraphicsConsoleDxe scales UEFI text glyphs
+# 2x while SimpleFbDxe keeps the native 2560 x 1664 GOP framebuffer 1:1 for
+# bootmgfw.efi, BasicDisplay, and AuroraBios.
 #
 [PcdsFixedAtBuild.common]
-  gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor|1
+  gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor|2

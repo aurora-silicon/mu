@@ -78,6 +78,7 @@
 [Protocols]
   gEfiAcpiTableProtocolGuid                     ## CONSUMES
   gEfiFirmwareVolume2ProtocolGuid               ## CONSUMES
+  gAuroraUsb4PolicyProtocolGuid                 ## PRODUCES
 
 [FixedPcd]
   # Read by Include/Platform/NtasiMediaJ414s.h to refuse a build that would

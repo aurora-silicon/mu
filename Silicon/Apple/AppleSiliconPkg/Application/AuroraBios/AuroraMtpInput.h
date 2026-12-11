@@ -86,6 +86,8 @@ typedef struct {
 } AURORA_MTP_PREBOOT_HANDOFF;
 
 // FPWM Keyboard Backlight constants
+#ifndef AURORA_KBL_CONTEXT_DEFINED
+#define AURORA_KBL_CONTEXT_DEFINED
 #define AURORA_KBL_FPWM_CTRL        0x00u
 #define AURORA_KBL_FPWM_OFF_CYCLES  0x18u
 #define AURORA_KBL_FPWM_ON_CYCLES   0x1Cu
@@ -94,6 +96,15 @@ typedef struct {
 #define AURORA_KBL_CLOCK_HZ         24000000ULL
 #define AURORA_KBL_PERIOD_NS        40000u
 #define AURORA_KBL_TOTAL_CYCLES     960u
+
+typedef struct {
+  BOOLEAN  Available;
+  UINT64   PwmBase;
+  UINT64   LeafPsAddr;
+  UINT64   ParentPsAddr;
+  UINT32   CurrentBrightness;
+} AURORA_KBL_CONTEXT;
+#endif
 
 // J804 (M6 / T8152) Carrier I0 Input Mailbox ("M6IN") constants
 // Contract matches Platform/MacBookPro2026Pkg/Include/J804Windows.h and
@@ -257,14 +268,6 @@ typedef struct {
   UINT8                     PrevM6InBitmap[AURORA_M6IN_KBD_BITMAP_LEN];
 } AURORA_MTP_CONTEXT;
 
-typedef struct {
-  BOOLEAN  Available;
-  UINT64   PwmBase;
-  UINT64   LeafPsAddr;
-  UINT64   ParentPsAddr;
-  UINT32   CurrentBrightness;
-} AURORA_KBL_CONTEXT;
-
 // ---------------------------------------------------------------------------
 // Portable Host-Testable Protocol & Decoder Functions
 // ---------------------------------------------------------------------------
@@ -349,12 +352,14 @@ AuroraMtpDecodeTrackpadReport (
   AURORA_MTP_INPUT_EVENTS  *Events
   );
 
+#ifdef AURORA_BIOS_HOST_TEST
 VOID
 AuroraKblComputeCycles (
   UINT32  Brightness,
   UINT32  *OnCycles,
   UINT32  *OffCycles
   );
+#endif
 
 BOOLEAN
 AuroraMtpBuildPrebootHandoff (
@@ -412,6 +417,11 @@ AuroraMtpHwPublishHandoff (
   );
 
 VOID
+AuroraMtpHwYieldToConIn (
+  IN OUT AURORA_MTP_CONTEXT  *Ctx
+  );
+
+VOID
 AuroraMtpHwResume (
   IN OUT AURORA_MTP_CONTEXT  *Ctx
   );
@@ -430,17 +440,7 @@ AuroraMtpHwPollRaw (
   OUT    AURORA_MTP_INPUT_EVENTS  *Events
   );
 
-BOOLEAN
-AuroraKblHwInit (
-  OUT AURORA_KBL_CONTEXT  *Kbl,
-  IN  UINT32              InitialBrightness
-  );
-
-VOID
-AuroraKblHwSetBrightness (
-  IN OUT AURORA_KBL_CONTEXT  *Kbl,
-  IN     UINT32              Brightness
-  );
+#include <Library/AuroraKblHwLib.h>
 
 #endif  // !AURORA_BIOS_HOST_TEST
 

@@ -101,7 +101,8 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferWidth|1280
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferHeight|720
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferPixelBpp|32
-  gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor|1
+  # Auto scale (0): 1x on 720p/1080p external monitors, 2x on 4K/5K & J804_M1 Retina.
+  gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor|0
 
 [PcdsDynamicDefault.common]
   gEfiMdeModulePkgTokenSpaceGuid.PcdVideoHorizontalResolution|0

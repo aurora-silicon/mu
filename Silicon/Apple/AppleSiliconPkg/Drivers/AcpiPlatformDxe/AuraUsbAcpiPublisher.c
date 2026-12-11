@@ -20,6 +20,7 @@
 #include <Library/MemoryAllocationLib.h>
 #include <Library/PrintLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <Protocol/AuroraUsb4Policy.h>
 
 #include "AuraUsbAcpiPublisher.h"
 
@@ -484,6 +485,74 @@ typedef struct {
   UINT32                     PayloadCursor;
 } HANDOFF_BUILDER;
 
+typedef struct {
+  AURORA_USB4_POLICY_PROTOCOL  Protocol;
+  EFI_ACPI_TABLE_PROTOCOL      *AcpiTable;
+  CONST AURA_USB_BOARD_DESC    *Board;
+  UINT32                       GuestPortMask;
+  UINT8                        *HandoffBuf;
+  UINT32                       PolicyOffset;
+  UINTN                        Usb4TableHandle;
+  AURA_USB4_PCIE_POLICY        Policy;
+  BOOLEAN                      Active;
+} AURA_USB4_POLICY_STATE;
+
+STATIC AURA_USB4_POLICY_STATE  mUsb4PolicyState;
+
+STATIC
+VOID
+ExtractApciecRanges (
+  IN  UINT32                      PortIndex,
+  IN  CONST AURA_USB_BOARD_DESC   *Board,
+  OUT AURA_USB4_PORT_PCI_WINDOWS  *OutWin
+  )
+{
+  CHAR8         NodeName[16];
+  dt_node_t     *Node;
+  UINTN         Len = 0;
+  CONST UINT32  *Ranges;
+  UINTN         Count;
+  UINTN         i;
+
+  ZeroMem (OutWin, sizeof (*OutWin));
+  OutWin->EcamBase = Board->EcamBase + (UINT64)PortIndex * Board->EcamStride;
+  OutWin->EcamSize = Board->EcamMapSize;
+
+  AsciiSPrint (NodeName, sizeof (NodeName), "apciec%u", PortIndex);
+  Node = dt_get (NodeName);
+  if (Node == NULL) {
+    return;
+  }
+
+  Ranges = (CONST UINT32 *)dt_node_prop (Node, "ranges", &Len);
+  if ((Ranges == NULL) || (Len < 28U)) {
+    return;
+  }
+
+  Count = Len / 28U;
+  for (i = 0; i < Count; i++) {
+    UINT32   Flags  = Ranges[i * 7U + 0U];
+    UINT32   Space  = (Flags >> 24) & 0x03U;
+    BOOLEAN  Pref   = ((Flags >> 30) & 0x01U) != 0;
+    UINT64   Parent = (UINT64)Ranges[i * 7U + 3U] | ((UINT64)Ranges[i * 7U + 4U] << 32);
+    UINT64   Size   = (UINT64)Ranges[i * 7U + 5U] | ((UINT64)Ranges[i * 7U + 6U] << 32);
+
+    if (Size == 0) {
+      continue;
+    }
+    if ((Space == 3U) && (Size > OutWin->Mmio64Size)) {
+      OutWin->Mmio64Base = Parent;
+      OutWin->Mmio64Size = Size;
+    } else if ((Space == 2U) && Pref && (Size > OutWin->Pref32Size)) {
+      OutWin->Pref32Base = Parent;
+      OutWin->Pref32Size = Size;
+    } else if ((Space == 2U) && !Pref && (Size > OutWin->Mmio32Size)) {
+      OutWin->Mmio32Base = Parent;
+      OutWin->Mmio32Size = Size;
+    }
+  }
+}
+
 STATIC
 UINT32
 ComputeCrc32 (
@@ -691,21 +760,23 @@ VOID
 BuilderFinalize (
   IN OUT HANDOFF_BUILDER            *B,
   IN     CONST AURA_USB_BOARD_DESC  *Board,
-  IN     UINT32                     GuestPortMask
+  IN     UINT32                     GuestPortMask,
+  IN     UINT32                     ProxyUsb4PortMask
   )
 {
   AURA_USBC_HANDOFF_HEADER  Hdr;
 
   ZeroMem (&Hdr, sizeof (Hdr));
-  Hdr.Magic         = AURA_USBC_HANDOFF_MAGIC;
-  Hdr.Version       = AURA_USBC_HANDOFF_VERSION;
-  Hdr.TotalSize     = B->Capacity;
-  Hdr.UsedBytes     = B->PayloadCursor;
-  Hdr.ChipId        = Board->ChipId;
-  Hdr.BoardId       = Board->BoardId;
-  Hdr.GuestPortMask = GuestPortMask;
-  Hdr.SectionCount  = B->SectionCount;
-  Hdr.Crc32         = 0;
+  Hdr.Magic             = AURA_USBC_HANDOFF_MAGIC;
+  Hdr.Version           = AURA_USBC_HANDOFF_VERSION;
+  Hdr.TotalSize         = B->Capacity;
+  Hdr.UsedBytes         = B->PayloadCursor;
+  Hdr.ChipId            = Board->ChipId;
+  Hdr.BoardId           = Board->BoardId;
+  Hdr.GuestPortMask     = GuestPortMask;
+  Hdr.SectionCount      = B->SectionCount;
+  Hdr.Crc32             = 0;
+  Hdr.ProxyUsb4PortMask = ProxyUsb4PortMask;
 
   CopyMem (B->Buffer, &Hdr, sizeof (Hdr));
   CopyMem (
@@ -896,10 +967,12 @@ Done:
 STATIC
 EFI_STATUS
 InstallUsb4Ssdt (
-  IN EFI_ACPI_TABLE_PROTOCOL    *AcpiTable,
-  IN CONST AURA_USB_BOARD_DESC  *Board,
-  IN UINT32                     GuestPortMask,
-  IN UINT64                     HandoffBase
+  IN  EFI_ACPI_TABLE_PROTOCOL      *AcpiTable,
+  IN  CONST AURA_USB_BOARD_DESC    *Board,
+  IN  UINT32                       GuestPortMask,
+  IN  UINT64                       HandoffBase,
+  IN  CONST AURA_USB4_PCIE_POLICY  *Policy,
+  OUT UINTN                        *OutTableHandle OPTIONAL
   )
 {
   AML_ROOT_NODE_HANDLE         Root = NULL;
@@ -913,6 +986,10 @@ InstallUsb4Ssdt (
   EFI_STATUS                   Status;
   UINT32                       p;
   UINTN                        i;
+
+  if (OutTableHandle != NULL) {
+    *OutTableHandle = 0;
+  }
 
   Status = AmlCodeGenDefinitionBlock ("SSDT", "AURORA", Board->Usb4OemTableId, 1, &Root);
   if (EFI_ERROR (Status)) { goto Done; }
@@ -991,22 +1068,124 @@ InstallUsb4Ssdt (
     Status = AmlAddNameIntegerPackage ("aura,apciec0-msi-gsiv-base", Board->Apciec0MsiGsivBase, DsdPkg);
     if (EFI_ERROR (Status)) { goto Done; }
   }
+  if (Policy != NULL) {
+    Status = AmlAddNameIntegerPackage ("aura,tbt-iommu-mode", Policy->IommuMode, DsdPkg);
+    if (EFI_ERROR (Status)) { goto Done; }
+    Status = AmlAddNameIntegerPackage ("aura,pcie-rebar-enable", Policy->ResizableBarEnable, DsdPkg);
+    if (EFI_ERROR (Status)) { goto Done; }
+    if (Policy->DramSize != 0) {
+      Status = AmlAddNameIntegerPackage ("aura,dram-base", Policy->DramBase, DsdPkg);
+      if (EFI_ERROR (Status)) { goto Done; }
+      Status = AmlAddNameIntegerPackage ("aura,dram-size", Policy->DramSize, DsdPkg);
+      if (EFI_ERROR (Status)) { goto Done; }
+    }
+    for (p = 0; (p < Board->MaxPorts) && (p < AURA_USB4_MAX_POLICY_PORTS); p++) {
+      CHAR8  PropName[32];
+      if (((GuestPortMask & (1U << p)) == 0) || (Policy->Ports[p].Mmio64Size == 0)) {
+        continue;
+      }
+      AsciiSPrint (PropName, sizeof (PropName), "aura,apciec%u-mmio64-base", p);
+      Status = AmlAddNameIntegerPackage (PropName, Policy->Ports[p].Mmio64Base, DsdPkg);
+      if (EFI_ERROR (Status)) { goto Done; }
+      AsciiSPrint (PropName, sizeof (PropName), "aura,apciec%u-mmio64-size", p);
+      Status = AmlAddNameIntegerPackage (PropName, Policy->Ports[p].Mmio64Size, DsdPkg);
+      if (EFI_ERROR (Status)) { goto Done; }
+    }
+  }
 
   Status = AmlSerializeDefinitionBlock (Root, &Table);
   if (EFI_ERROR (Status)) { goto Done; }
 
   Status = AcpiTable->InstallAcpiTable (AcpiTable, Table, Table->Length, &TableHandle);
   if (!EFI_ERROR (Status)) {
+    if (OutTableHandle != NULL) {
+      *OutTableHandle = TableHandle;
+    }
     DEBUG ((
       DEBUG_INIT | DEBUG_INFO,
-      "Aura USB4 ACPI (%a): %a (USB4) published, guest_mask=0x%x, handoff=0x%lx\n",
-      Board->BoardName, Board->Usb4Hid, GuestPortMask, HandoffBase
+      "Aura USB4 ACPI (%a): %a (USB4) published, guest_mask=0x%x, handoff=0x%lx, iommu=%u, rebar=%u, mmio64[0]=0x%lx+%uMiB\n",
+      Board->BoardName, Board->Usb4Hid, GuestPortMask, HandoffBase,
+      (Policy != NULL) ? Policy->IommuMode : 0U,
+      (Policy != NULL) ? Policy->ResizableBarEnable : 0U,
+      (Policy != NULL) ? Policy->Ports[0].Mmio64Base : 0ULL,
+      (Policy != NULL) ? (UINT32)(Policy->Ports[0].Mmio64Size >> 20) : 0U
       ));
   }
 
 Done:
   if (Table != NULL) { FreePool (Table); }
   if (Root != NULL) { AmlDeleteTree (Root); }
+  return Status;
+}
+
+STATIC
+EFI_STATUS
+EFIAPI
+AuraUsb4UpdatePolicy (
+  IN AURORA_USB4_POLICY_PROTOCOL  *This,
+  IN UINT8                        TbtIommuMode,
+  IN UINT8                        PcieResizableBar
+  )
+{
+  AURA_USBC_HANDOFF_HEADER  *Hdr;
+  UINT32                    NewCrc;
+  EFI_STATUS                Status;
+  UINTN                     NewHandle = 0;
+
+  if ((This == NULL) || !mUsb4PolicyState.Active || (mUsb4PolicyState.HandoffBuf == NULL)) {
+    return EFI_NOT_READY;
+  }
+  if ((TbtIommuMode >= AURA_USB4_IOMMU_COUNT) || (PcieResizableBar > 1U)) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  mUsb4PolicyState.Policy.IommuMode          = TbtIommuMode;
+  mUsb4PolicyState.Policy.ResizableBarEnable = PcieResizableBar;
+
+  if ((mUsb4PolicyState.PolicyOffset + sizeof (AURA_USB4_PCIE_POLICY)) <= AURA_USBC_HANDOFF_SIZE) {
+    CopyMem (
+      mUsb4PolicyState.HandoffBuf + mUsb4PolicyState.PolicyOffset,
+      &mUsb4PolicyState.Policy,
+      sizeof (AURA_USB4_PCIE_POLICY)
+      );
+    Hdr        = (AURA_USBC_HANDOFF_HEADER *)mUsb4PolicyState.HandoffBuf;
+    Hdr->Crc32 = 0;
+    NewCrc     = ComputeCrc32 (mUsb4PolicyState.HandoffBuf, Hdr->UsedBytes);
+    Hdr->Crc32 = NewCrc;
+    WriteBackInvalidateDataCacheRange (mUsb4PolicyState.HandoffBuf, AURA_USBC_HANDOFF_SIZE);
+  } else {
+    NewCrc = 0;
+  }
+
+  if (mUsb4PolicyState.Usb4TableHandle != 0) {
+    (VOID)mUsb4PolicyState.AcpiTable->UninstallAcpiTable (
+                                        mUsb4PolicyState.AcpiTable,
+                                        mUsb4PolicyState.Usb4TableHandle
+                                        );
+    mUsb4PolicyState.Usb4TableHandle = 0;
+  }
+
+  Status = InstallUsb4Ssdt (
+             mUsb4PolicyState.AcpiTable,
+             mUsb4PolicyState.Board,
+             mUsb4PolicyState.GuestPortMask,
+             (UINT64)(UINTN)mUsb4PolicyState.HandoffBuf,
+             &mUsb4PolicyState.Policy,
+             &NewHandle
+             );
+  if (!EFI_ERROR (Status)) {
+    mUsb4PolicyState.Usb4TableHandle = NewHandle;
+  }
+  DEBUG ((
+    DEBUG_ERROR,
+    "[Bds] Aura USB4/eGPU policy synced (%a): IOMMU=%u ReBAR=%u handoff=0x%lx crc=0x%08x (%r)\n",
+    mUsb4PolicyState.Board->BoardName,
+    TbtIommuMode,
+    PcieResizableBar,
+    (UINT64)(UINTN)mUsb4PolicyState.HandoffBuf,
+    NewCrc,
+    Status
+    ));
   return Status;
 }
 
@@ -1038,6 +1217,8 @@ AuraInstallUsbTables (
   UINT32                     BoardId = 0;
   CONST AURA_USB_BOARD_DESC  *Board;
   UINT32                     GuestMask = 0;
+  UINT32                     ProxyUsb4Mask = 0;
+  UINT32                     RequestedProxyUsb4Mask = 0;
   UINT32                     p;
   HANDOFF_BUILDER            TypecBuilder;
   HANDOFF_BUILDER            Usb4Builder;
@@ -1084,13 +1265,26 @@ AuraInstallUsbTables (
     }
   }
 
+  /* Optional same-port proxy USB2 + guest USB4/CIO mask published by Aura. */
+  Prop = dt_get_prop ("/chosen", "aura,proxy-usb4-port-mask", &Len);
+  if ((Prop != NULL) && (Len == sizeof (RequestedProxyUsb4Mask))) {
+    CopyMem (&RequestedProxyUsb4Mask, Prop, sizeof (RequestedProxyUsb4Mask));
+  }
+
   for (p = 0; p < Board->MaxPorts; p++) {
     CHAR8  DrdName[16];
     CHAR8  PhyName[16];
+    CHAR8  AcioName[16];
     AsciiSPrint (DrdName, sizeof (DrdName), "usb-drd%u", p);
     AsciiSPrint (PhyName, sizeof (PhyName), "atc-phy%u", p);
+    AsciiSPrint (AcioName, sizeof (AcioName), "acio%u", p);
     if ((dt_get (DrdName) != NULL) && (dt_get (PhyName) != NULL)) {
       GuestMask |= (1U << p);
+    } else if (((RequestedProxyUsb4Mask & (1U << p)) != 0) &&
+               (dt_get (PhyName) != NULL) && (dt_get (AcioName) != NULL))
+    {
+      GuestMask     |= (1U << p);
+      ProxyUsb4Mask |= (1U << p);
     }
   }
 
@@ -1134,10 +1328,12 @@ AuraInstallUsbTables (
       AUSPMA_RX_TOP_PMAFSM_RX_CTRL_EQ_CDRLOCK_ON_START, 0U
       );
 
-    /* 2. Extract live ADT usb-drd tunables. */
-    AsciiSPrint (NodeName, sizeof (NodeName), "usb-drd%u", p);
-    Node = dt_get (NodeName);
-    BuilderExtractFromNode (&TypecBuilder, Node, (UINT16)p, mDrdTunables, ARRAY_SIZE (mDrdTunables));
+    /* 2. Extract live ADT usb-drd tunables (skip on proxy-shared USB4-only ports). */
+    if ((ProxyUsb4Mask & (1U << p)) == 0) {
+      AsciiSPrint (NodeName, sizeof (NodeName), "usb-drd%u", p);
+      Node = dt_get (NodeName);
+      BuilderExtractFromNode (&TypecBuilder, Node, (UINT16)p, mDrdTunables, ARRAY_SIZE (mDrdTunables));
+    }
 
     /* 3. Extract live ADT acio + DROM + dart-acio + apciec + dart-apciec tunables. */
     if (Board->Usb4OemTableId != NULL) {
@@ -1177,15 +1373,41 @@ AuraInstallUsbTables (
     }
   }
 
-  BuilderFinalize (&TypecBuilder, Board, GuestMask);
+  BuilderFinalize (&TypecBuilder, Board, GuestMask, ProxyUsb4Mask);
+
   if (Board->Usb4OemTableId != NULL) {
-    BuilderFinalize (&Usb4Builder, Board, GuestMask);
+    /* 4. Append Thunderbolt PCIe IOMMU & Resizable BAR policy + live ADT BAR windows. */
+    ZeroMem (&mUsb4PolicyState, sizeof (mUsb4PolicyState));
+    mUsb4PolicyState.Policy.Version            = AURA_USB4_PCIE_POLICY_VERSION;
+    mUsb4PolicyState.Policy.IommuMode          = AURA_USB4_IOMMU_IDENTITY;
+    mUsb4PolicyState.Policy.ResizableBarEnable = 1U;
+    mUsb4PolicyState.Policy.DramBase           = dt_get_u64 ("chosen", "dram-base", 0);
+    mUsb4PolicyState.Policy.DramSize           = dt_get_u64 ("chosen", "dram-size", 0);
+    for (p = 0; (p < Board->MaxPorts) && (p < AURA_USB4_MAX_POLICY_PORTS); p++) {
+      ExtractApciecRanges (p, Board, &mUsb4PolicyState.Policy.Ports[p]);
+    }
+    {
+      UINT32  SecIdxBefore = Usb4Builder.SectionCount;
+      BuilderAppendRaw (
+        &Usb4Builder,
+        AURA_USBC_SEC_PCIE_POLICY,
+        0U,
+        &mUsb4PolicyState.Policy,
+        sizeof (AURA_USB4_PCIE_POLICY)
+        );
+      if (Usb4Builder.SectionCount > SecIdxBefore) {
+        mUsb4PolicyState.PolicyOffset = Usb4Builder.Sections[SecIdxBefore].DataOffset;
+      }
+    }
+
+    BuilderFinalize (&Usb4Builder, Board, GuestMask, ProxyUsb4Mask);
   }
 
   DEBUG ((
     DEBUG_INIT | DEBUG_INFO,
-    "Aura USB-C/USB4 handoff built (%a): TYPC=%u sections (%u B), USB4=%u sections (%u B)\n",
+    "Aura USB-C/USB4 handoff built (%a): guest=0x%x proxy_usb4=0x%x TYPC=%u sections (%u B), USB4=%u sections (%u B)\n",
     Board->BoardName,
+    GuestMask, ProxyUsb4Mask,
     TypecBuilder.SectionCount, TypecBuilder.PayloadCursor,
     (Board->Usb4OemTableId != NULL) ? Usb4Builder.SectionCount : 0U,
     (Board->Usb4OemTableId != NULL) ? Usb4Builder.PayloadCursor : 0U
@@ -1197,9 +1419,32 @@ AuraInstallUsbTables (
   }
 
   if (Board->Usb4OemTableId != NULL) {
-    Status = InstallUsb4Ssdt (AcpiTable, Board, GuestMask, (UINT64)(UINTN)Usb4Builder.Buffer);
+    UINTN       Usb4Handle = 0;
+    EFI_HANDLE  ProtHandle = NULL;
+    Status = InstallUsb4Ssdt (
+               AcpiTable,
+               Board,
+               GuestMask,
+               (UINT64)(UINTN)Usb4Builder.Buffer,
+               &mUsb4PolicyState.Policy,
+               &Usb4Handle
+               );
     if (EFI_ERROR (Status)) {
       DEBUG ((DEBUG_ERROR, "Aura USB4 ACPI (%a): USB4 SSDT install failed: %r\n", Board->BoardName, Status));
+    } else {
+      mUsb4PolicyState.Protocol.UpdatePolicy = AuraUsb4UpdatePolicy;
+      mUsb4PolicyState.AcpiTable             = AcpiTable;
+      mUsb4PolicyState.Board                 = Board;
+      mUsb4PolicyState.GuestPortMask         = GuestMask;
+      mUsb4PolicyState.HandoffBuf            = Usb4Builder.Buffer;
+      mUsb4PolicyState.Usb4TableHandle       = Usb4Handle;
+      mUsb4PolicyState.Active                = TRUE;
+      (VOID)gBS->InstallMultipleProtocolInterfaces (
+                   &ProtHandle,
+                   &gAuroraUsb4PolicyProtocolGuid,
+                   &mUsb4PolicyState.Protocol,
+                   NULL
+                   );
     }
   }
 

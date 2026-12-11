@@ -18,8 +18,8 @@
   gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum|20 #this disables the HV timer
   gArmTokenSpaceGuid.PcdArmArchTimerVirtIntrNum|18 #virt timer
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSartVersion|2
-  gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer|0x840000000
-  gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer|0x840004000
+  gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer|0x920000000
+  gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer|0x920004000
 !if $(USES_MAC_CPU) == TRUE
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuIdentifier|"T8103"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuModel|"Apple M1"
