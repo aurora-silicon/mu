@@ -293,6 +293,7 @@ BOOLEAN  HostPcd_PcdAppleN1BusHandoff          = TRUE;
 /* Off unless pool=1: the images every acpi-table-loop.py case models. */
 BOOLEAN  HostPcd_PcdAppleJ813GpuLocalPool      = FALSE;
 BOOLEAN  HostPcd_PcdAppleJ516cUnifiedDisplay   = FALSE;
+BOOLEAN  HostPcd_PcdAppleJ313UnifiedDisplay    = FALSE;
 BOOLEAN  HostPcd_PcdAppleUsbDisabledAcpiPolicy = TRUE;
 BOOLEAN  HostPcd_PcdAppleCpuFreqAcpiPolicy     = TRUE;
 BOOLEAN  HostPcd_PcdAppleMtpAcpiPolicy         = TRUE;
@@ -534,6 +535,21 @@ AppleN1TableAdmitted (IN CONST EFI_ACPI_DESCRIPTION_HEADER *Table, IN UINTN Size
 {
   (void)Size;
   return !(RejectOemTableId[0] && (memcmp (&Table->OemTableId, RejectOemTableId, 8) == 0));
+}
+
+static __attribute__((unused)) BOOLEAN
+AppleMcfgTableAdmitted (IN CONST EFI_ACPI_DESCRIPTION_HEADER *Table, IN UINTN Size)
+{
+  (void)Table;
+  (void)Size;
+  return TRUE;
+}
+
+static __attribute__((unused)) EFI_STATUS
+AppleApplyPcieHandoffPolicy (IN OUT EFI_ACPI_COMMON_HEADER **Table)
+{
+  (void)Table;
+  return EFI_SUCCESS;
 }
 
 /* The production policy rewrites the J813 DSDT through AmlLib and hands back a

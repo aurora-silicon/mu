@@ -70,6 +70,9 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPreserveForOs|TRUE
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Controllers|2
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsbDisabledAcpiPolicy|TRUE
+  # Admit unified GPU+Display device AURA8101 (GPUF.asl) when Aura sets
+  # /chosen/aura,windows-unified-display-v1 = 1 and all 7 iBoot G13G 27.2 carveouts validate.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ313UnifiedDisplay|TRUE
 
 [Components.common]
 
