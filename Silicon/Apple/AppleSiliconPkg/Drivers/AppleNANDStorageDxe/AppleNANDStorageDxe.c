@@ -3909,13 +3909,15 @@ AppleNANDStorageDxeInitialize (
   //
   // T8142 (selected at runtime from the ADT; the J813 DSC defines no
   // SILICON_PLATFORM): the previous owner may have idled ANS (I2A disabled) or powered it
-  // off; aura re-enables I2A before every start and its cold start sends INIT.
+  // off; aura re-enables I2A before every start, drains I2A before its run
+  // bit, and its cold start sends INIT.
   // A WAKE of iBoot's session finds I2A already enabled, so this is a no-op
   // there.
   //
   if (Device->NvmeHw == &ntasi_ans_hw_t8142) {
     Device->Rtkit.enable_i2a         = true;
     Device->Rtkit.cold_init_fallback = true;
+    Device->Rtkit.cold_drain_stale   = true;
   }
 
 #if !defined (APPLE_ANS_QEMU_TEST)

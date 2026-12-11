@@ -388,12 +388,14 @@ int ntasi_rtkit_runtime_boot(struct ntasi_rtkit_runtime *runtime)
 
     if (runtime->boot_mode == NTASI_RTKIT_BOOT_MODE_COLD) {
         /*
-         * The core is still held (run bit clear): nothing it sends now
-         * belongs to the new handshake. Read I2A dry so a leftover from the
-         * previous owner is not taken for HELLO, as aura's nvme_ans_drain()
-         * does before its run bit.
+         * Only where the caller asks for it: the core is still held (run bit
+         * clear), so nothing it sends now belongs to the new handshake. Read
+         * I2A dry so a leftover from the previous owner is not taken for
+         * HELLO, as aura's nvme_ans_drain() does before its run bit. Other
+         * transports keep the earlier sequence: a HELLO already waiting in
+         * I2A is the handshake's first message.
          */
-        while (runtime->stale_drained < 256u) {
+        while (runtime->cold_drain_stale && runtime->stale_drained < 256u) {
             if (ntasi_asc_receive(runtime->asc, &message) != NTASI_ASC_OK)
                 break;
             runtime->stale_drained++;
