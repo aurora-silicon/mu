@@ -1452,6 +1452,93 @@ MtpStagingRangeIsReservedInGcd (
   return Safe;
 }
 
+/**
+  Where this guest reaches the MTP staging carveout.
+
+  The carveout's physical address (PcdAppleMtpStagingBase) is only identity-mapped for the guest
+  while it lies inside guest RAM; MemoryInitPeiLib then reserves it. When the host keeps it
+  outside guest RAM (MemoryInitPeiLib: "active J813 MTP lies outside guest RAM", the J813
+  layout with a chainloaded resident), the only guest view is the window the hypervisor backs
+  with the same pages at the IOP's DART address, IPA PcdAppleMtpStagingDva (mtp_handoff.c
+  mtp_handoff_map_guest_staging()). That is also the address Windows' AppleMtpHid maps (MTP.asl
+  _CRS). Writing the physical address there faulted in this driver (FAR 0x100200F8000).
+
+  Map that window as uncached-capable MMIO space, write-back, non-executable, and use it. It is
+  not RAM in the UEFI memory map, so no OS allocates it.
+**/
+STATIC
+EFI_STATUS
+MtpResolveStagingVa (
+  IN  UINT64  StagingPa,
+  IN  UINT32  StagingSize,
+  OUT UINT64  *StagingVa
+  )
+{
+  EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Desc;
+  UINT64                           Window;
+  EFI_STATUS                       Status;
+
+  *StagingVa = 0ULL;
+  if ((StagingPa == 0ULL) || (StagingSize == 0u) || (gDS == NULL)) {
+    return EFI_NOT_FOUND;
+  }
+
+  Status = gDS->GetMemorySpaceDescriptor (StagingPa, &Desc);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  if (Desc.GcdMemoryType != EfiGcdMemoryTypeNonExistent) {
+    // Inside guest RAM: PEI reserved it (or it is system memory, which the gate refuses).
+    *StagingVa = StagingPa;
+    return EFI_SUCCESS;
+  }
+
+  Window = PcdGet64 (PcdAppleMtpStagingDva);
+  if ((Window == 0ULL) || (Window > MAX_UINT64 - StagingSize)) {
+    return EFI_NOT_FOUND;
+  }
+
+  Status = gDS->GetMemorySpaceDescriptor (Window, &Desc);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  if (Desc.GcdMemoryType == EfiGcdMemoryTypeNonExistent) {
+    Status = gDS->AddMemorySpace (
+                    EfiGcdMemoryTypeMemoryMappedIo,
+                    Window,
+                    StagingSize,
+                    EFI_MEMORY_UC | EFI_MEMORY_WC | EFI_MEMORY_WT | EFI_MEMORY_WB | EFI_MEMORY_XP
+                    );
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_ERROR, "MTPHID: cannot add staging window 0x%Lx/+0x%x: %r\n", Window, StagingSize, Status));
+      return Status;
+    }
+  } else if ((Desc.GcdMemoryType != EfiGcdMemoryTypeMemoryMappedIo) ||
+             (Desc.BaseAddress + Desc.Length < Window + StagingSize))
+  {
+    DEBUG ((DEBUG_ERROR, "MTPHID: staging window 0x%Lx is already GCD type %d; refusing\n", Window, Desc.GcdMemoryType));
+    return EFI_ACCESS_DENIED;
+  }
+
+  Status = gDS->SetMemorySpaceAttributes (Window, StagingSize, EFI_MEMORY_WB | EFI_MEMORY_XP);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "MTPHID: cannot map staging window 0x%Lx/+0x%x: %r\n", Window, StagingSize, Status));
+    return Status;
+  }
+
+  DEBUG ((
+    DEBUG_INFO,
+    "MTPHID: staging 0x%Lx lies outside guest RAM; using its guest window 0x%Lx/+0x%x\n",
+    StagingPa,
+    Window,
+    StagingSize
+    ));
+  *StagingVa = Window;
+  return EFI_SUCCESS;
+}
+
 STATIC
 BOOLEAN
 MtpPolicyDisabledInAdt (
@@ -1555,8 +1642,11 @@ AppleMtpHidDxeInitialize (
   // [StagingVa, StagingVa + StagingSize) DMA + 'MTPH' handoff window without
   // overlapping live DXE SystemMemory in the GCD map.
   //
-  StagingVa   = PcdGet64 (PcdAppleMtpStagingBase);
   StagingSize = PcdGet32 (PcdAppleMtpStagingSize);
+  if (EFI_ERROR (MtpResolveStagingVa (PcdGet64 (PcdAppleMtpStagingBase), StagingSize, &StagingVa))) {
+    StagingVa = 0ULL;
+  }
+
   if ((StagingVa == 0ULL) ||
       (StagingSize < (APPLE_MTP_HANDOFF_OFFSET + sizeof (APPLE_MTP_PREBOOT_HANDOFF_RECORD))) ||
       !MtpStagingRangeIsReservedInGcd (StagingVa, (UINT64)StagingSize))
