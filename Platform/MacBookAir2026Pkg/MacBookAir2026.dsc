@@ -49,3 +49,15 @@
 [PcdsFixedAtBuild.common]
   # Deliberately after the !includes so machine console scaling wins over family defaults.
   gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor|2
+
+[BuildOptions.common]
+  #
+  # J813 ASL feature switches (NTASI_J813_* DEFINEs) reach the ASL preprocessor through this one
+  # ASLPP_FLAGS line, one macro per switch: a switch DEFINEs its J813_ASL_<NAME> macro as
+  # -DNTASI_J813_<NAME>=1 when on and as the harmless -DNTASI_J813_ASL=1 when off, and appends
+  # $(J813_ASL_<NAME>) here. A second ASLPP_FLAGS line would replace this one, and a DEFINE that
+  # names itself (FLAGS = $(FLAGS) -D...) does not accumulate, so switches must not each write
+  # their own line: with two set, only the last would reach the tables.
+  #
+  DEFINE J813_ASL_BASE = -DNTASI_J813_ASL=1
+  GCC:*_*_AARCH64_ASLPP_FLAGS = $(J813_ASL_BASE)
