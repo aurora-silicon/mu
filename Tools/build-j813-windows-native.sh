@@ -71,6 +71,8 @@ if test "$profile" = internal-storage-windows-n1-gpu-disp; then
     j813_unified=TRUE
 fi
 ans_acpi=${ans_acpi:-FALSE}
+# Modern Standby (FADT low-power S0 idle + LPS0 device); off by default, see the DSC.
+j813_s0ix=${NTASI_J813_S0IX:-FALSE}
 if test "$ans" = true; then
     ans_enable=TRUE
     ans_dxe=TRUE
@@ -180,6 +182,7 @@ if ! "$venv/bin/stuart_build" -c "$platform_build" TOOL_CHAIN_TAG=CLANGPDB TARGE
     "BLD_*_NTASI_G17_GPU_PROBE=$g17_gpu" \
     "BLD_*_NTASI_J813_DISPLAY_DEVICE=$j813_disp" \
     "BLD_*_NTASI_J813_UNIFIED_DISPLAY=$j813_unified" \
+    "BLD_*_NTASI_J813_S0IX=$j813_s0ix" \
     "BLD_*_NTASI_AURA_WINDOWS=$aura_windows" \
     ${debug_print_level:+"BLD_*_NTASI_DEBUG_PRINT_ERROR_LEVEL=$debug_print_level"} \
     "BLD_*_MTP_HID_BUILD=$mtp_hid_build" >> "$log" 2>&1; then
@@ -204,6 +207,7 @@ if ! "$venv/bin/stuart_build" -c "$platform_build" TOOL_CHAIN_TAG=CLANGPDB TARGE
             "BLD_*_NTASI_G17_GPU_PROBE=$g17_gpu" \
             "BLD_*_NTASI_J813_DISPLAY_DEVICE=$j813_disp" \
             "BLD_*_NTASI_J813_UNIFIED_DISPLAY=$j813_unified" \
+            "BLD_*_NTASI_J813_S0IX=$j813_s0ix" \
             "BLD_*_NTASI_AURA_WINDOWS=$aura_windows" \
             ${debug_print_level:+"BLD_*_NTASI_DEBUG_PRINT_ERROR_LEVEL=$debug_print_level"} \
             "BLD_*_MTP_HID_BUILD=$mtp_hid_build" >> "$log" 2>&1 || {
@@ -227,14 +231,14 @@ test -z "$(git -C "$source_root" status --porcelain=v1 --untracked-files=no --ig
 manifest=$artifact_dir/manifest.json
 "$venv/bin/python" - "$manifest" "$commit" "$clean" "$profile" "$size" "$digest" \
     "$ans_enable" "$ans_dxe" "$ans_block_io" "$ans_preserve" "$ans_acpi" "$n1_bus" "$g17_gpu" "$j813_disp" \
-    "$debug_print_level" "$j813_unified" <<'PY'
+    "$debug_print_level" "$j813_unified" "$j813_s0ix" <<'PY'
 import json
 import pathlib
 import sys
 
 (path, commit, clean, profile, size, digest, ans, ans_dxe, ans_block_io,
  ans_preserve, ans_acpi, n1_bus, g17_gpu, j813_disp, debug_print_level,
- j813_unified) = sys.argv[1:]
+ j813_unified, j813_s0ix) = sys.argv[1:]
 enabled = lambda value: value == "TRUE"
 record = {
     "schema": "aurora.j813.mu-profile.v1",
@@ -282,6 +286,7 @@ record = {
             "PcdAppleAnsPmgrApcieStSysBase": "0x380700520",
             "PcdAppleAnsPmgrApcieSt1SysBase": "0x0",
         },
+        "defines": {"NTASI_J813_S0IX": enabled(j813_s0ix)},
     },
     "source": {"commit": commit, "clean": clean == "true"},
     "firmware": {

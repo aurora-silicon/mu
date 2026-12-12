@@ -90,7 +90,14 @@ EFI_ACPI_6_4_FIXED_ACPI_DESCRIPTION_TABLE Fadt = {
     //
     // Restore this flag only together with real _LPI methods.
     //
+#ifdef NTASI_J813_S0IX
+    // NTASI_J813_S0IX: Modern Standby. LOW_POWER_S0_IDLE_CAPABLE goes with the
+    // LPS0 device (PNP0D80) in DSDT.asl; without _LPI or a PEP the standby is
+    // Windows' software idle (display off, activity moderated), not DRIPS.
+    ((EFI_ACPI_6_4_HW_REDUCED_ACPI) | (EFI_ACPI_6_4_LOW_POWER_S0_IDLE_CAPABLE) | (EFI_ACPI_6_3_PWR_BUTTON)),
+#else
     ((EFI_ACPI_6_4_HW_REDUCED_ACPI) | (EFI_ACPI_6_3_PWR_BUTTON)),
+#endif
     NULL_GAS, //Reset register (TODO: do we want to put the Apple watchdog timer register here?) (EFI_ACPI_6_4_GENERIC_ADDRESS_STRUCTURE)
     0, //Reset value (UINT8)
     ((EFI_ACPI_6_4_ARM_PSCI_COMPLIANT)), //ARM boot flags (using PSCI, NOT using HVC conduit (we trap SMCs to EL2 since EL3 not implemented, and more useful for bare metal booting))

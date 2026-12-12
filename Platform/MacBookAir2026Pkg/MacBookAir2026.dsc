@@ -32,6 +32,9 @@
   DEFINE NTASI_J813_DISPLAY_DEVICE    = FALSE
   DEFINE NTASI_J813_UNIFIED_DISPLAY   = FALSE
   DEFINE NTASI_J813_GPU_LOCAL_POOL    = FALSE
+  # Modern Standby: FADT LOW_POWER_S0_IDLE_CAPABLE plus the LPS0 device (PNP0D80) in DSDT.asl.
+  # Makes Windows offer S0 low-power idle; there is no PEP or _LPI, so no hardware DRIPS yet.
+  DEFINE NTASI_J813_S0IX              = FALSE
   DEFINE MTP_HID_BUILD                = TRUE
   DEFINE NTASI_PLATFORM_BOOT_TIMEOUT  = 0
   DEFINE NTASI_DEBUG_PRINT_ERROR_LEVEL = 0xFFFFEF4F
@@ -61,4 +64,10 @@
   # their own line: with two set, only the last would reach the tables.
   #
   DEFINE J813_ASL_BASE = -DNTASI_J813_ASL=1
-  GCC:*_*_AARCH64_ASLPP_FLAGS = $(J813_ASL_BASE)
+  DEFINE J813_ASL_S0IX = -DNTASI_J813_ASL=1
+!if $(NTASI_J813_S0IX) == TRUE
+  DEFINE J813_ASL_S0IX = -DNTASI_J813_S0IX=1
+  # FADT.aslc is compiled by ASLCC, not ASLPP: it needs the macro too.
+  GCC:*_*_AARCH64_ASLCC_FLAGS = -DNTASI_J813_S0IX=1
+!endif
+  GCC:*_*_AARCH64_ASLPP_FLAGS = $(J813_ASL_BASE) $(J813_ASL_S0IX)

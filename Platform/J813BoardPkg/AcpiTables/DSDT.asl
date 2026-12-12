@@ -20,6 +20,62 @@
 
  DefinitionBlock("DSDT.aml", "DSDT", 0x02, "Apple", "J813", 0x8142) {
     Scope(\_SB) {
+#ifdef NTASI_J813_S0IX
+        //
+        // LPS0: the Modern Standby platform device (PNP0D80, machine.inf's
+        // "Standard Power Management Controller", no driver of its own).
+        // Built only with NTASI_J813_S0IX, which also sets FADT
+        // LOW_POWER_S0_IDLE_CAPABLE.
+        //
+        // _DSM UUID c4eb40a0-6cd2-11e2-bcfd-0800200c9a66, revision 0:
+        //   0 enumerate; 1 device constraints; 3/4 display off/on;
+        //   5/6 low-power S0 entry/exit.  Function 2 (crash-dump device) is
+        //   not advertised: there is no storage device to name for it.
+        // Function 1 returns no constraints: no J813 driver implements D3 yet,
+        // so any constraint would only be a permanent veto.
+        // 3..6 only count calls (readable with an ACPI dump).  They touch no
+        // hardware and no Aura page: nothing is hooked for them yet, and an
+        // access to an unhooked IPA would fault the guest.
+        // Windows evaluates these through a platform PEP.  J813 has none
+        // installed (only the inbox processor PEP, fxppm), so this device is
+        // expected to be inert until one exists.
+        //
+        Device (LPS0) {
+            Name (_HID, EisaId ("PNP0D80"))
+            Name (_UID, One)
+            Name (DOFC, Zero)   // display-off notifications
+            Name (DONC, Zero)   // display-on notifications
+            Name (ENTC, Zero)   // low-power S0 entries
+            Name (EXTC, Zero)   // low-power S0 exits
+            Method (_STA, 0, NotSerialized) {
+                Return (0x0F)
+            }
+            Method (_DSM, 4, Serialized) {
+                If (LEqual (Arg0, ToUUID ("c4eb40a0-6cd2-11e2-bcfd-0800200c9a66"))) {
+                    If (LEqual (Arg2, Zero)) {
+                        Return (Buffer (One) { 0x7B })  // functions 0, 1, 3, 4, 5, 6
+                    }
+                    If (LEqual (Arg2, One)) {
+                        Return (Package (Zero) {})
+                    }
+                    If (LEqual (Arg2, 3)) {
+                        Increment (DOFC)
+                    }
+                    If (LEqual (Arg2, 4)) {
+                        Increment (DONC)
+                    }
+                    If (LEqual (Arg2, 5)) {
+                        Increment (ENTC)
+                    }
+                    If (LEqual (Arg2, 6)) {
+                        Increment (EXTC)
+                    }
+                    Return (Zero)
+                }
+                Return (Buffer (One) { 0x00 })
+            }
+        }
+#endif
         // AcpiPlatformDxe sets AUSD for Aura's explicit no-USB policy, and sets
         // X0EN/X1EN from live guest ADT presence (proxy port stays hidden).
         Name (AUSD, Zero)
