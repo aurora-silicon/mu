@@ -16,6 +16,7 @@
   CSRT.aslc
   DBG2.aslc
   DSDT.asl
+  GPUF.asl
   KBL.asl
   MCFG.aslc
   MTP.asl

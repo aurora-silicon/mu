@@ -70,7 +70,7 @@
   #                    identity mapped, no CSRT entry.  Publishes NO pmgr_east
   #                    window, so unlike MCA0/ISP0 it cannot collide with KBL0.
   #   ISP0 (NTAS0090)  FaceTime camera ISP.  AIC 569, likewise no CSRT entry.
-  DEFINE NTASI_ENABLE_MCA_PUBLICATION = 0
+  DEFINE NTASI_ENABLE_MCA_PUBLICATION = 1
   DEFINE NTASI_ENABLE_AOP_PUBLICATION = 0
   DEFINE NTASI_ENABLE_ISP_PUBLICATION = 0
   # Battery: publish BAT0 (NTAS0053) from AcpiPlatformDxe, the devnode the
@@ -185,6 +185,9 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectUsbKeyboardConsole|FALSE
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectAllForInternalShell|FALSE
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUartMmioEnabled|TRUE
+  # Admit unified GPU+Display device AURA6030 (GPUF.asl) when Aura sets
+  # /chosen/aura,windows-unified-display-v1 = 1.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ516cUnifiedDisplay|TRUE
 
 [Components.common]
 
