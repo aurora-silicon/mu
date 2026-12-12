@@ -796,6 +796,7 @@ AcpiPlatformEntryPoint (
   //
   // Read tables from the storage file.
   //
+  Nv2Armed = AuroraNv2IsArmed ();
   while (Status == EFI_SUCCESS) {
     Status = FwVol->ReadSection (
                       FwVol,
@@ -807,6 +808,23 @@ AcpiPlatformEntryPoint (
                       &FvStatus
                       );
     if (!EFI_ERROR (Status)) {
+      //
+      // Under FEAT_NV2 Virtual EL2, Hyper-V (hvaa64.exe) owns the MADT GICv3
+      // controller and Aura emulates GICD/GICR/CPUIF. Suppress board-FV CSRT
+      // (e.g. J514sBoardPkg/AcpiTables/CSRT.aslc) just like SoC-FV CSRT so
+      // Windows does not bind HalExtAppleInterruptController against AIC3.
+      //
+      if (Nv2Armed &&
+          (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
+           SIGNATURE_32 ('C', 'S', 'R', 'T')))
+      {
+        DEBUG ((DEBUG_ERROR, "%a: FEAT_NV2 armed -> skipping device CSRT (Hyper-V uses MADT GICv3)\n", __FUNCTION__));
+        gBS->FreePool (CurrentTable);
+        Instance++;
+        CurrentTable = NULL;
+        continue;
+      }
+
       //
       // Add the table
       //

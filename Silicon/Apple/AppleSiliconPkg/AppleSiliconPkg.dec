@@ -219,6 +219,11 @@
   # PcdSmbiosSystem* strings only as fallbacks. FALSE keeps the old static
   # "Not Specified" strings. Identifiers are never compiled in.
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosLiftAdtIdentity|FALSE|BOOLEAN|0x00001013
+  # TRUE (with PcdSmbiosLiftAdtIdentity): SMBIOS Type 1 ProductName is
+  # PcdSmbiosSystemModel, a display name such as Windows shows as the device's
+  # model, and Version is the ADT model identifier (with PcdSmbiosSystemModelNumber
+  # as the fallback). FALSE keeps ProductName the model identifier.
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosDisplayProductName|FALSE|BOOLEAN|0x0001000f
 
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferWidth|1920|UINT32|0x00004401
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferHeight|1080|UINT32|0x00004402

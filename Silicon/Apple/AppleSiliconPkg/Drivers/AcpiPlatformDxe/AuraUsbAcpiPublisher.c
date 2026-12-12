@@ -441,8 +441,8 @@ STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
     .MaxSections          = 128U,
     .TypecOemTableId      = "J514TYPC",
     .TypecHid             = "AURA6038",
-    .Usb4OemTableId       = NULL,
-    .Usb4Hid              = NULL,
+    .Usb4OemTableId       = "J514USB4",
+    .Usb4Hid              = "AURA6039",
     .AtcPortBase          = 0x0000000700000000ULL,
     .AtcPortStride        = 0x0000000400000000ULL,
     /* Stage-2 alias set up by Aura hv.c so Port 2 axi2af avoids vGIC GICD @ 0xF00000000. */
@@ -458,20 +458,29 @@ STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
     .TypecPortWindowCount = ARRAY_SIZE (mJ516cTypecPortWindows),
     .TypecIrqs            = { 509U, 511U },
     .TypecIrqCount        = 2U,
-    .Usb4PreHandoffMmio   = { { 0ULL, 0ULL }, { 0ULL, 0ULL }, { 0ULL, 0ULL } },
-    .Usb4PostHandoffMmio  = { 0ULL, 0ULL },
-    .Usb4PortWindows      = NULL,
-    .Usb4PortWindowCount  = 0U,
-    .EcamBase             = 0ULL,
-    .EcamStride           = 0ULL,
-    .EcamMapSize          = 0ULL,
-    .Usb4PortIrqs         = { { 0U }, { 0U }, { 0U }, { 0U } },
+    .Usb4PreHandoffMmio   = {
+      { 0x0000000350780000ULL, 0x00004000ULL }, /* CIO_RESET (pmgr_cio, reg @ +0x8) */
+      { 0x0000000350700518ULL, 0x00000030ULL }, /* PMGR_ATC_CIO (ATC0..2_PCIE/CIO) */
+      { 0x0000000350700570ULL, 0x00000030ULL }, /* PMGR_ATC_CIO_SUB (ATC0..2_CIO_PCIE/USB) */
+    },
+    .Usb4PostHandoffMmio  = { 0x0000000374824000ULL, 0x00004000ULL }, /* AOP_GPIO0 */
+    .Usb4PortWindows      = mJ516cUsb4PortWindows,
+    .Usb4PortWindowCount  = ARRAY_SIZE (mJ516cUsb4PortWindows),
+    .EcamBase             = 0x0000000730000000ULL,
+    .EcamStride           = 0x0000000400000000ULL,
+    .EcamMapSize          = 0x01000000ULL,
+    .Usb4PortIrqs         = {
+      { 987U, 986U, 985U, 984U, 983U, 982U, 981U },
+      { 980U, 979U, 978U, 977U, 976U, 975U, 974U },
+      { 973U, 970U, 969U, 968U, 967U, 966U, 965U },
+      { 0U },
+    },
     .Apciec0MsiGsivBase   = 0U,
     .HasLioaTunable       = FALSE,
-    .AcioTunables         = NULL,
-    .AcioTunableCount     = 0U,
-    .ApciecTunables       = NULL,
-    .ApciecTunableCount   = 0U,
+    .AcioTunables         = mAcioV1Tunables,
+    .AcioTunableCount     = ARRAY_SIZE (mAcioV1Tunables),
+    .ApciecTunables       = mApciecV1Tunables,
+    .ApciecTunableCount   = ARRAY_SIZE (mApciecV1Tunables),
     .DartTunableRegSize   = 0x04000U,
   },
 };

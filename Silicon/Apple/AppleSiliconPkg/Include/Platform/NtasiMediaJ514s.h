@@ -25,17 +25,17 @@ STATIC_ASSERT (
 // (CS42L84 on i2c2). All 12 windows (NTASI_MCA_RES_CAPTURE_SET) published so
 // Phase 1 DRY_RUN can arm SIO DART (SID 2) + ADMAC I/V sense capture.
 //
-// PMGR_EAST is sliced to [0x3507001F8, 0x3507003FF] (length 0x208), covering
+// PMGR_EAST is sliced to [0x3507001F8, 0x35070039F] (length 0x1A8), covering
 // I2C1 (+0x1F8) through MCA3 (+0x398) without overlapping KBL0 (ps_sio @
-// +0x1B8, ps_fpwm0 @ +0x1D8) or PMGR_ATC_COMMON (@ +0x4E0).  ps_sio is
-// already permanently active via KBL0/UART/iBoot.
+// +0x1B8, ps_fpwm0 @ +0x1D8), ISP0 (ps_isp_sys @ +0x3C8), or PMGR_ATC_COMMON
+// (@ +0x4E0).  ps_sio is already permanently active via KBL0/UART/iBoot.
 //
 STATIC CONST NTASI_MEDIA_WINDOW  mNtasiMcaWindows[] = {
   { 0x28B400000ULL, 0x10000ULL },   // 0: mca clusters (mca0..3)
   { 0x28B300000ULL, 0x20000ULL },   // 1: mca-switch / DMA glue
   { 0x28B200000ULL, 0x34000ULL },   // 2: admac-sio
   { 0x350044000ULL, 0x14000ULL },   // 3: nco
-  { 0x3507001F8ULL, 0x208ULL   },   // 4: pmgr PS slice (disjoint from KBL0 + ATC)
+  { 0x3507001F8ULL, 0x1A8ULL   },   // 4: pmgr PS slice (disjoint from KBL0 + ISP0 + ATC)
   { 0x289014000ULL, 0x4000ULL  },   // 5: i2c1 (left 3x TAS2764 @ 0x38..0x3A)
   { 0x28901C000ULL, 0x4000ULL  },   // 6: i2c3 (right 3x TAS2764 @ 0x3B..0x3D)
   { 0x347100000ULL, 0x4000ULL  },   // 7: pinctrl_ap (gpio0; speaker SDZ = pin 171)
