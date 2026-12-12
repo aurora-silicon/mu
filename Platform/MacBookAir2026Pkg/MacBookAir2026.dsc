@@ -40,9 +40,10 @@
   NETWORK_TLS_ENABLE             = TRUE
 
 [PcdsFixedAtBuild.common]
-  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModel|"MacBook Air (M5, 2026)"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModel|"M5 MacBook Air (13-inch)"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber|"Mac17,3"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku|"MacBook Air (Mac17,3)"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosDisplayProductName|TRUE
 
 !include MacBookAirFamilyPkg/T8142MacBookAir.dsc.inc
 

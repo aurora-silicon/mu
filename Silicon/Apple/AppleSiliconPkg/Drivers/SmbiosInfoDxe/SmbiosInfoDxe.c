@@ -938,6 +938,11 @@ VOID SysInfoUpdateSmbiosType1(VOID)
     mSysInfoType1Strings[3] = AdtOrPcd (mAdtSerial, "Not Specified");
     mSysInfoType1Strings[4] = AdtOrPcd (mAdtTargetType, (CONST CHAR8 *)FixedPcdGetPtr (PcdSmbiosSystemSku));
     mSysInfoType1Strings[5] = (CHAR8 *)FixedPcdGetPtr (PcdSmbiosSystemFamily);
+    if (FixedPcdGetBool (PcdSmbiosDisplayProductName)) {
+      // Windows shows ProductName as the device's model: a name, not "Mac17,3".
+      mSysInfoType1Strings[1] = (CHAR8 *)FixedPcdGetPtr (PcdSmbiosSystemModel);
+      mSysInfoType1Strings[2] = AdtOrPcd (mAdtModel, (CONST CHAR8 *)FixedPcdGetPtr (PcdSmbiosSystemModelNumber));
+    }
   }
 
   LogSmbiosData(
