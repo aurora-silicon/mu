@@ -194,6 +194,9 @@
   # Exclusive J516c unified GPU+panel resource owner (AURA6031 / GPUF.asl):
   # build-time allow gate for /chosen/aura,windows-unified-display-v1 = 1.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ516cUnifiedDisplay|FALSE|BOOLEAN|0x00004790
+  # Exclusive J313 unified GPU+panel resource owner (AURA8101 / GPUF.asl):
+  # build-time allow gate for /chosen/aura,windows-unified-display-v1 = 1.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ313UnifiedDisplay|FALSE|BOOLEAN|0x00004795
 
   # Stack stuff (128k stack by default)
   #Fallback stack base in case ModuleEntryPoint setup won't work.

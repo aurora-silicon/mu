@@ -55,6 +55,7 @@
 #include "AuraG17GpuDevice.h"
 #include "AuraJ813DisplayDevice.h"
 #include "AuraJ516cGpuDevice.h"
+#include "AuraJ313GpuDevice.h"
 #include "AuraUsbAcpiPublisher.h"
 
 #include <AuroraNv2Ctl.h>
@@ -830,7 +831,8 @@ AcpiPlatformEntryPoint (
           !AppleMcfgTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
           !AppleG17GpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
           !AppleJ813DisplayTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
-          !AppleJ516cGpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size))
+          !AppleJ516cGpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
+          !AppleJ313GpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size))
       {
         gBS->FreePool (CurrentTable);
         CurrentTable = NULL;

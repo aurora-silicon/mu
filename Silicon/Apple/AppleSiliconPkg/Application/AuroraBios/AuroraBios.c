@@ -1351,6 +1351,12 @@ PopulateTelemetryAndBootOptions (
     AsciiStrCpyS (Host->State.Info.DisplayPanelName, sizeof (Host->State.Info.DisplayPanelName), "DCP Retina 120Hz");
     Host->State.Info.GpuPoolActive = PcdGetBool (PcdAppleJ813GpuLocalPool);
     Host->State.Info.GpuPoolMiB    = Host->State.Info.GpuPoolActive ? 512u : 0u;
+  } else if (SocId == 0x8103u) {
+    AsciiStrCpyS (Host->State.Info.GpuName, sizeof (Host->State.Info.GpuName), "Apple G13G (M1)");
+    AsciiStrCpyS (Host->State.Info.StorageName, sizeof (Host->State.Info.StorageName), "Apple ANS2");
+    AsciiStrCpyS (Host->State.Info.DisplayPanelName, sizeof (Host->State.Info.DisplayPanelName), "DCP Retina 60Hz");
+    Host->State.Info.GpuPoolActive = PcdGetBool (PcdAppleJ813GpuLocalPool);
+    Host->State.Info.GpuPoolMiB    = Host->State.Info.GpuPoolActive ? 512u : 0u;
   } else {
     AsciiStrCpyS (Host->State.Info.GpuName, sizeof (Host->State.Info.GpuName), "Apple Silicon GPU");
     AsciiStrCpyS (Host->State.Info.StorageName, sizeof (Host->State.Info.StorageName), "UEFI Block Storage");
