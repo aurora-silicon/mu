@@ -167,7 +167,7 @@ def main():
         report["result"] = "failed"
         report["error"] = repr(error)
     (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
-    print(json.dumps({k: report[k] for k in ("result",) if k in report}))
+    print(json.dumps({k: report[k] for k in ("result", "error") if k in report}))
     return 0 if report["result"] == "passed" else 1
 
 

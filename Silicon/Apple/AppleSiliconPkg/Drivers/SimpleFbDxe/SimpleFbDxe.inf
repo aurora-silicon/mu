@@ -31,7 +31,6 @@
   DebugLib
   CompilerIntrinsicsLib
   CacheMaintenanceLib
-  FrameBufferBltLib
   PcdLib
   AppleDTLib
 
@@ -45,7 +44,6 @@
 [FixedPcd]
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferWidth
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferHeight
-  gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor
 
 [Guids]
   gEfiMdeModulePkgTokenSpaceGuid

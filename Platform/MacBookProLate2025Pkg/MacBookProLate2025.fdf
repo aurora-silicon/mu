@@ -196,50 +196,9 @@ FvNameGuid         = 84c90f2e-22a5-4c84-a199-a17f7ea7cf6d
   #INF AppleSiliconPkg/Drivers/AppleBootTimeEmbeddedFirmwareHelperDxe/AppleBootTimeEmbeddedFirmwareHelperDxe.inf
 
   #
-  # DWC3 bringup module.
-  #
-  # TEMPORARILY DISABLED on J704 to unblock the boot menu.
-  #
-  # This driver is the only thing that calls
-  # RegisterNonDiscoverableMmioDevice(NonDiscoverableDeviceTypeXhci, ...), so
-  # without it XhciDxe/UsbBusDxe never bind to anything and the USB stack below
-  # stays inert (harmless, just unused).
-  #
-  # Why: USB enumeration hangs the whole boot chain before BDS can reach the boot
-  # menu. The hang is NOT the DART/DMA issue that was first suspected -- a build
-  # with the node-presence DART fix configured dart-usb0 and dart-usb3 in bypass
-  # mode and still stopped at exactly the same instruction. The xHCI itself is
-  # healthy in that log: XhcResetHC succeeded, DCBAA and the CMD/EVENT rings were
-  # created, XhcGetCapability reported 2 ports. Output then stops between
-  # UsbRootHubInit's DEBUG_INFO print and the first DEBUG_INFO in
-  # UsbEnumeratePort, so it dies inside HubApi->GetPortStatus -- i.e. the xHCI
-  # PORTSC read, which does no DMA. Root cause still unknown; a likely suspect is
-  # the pipehandler mux, which m1n1's usb_phy_bringup() leaves at
-  # PIPEHANDLER_MUX_CTRL_DUMMY (correct for its own device-mode gadget, possibly
-  # wrong for host mode).
-  #
-  # The serial console is fully up before any of this happens (ConIn/ConOut are
-  # set and TerminalDxe reports its modes), so disabling USB gives a boot menu and
-  # UEFI Shell navigable over the VUART. Cost: no USB keyboard and no USB boot
-  # media, so this configuration cannot yet boot an OS from a USB stick -- it is
-  # for getting the menu and an interactive Shell working, and for debugging the
-  # port hang from that Shell.
-  #
-  # Re-enable by uncommenting once the PORTSC hang is understood.
-  #
-  # RE-ENABLED: the driver now calls Dwc3UnparkPipePhy() before DWC3 core init,
-  # which is the candidate fix for the hang described above. If that turns out to
-  # be wrong, either set APPLE_DWC3_UNPARK_PIPE_PHY to 0 in
-  # AppleUsbTypeCBringupDxe.c, or comment this INF out again to get back to a
-  # bootable menu with USB disabled entirely.
-  #
-  # UPDATE (attempt 30): the un-park WAS wrong, and APPLE_DWC3_UNPARK_PIPE_PHY is
-  # now 0 -- CLK_SELECT would not latch USB3_PHY with the ATC PHY unbrought-up, so
-  # the xHCI lost its pipe clock and CNR never cleared. This INF stays enabled: the
-  # driver is still what registers the xHCI, and the stall is now addressed from
-  # the other end instead, by keeping the USB keyboard path out of ConIn
-  # (PcdAppleConnectUsbKeyboardConsole|FALSE in MacBookProLate2025.dsc) so the
-  # console no longer drags the USB stack in at ReadyToBoot.
+  # DWC3 bringup module (AppleUsbTypeCBringupDxe) registers xHCI via
+  # NonDiscoverablePciDeviceDxe; UsbBusDxe override provides bounded Stall-backed
+  # root-hub init and ExitBootServices HCRST quiesce.
   #
 
   #

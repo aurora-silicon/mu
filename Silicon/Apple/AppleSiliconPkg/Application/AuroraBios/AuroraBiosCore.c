@@ -22,27 +22,272 @@
 #endif
 
 // ---------------------------------------------------------------------------
-// Gigabyte-Inspired Molten Orange / Obsidian Palette (0x00RRGGBB)
+// Aurora UEFI Setup Theme Engine (0x00RRGGBB Palettes)
 // ---------------------------------------------------------------------------
-#define COL_BLACK         0x00000000u
-#define COL_BG_CARD       0x00050505u
-#define COL_BG_ROW_ALT    0x000A0A0Au
-#define COL_BG_ROW_HOV    0x001D1008u
-#define COL_BG_ROW_FOC    0x00261409u
-#define COL_BORDER        0x002C2C2Cu
-#define COL_BORDER_HI     0x00464646u
-#define COL_DIVIDER       0x001E1E1Eu
-#define COL_ORANGE        0x00F26522u
-#define COL_ORANGE_HI     0x00FF8533u
-#define COL_ORANGE_DEEP   0x007A2906u
-#define COL_ORANGE_DARK   0x00240C02u
-#define COL_WHITE         0x00FFFFFFu
-#define COL_TEXT_PRI      0x00E6E6E6u
-#define COL_TEXT_SEC      0x00A6A6A6u
-#define COL_TEXT_MUTED    0x006E6E6Eu
-#define COL_GREEN         0x0022C55Eu
-#define COL_AMBER         0x00F59E0Bu
-#define COL_RED           0x00EF4444u
+typedef struct {
+  const char  *Name;
+  UINT8       UseLogoGradientBar;   // 1 = Aurora warm-gold->periwinkle->cobalt streak + 4-pane emblem
+  UINT32      BgCanvas;
+  UINT32      BgCard;
+  UINT32      BgRowAlt;
+  UINT32      BgRowHov;
+  UINT32      BgRowFoc;
+  UINT32      Border;
+  UINT32      BorderHi;
+  UINT32      Divider;
+  UINT32      CardTitle;
+  UINT32      HeaderTop;
+  UINT32      ClockTop;
+  UINT32      ClockBot;
+  UINT32      Accent;
+  UINT32      AccentHi;
+  UINT32      AccentDeep;
+  UINT32      AccentDark;
+  UINT32      WarmAccent;           // Sunrise gold from Aurora logo (Accent in Classic Orange)
+  UINT32      WarmHi;               // Bright sunrise gold highlight (AccentHi in Classic Orange)
+  UINT32      BarLeftCore;
+  UINT32      BarLeftGlow;
+  UINT32      BarMidCore;
+  UINT32      BarMidGlow;
+  UINT32      BarRightCore;
+  UINT32      BarRightGlow;
+  UINT32      ModeActA;
+  UINT32      ModeActB;
+  UINT32      ModeActText;
+  UINT32      ModeHovTop;
+  UINT32      ModeHovBot;
+  UINT32      ModeIdleTop;
+  UINT32      ModeIdleBot;
+  UINT32      ModeIdleEdge;
+  UINT32      ModeIdleText;
+  UINT32      BtnHovTop;
+  UINT32      BtnHovBot;
+  UINT32      BtnFocTop;
+  UINT32      BtnFocBot;
+  UINT32      BtnIdleTop;
+  UINT32      BtnIdleBot;
+  UINT32      BtnIdleBorder;
+  UINT32      BtnIdleSheen;
+  UINT32      ToggleBezelBg;
+  UINT32      ToggleBezelBorder;
+  UINT32      ToggleOnTop;
+  UINT32      ToggleOnBot;
+  UINT32      ToggleOffTrack;
+  UINT32      ToggleThumbTop;
+  UINT32      ToggleThumbBot;
+  UINT32      ToggleThumbBorder;
+  UINT32      DropActTop;
+  UINT32      DropActBot;
+  UINT32      DropIdleTop;
+  UINT32      DropIdleBot;
+  UINT32      DropIdleBorder;
+  UINT32      DropSep;
+  UINT32      DropChevronIdle;
+  UINT32      DropChevronAct;
+  UINT32      PerfTop;
+  UINT32      PerfBot;
+  UINT32      PerfDivider;
+  UINT32      PerfTitle;
+  UINT32      SubTabActTop;
+  UINT32      SubTabActBot;
+  UINT32      SubTabHovBg;
+  UINT32      SubTabIdleText;
+  UINT32      ModalBg;
+  UINT32      ModalHdrTop;
+  UINT32      ModalHdrBot;
+  UINT32      White;
+  UINT32      TextPri;
+  UINT32      TextSec;
+  UINT32      TextMuted;
+  UINT32      Green;
+  UINT32      Amber;
+  UINT32      Red;
+} AURORA_BIOS_THEME_PALETTE;
+
+static const AURORA_BIOS_THEME_PALETTE  mAuroraThemes[AURORA_THEME_COUNT] = {
+  // [AURORA_THEME_AURORA] - Sampled directly from the Aurora boot splash logo:
+  // luminous cobalt sapphire (#4764D1 / #7182CE / #9BA4DB) + sunrise gold (#F5AF72 / #FECB91)
+  // over deep midnight obsidian (#03050B / #070B16).
+  {
+    "Aurora",
+    1u,
+    0x0003050Bu,  // BgCanvas
+    0x00070B16u,  // BgCard
+    0x000B1120u,  // BgRowAlt
+    0x00132040u,  // BgRowHov
+    0x001A2D5Au,  // BgRowFoc
+    0x0024355Au,  // Border
+    0x003E5894u,  // BorderHi
+    0x0017233Eu,  // Divider
+    0x00B8C6E4u,  // CardTitle
+    0x000E1832u,  // HeaderTop
+    0x000C142Au,  // ClockTop
+    0x00060A15u,  // ClockBot
+    0x004764D1u,  // Accent (Aurora logo cobalt)
+    0x008AA4FFu,  // AccentHi (luminous periwinkle-sapphire)
+    0x001D337Au,  // AccentDeep
+    0x000E1B44u,  // AccentDark
+    0x00F5AF72u,  // WarmAccent (Aurora logo sunrise amber)
+    0x00FECB91u,  // WarmHi (Aurora logo sunrise gold)
+    0x00FECB91u,  // BarLeftCore
+    0x00DE8F50u,  // BarLeftGlow
+    0x009BA4DBu,  // BarMidCore
+    0x007182CEu,  // BarMidGlow
+    0x008AA4FFu,  // BarRightCore
+    0x004764D1u,  // BarRightGlow
+    0x000B1530u,  // ModeActA
+    0x00223C84u,  // ModeActB
+    0x00B8CCFFu,  // ModeActText
+    0x001F2E52u,  // ModeHovTop
+    0x00111A30u,  // ModeHovBot
+    0x0019233Au,  // ModeIdleTop
+    0x000D1322u,  // ModeIdleBot
+    0x0030446Eu,  // ModeIdleEdge
+    0x008698BAu,  // ModeIdleText
+    0x0028407Cu,  // BtnHovTop
+    0x00132046u,  // BtnHovBot
+    0x0022376Bu,  // BtnFocTop
+    0x00101B3Cu,  // BtnFocBot
+    0x001C2742u,  // BtnIdleTop
+    0x000C1222u,  // BtnIdleBot
+    0x002B3D66u,  // BtnIdleBorder
+    0x003E5588u,  // BtnIdleSheen
+    0x000A1020u,  // ToggleBezelBg
+    0x002C3F68u,  // ToggleBezelBorder
+    0x008AA4FFu,  // ToggleOnTop
+    0x00324EB8u,  // ToggleOnBot
+    0x00141D32u,  // ToggleOffTrack
+    0x00DCE4F4u,  // ToggleThumbTop
+    0x007E8CA8u,  // ToggleThumbBot
+    0x00ECF2FFu,  // ToggleThumbBorder
+    0x0028407Au,  // DropActTop
+    0x0015244Au,  // DropActBot
+    0x001B2640u,  // DropIdleTop
+    0x0010172Au,  // DropIdleBot
+    0x00324670u,  // DropIdleBorder
+    0x003D5382u,  // DropSep
+    0x009BB0D8u,  // DropChevronIdle
+    0x00FECB91u,  // DropChevronAct
+    0x00182958u,  // PerfTop
+    0x000A1228u,  // PerfBot
+    0x002E4788u,  // PerfDivider
+    0x00FECB91u,  // PerfTitle
+    0x00182A5Au,  // SubTabActTop
+    0x000B142Cu,  // SubTabActBot
+    0x00141E36u,  // SubTabHovBg
+    0x007E90B6u,  // SubTabIdleText
+    0x00080D1Au,  // ModalBg
+    0x00192B5Cu,  // ModalHdrTop
+    0x000C152Eu,  // ModalHdrBot
+    0x00FFFFFFu,  // White
+    0x00EAF0FCu,  // TextPri
+    0x00A6B4D0u,  // TextSec
+    0x006C7DA0u,  // TextMuted
+    0x0022C55Eu,  // Green
+    0x00F5AF72u,  // Amber
+    0x00EF4444u   // Red
+  },
+  // [AURORA_THEME_ORANGE] - Original Gigabyte-inspired molten orange / obsidian palette
+  {
+    "Classic Orange",
+    0u,
+    0x00000000u,  // BgCanvas
+    0x00050505u,  // BgCard
+    0x000A0A0Au,  // BgRowAlt
+    0x001D1008u,  // BgRowHov
+    0x00261409u,  // BgRowFoc
+    0x002C2C2Cu,  // Border
+    0x00464646u,  // BorderHi
+    0x001E1E1Eu,  // Divider
+    0x00BDBDBDu,  // CardTitle
+    0x0016100Cu,  // HeaderTop
+    0x00110C09u,  // ClockTop
+    0x00070504u,  // ClockBot
+    0x00F26522u,  // Accent
+    0x00FF8533u,  // AccentHi
+    0x007A2906u,  // AccentDeep
+    0x00240C02u,  // AccentDark
+    0x00F26522u,  // WarmAccent
+    0x00FF8533u,  // WarmHi
+    0x00FF8E3Cu,  // BarLeftCore
+    0x00F26522u,  // BarLeftGlow
+    0x00FF8E3Cu,  // BarMidCore
+    0x00F26522u,  // BarMidGlow
+    0x00FF8E3Cu,  // BarRightCore
+    0x00F26522u,  // BarRightGlow
+    0x000D0603u,  // ModeActA
+    0x00331405u,  // ModeActB
+    0x00FF8533u,  // ModeActText
+    0x002C2C2Cu,  // ModeHovTop
+    0x001A1A1Au,  // ModeHovBot
+    0x002A2A2Au,  // ModeIdleTop
+    0x00161616u,  // ModeIdleBot
+    0x00404040u,  // ModeIdleEdge
+    0x00929292u,  // ModeIdleText
+    0x00422412u,  // BtnHovTop
+    0x001D0E06u,  // BtnHovBot
+    0x003B2110u,  // BtnFocTop
+    0x00180C05u,  // BtnFocBot
+    0x00343434u,  // BtnIdleTop
+    0x000F0F0Fu,  // BtnIdleBot
+    0x00383838u,  // BtnIdleBorder
+    0x00525252u,  // BtnIdleSheen
+    0x00141414u,  // ToggleBezelBg
+    0x00383838u,  // ToggleBezelBorder
+    0x00FF8533u,  // ToggleOnTop
+    0x00B83D08u,  // ToggleOnBot
+    0x00202020u,  // ToggleOffTrack
+    0x00D8D8D8u,  // ToggleThumbTop
+    0x007C7C7Cu,  // ToggleThumbBot
+    0x00E8E8E8u,  // ToggleThumbBorder
+    0x00462A18u,  // DropActTop
+    0x0026140Au,  // DropActBot
+    0x003A3A3Au,  // DropIdleTop
+    0x00242424u,  // DropIdleBot
+    0x00484848u,  // DropIdleBorder
+    0x004E4E4Eu,  // DropSep
+    0x009C9C9Cu,  // DropChevronIdle
+    0x00FF8533u,  // DropChevronAct
+    0x003D1806u,  // PerfTop
+    0x00140702u,  // PerfBot
+    0x005C250Au,  // PerfDivider
+    0x00FF8533u,  // PerfTitle
+    0x00241005u,  // SubTabActTop
+    0x00100702u,  // SubTabActBot
+    0x00181818u,  // SubTabHovBg
+    0x008A8A8Au,  // SubTabIdleText
+    0x000A0A0Au,  // ModalBg
+    0x003D1806u,  // ModalHdrTop
+    0x00160702u,  // ModalHdrBot
+    0x00FFFFFFu,  // White
+    0x00E6E6E6u,  // TextPri
+    0x00A6A6A6u,  // TextSec
+    0x006E6E6Eu,  // TextMuted
+    0x0022C55Eu,  // Green
+    0x00F59E0Bu,  // Amber
+    0x00EF4444u   // Red
+  }
+};
+
+static const AURORA_BIOS_THEME_PALETTE *
+GetTheme (
+  const AURORA_BIOS_STATE  *State
+  )
+{
+  UINT8  Idx = (State != NULL && State->Config.UiTheme < AURORA_THEME_COUNT)
+                 ? State->Config.UiTheme
+                 : AURORA_THEME_AURORA;
+
+  return &mAuroraThemes[Idx];
+}
+
+UINT32
+AuroraBiosGetThemeAccentHi (
+  const AURORA_BIOS_STATE  *State
+  )
+{
+  return GetTheme (State)->AccentHi;
+}
 
 // Logical Control IDs
 enum {
@@ -93,6 +338,10 @@ enum {
   CTRL_SET_CSM_PXE,
   CTRL_SET_CSM_AUDIO,
   CTRL_SET_CSM_USB,
+  CTRL_SET_CSM_FULL_HEIGHT_SCALE,
+  CTRL_SET_UI_THEME,
+  CTRL_SET_TBT_IOMMU,
+  CTRL_SET_PCIE_REBAR,
 
   // Action Buttons
   CTRL_BTN_BOOT_UP = 200,
@@ -265,17 +514,8 @@ BiosFmt2D (
 }
 
 // ---------------------------------------------------------------------------
-// Backlight Level Mapping & Configuration CRC32
+// Configuration CRC32
 // ---------------------------------------------------------------------------
-UINT32
-AuroraBiosKblLevelToPwm (
-  UINT8  Level
-  )
-{
-  static const UINT32  Table[5] = { 0u, 64u, 128u, 192u, 255u };
-  return (Level < 5u) ? Table[Level] : 192u;
-}
-
 UINT32
 AuroraBiosCrc32 (
   const VOID  *Data,
@@ -309,7 +549,7 @@ AuroraBiosConfigSetDefaults (
   Cfg->Magic              = AURORA_BIOS_CONFIG_MAGIC;
   Cfg->Version            = AURORA_BIOS_CONFIG_VERSION;
   Cfg->PerformanceProfile = AURORA_PROFILE_BALANCED;
-  Cfg->BootTimeoutSec     = 3u;
+  Cfg->BootTimeoutSec     = 4u;
   Cfg->FastBoot           = 0u;
   Cfg->BootSplashLogo     = 1u;
   Cfg->DefaultBootTarget  = AURORA_BOOT_TARGET_OS;
@@ -338,6 +578,10 @@ AuroraBiosConfigSetDefaults (
   Cfg->ArmBootDeviceOrder = AURORA_ARM_BOOT_UEFI_ORDER;
   Cfg->ArmPreferredBootPath[0]  = '\0';
   Cfg->ArmPreferredBootLabel[0] = '\0';
+  Cfg->UiTheme                  = AURORA_THEME_AURORA;
+  Cfg->PcieResizableBar         = 1u;
+  Cfg->TbtIommuMode             = AURORA_TBT_IOMMU_IDENTITY;
+  Cfg->CsmFullHeightScale       = 1u;
   AuroraBiosConfigFinalize (Cfg);
 }
 
@@ -371,11 +615,18 @@ AuroraBiosConfigValidate (
   }
   if (Cfg->PerformanceProfile > AURORA_PROFILE_QUIET ||
       Cfg->BootTimeoutSec > 10u ||
+      Cfg->FastBoot > 1u ||
+      Cfg->BootSplashLogo > 1u ||
       Cfg->DefaultBootTarget > AURORA_BOOT_TARGET_CSM ||
+      Cfg->GpuLocalPoolEnable > 1u ||
       Cfg->ConsoleScaleMode < 1u || Cfg->ConsoleScaleMode > 2u ||
       Cfg->MouseSpeed < 1u || Cfg->MouseSpeed > 10u ||
       Cfg->SerialDebugLevel > AURORA_DEBUG_VERBOSE ||
+      Cfg->UsbHidAutoConnect > 1u ||
+      Cfg->ExternalUsbBoot > 1u ||
+      Cfg->EnterBiosOnce > 1u ||
       Cfg->KbdBacklightLevel > 4u ||
+      Cfg->DirectScanout > 1u ||
       Cfg->VirtualizationEnable > 1u ||
       Cfg->CsmEnable > 1u ||
       Cfg->CsmBootMode > AURORA_CSM_MODE_UEFI_IA32 ||
@@ -388,7 +639,11 @@ AuroraBiosConfigValidate (
       Cfg->CsmPxeEnable > 1u ||
       Cfg->CsmAudioEnable > 1u ||
       Cfg->CsmUsbEnable > 1u ||
-      Cfg->ArmBootDeviceOrder > AURORA_ARM_BOOT_PXE) {
+      Cfg->ArmBootDeviceOrder > AURORA_ARM_BOOT_PXE ||
+      Cfg->UiTheme >= AURORA_THEME_COUNT ||
+      Cfg->PcieResizableBar > 1u ||
+      Cfg->TbtIommuMode >= AURORA_TBT_IOMMU_COUNT ||
+      Cfg->CsmFullHeightScale > 1u) {
     return FALSE;
   }
   return TRUE;
@@ -433,6 +688,10 @@ AuroraBiosCountModified (
   if (A->ArmBootDeviceOrder != B->ArmBootDeviceOrder)     Count++;
   if (BiosStrDiff (A->ArmPreferredBootPath, B->ArmPreferredBootPath, sizeof (A->ArmPreferredBootPath))) Count++;
   if (BiosStrDiff (A->ArmPreferredBootLabel, B->ArmPreferredBootLabel, sizeof (A->ArmPreferredBootLabel))) Count++;
+  if (A->UiTheme != B->UiTheme)                           Count++;
+  if (A->PcieResizableBar != B->PcieResizableBar)         Count++;
+  if (A->TbtIommuMode != B->TbtIommuMode)                 Count++;
+  if (A->CsmFullHeightScale != B->CsmFullHeightScale)     Count++;
   if (State->BootOrderDirty)                          Count++;
   return Count;
 }
@@ -528,10 +787,12 @@ AuroraBiosStateInit (
   BiosZero (State, sizeof (*State));
 
   // On Apple Silicon notched Retina panels (e.g. 2560x1664 = 64px notch + 2560x1600,
-  // 3024x1964 = 74px notch + 3024x1890, 3456x2234 = 74px notch + 3456x2160), keep the
-  // notch strip pure black so the entire BIOS header sits cleanly below the notch!
+  // 2880x1864 = 64px notch + 2880x1800, 3024x1964 = 74px notch + 3024x1890,
+  // 3456x2234 = 74px notch + 3456x2160), keep the notch strip pure black so the
+  // entire BIOS header sits cleanly below the notch!
   State->TopInsetPx = 0;
-  if (GopWidth == 2560 && GopHeight == 1664) {
+  if ((GopWidth == 2560 && GopHeight == 1664) ||
+      (GopWidth == 2880 && GopHeight == 1864)) {
     State->TopInsetPx = 64;
   } else if ((GopWidth == 3024 && GopHeight == 1964) ||
              (GopWidth == 3456 && GopHeight == 2234)) {
@@ -568,6 +829,7 @@ AuroraBiosStateInit (
   BiosStrCpy (State->Info.DisplayPanelName, sizeof (State->Info.DisplayPanelName), "DCP Retina");
   BiosStrCpy (State->Info.FirmwareVersion, sizeof (State->Info.FirmwareVersion), "Aurora Mu 2026");
   BiosStrCpy (State->Info.MtpFwSource, sizeof (State->Info.MtpFwSource), "NONE");
+  BiosStrCpy (State->Info.ExternalGpuName, sizeof (State->Info.ExternalGpuName), "None Connected");
 
   State->Mode           = AURORA_MODE_EASY;
   State->ActiveTab      = AURORA_TAB_TWEAKER;
@@ -582,7 +844,7 @@ AuroraBiosStateInit (
   AuroraBiosSetStatus (
     State,
     "Ready  |  Use Trackpad / Mouse or Keyboard (F2: Easy/Advanced Mode, F10: Save & Exit)",
-    COL_TEXT_SEC
+    GetTheme (State)->TextSec
     );
   AuroraBiosBuildLayout (State);
   MarkFullDirty (State);
@@ -652,13 +914,15 @@ AuroraBiosBuildLayout (
   if (State->Mode == AURORA_MODE_EASY) {
     // Left Column: Memory & Display dropdown controls (bottom half of left col)
     INT32  LeftW   = 316;
-    INT32  DropY   = H - 220;
-    INT32  RowH    = 32;
-    AddCtrl (State, 34, DropY + 0 * RowH, LeftW - 20, 26, AURORA_CTRL_CHOICE, CTRL_SET_PERF_PROFILE, 0);
-    AddCtrl (State, 34, DropY + 1 * RowH, LeftW - 20, 26, AURORA_CTRL_CHOICE, CTRL_SET_KBD_BACKLIGHT, 0);
-    AddCtrl (State, 34, DropY + 2 * RowH, LeftW - 20, 26, AURORA_CTRL_CHOICE, CTRL_SET_GPU_POOL, 0);
-    AddCtrl (State, 34, DropY + 3 * RowH, LeftW - 20, 26, AURORA_CTRL_CHOICE, CTRL_SET_SCALE_MODE, 0);
-    AddCtrl (State, 34, DropY + 4 * RowH, LeftW - 20, 26, AURORA_CTRL_CHOICE, CTRL_SET_MOUSE_SPEED, 0);
+    INT32  RowH    = (H >= 780) ? 30 : 27;
+    INT32  DropH   = (H >= 780) ? 24 : 22;
+    INT32  DropY   = (H >= 780) ? (H - 238) : (H - 216);
+    AddCtrl (State, 34, DropY + 0 * RowH, LeftW - 20, DropH, AURORA_CTRL_CHOICE, CTRL_SET_PERF_PROFILE, 0);
+    AddCtrl (State, 34, DropY + 1 * RowH, LeftW - 20, DropH, AURORA_CTRL_CHOICE, CTRL_SET_KBD_BACKLIGHT, 0);
+    AddCtrl (State, 34, DropY + 2 * RowH, LeftW - 20, DropH, AURORA_CTRL_CHOICE, CTRL_SET_GPU_POOL, 0);
+    AddCtrl (State, 34, DropY + 3 * RowH, LeftW - 20, DropH, AURORA_CTRL_CHOICE, CTRL_SET_SCALE_MODE, 0);
+    AddCtrl (State, 34, DropY + 4 * RowH, LeftW - 20, DropH, AURORA_CTRL_CHOICE, CTRL_SET_MOUSE_SPEED, 0);
+    AddCtrl (State, 34, DropY + 5 * RowH, LeftW - 20, DropH, AURORA_CTRL_CHOICE, CTRL_SET_UI_THEME, 0);
 
     // Top-Right Card: Aurora PerfDrive (5 Gigabyte orange toggle switches)
     {
@@ -736,22 +1000,28 @@ AuroraBiosBuildLayout (
         AddCtrl (State, PaneX + 12, RowY + 5 * RowH, PaneW - 24, 34, AURORA_CTRL_CHOICE, CTRL_SET_MOUSE_SPEED, 0);
         AddCtrl (State, PaneX + 12, RowY + 6 * RowH, PaneW - 24, 34, AURORA_CTRL_TOGGLE, CTRL_SET_SPLASH_LOGO, 0);
         AddCtrl (State, PaneX + 12, RowY + 7 * RowH, PaneW - 24, 34, AURORA_CTRL_TOGGLE, CTRL_SET_VIRTUALIZATION, 0);
+        AddCtrl (State, PaneX + 12, RowY + 8 * RowH, PaneW - 24, 34, AURORA_CTRL_CHOICE, CTRL_SET_UI_THEME, 0);
         break;
 
       case AURORA_TAB_SETTINGS: {
-        INT32  SetRowY = 162;
-        INT32  SetStep = 38;
-        INT32  CsmGrpY = SetRowY + 5 * SetStep + 40;  // 392: divider + "CSM Guest Peripherals & Networking"
+        INT32  SetRowY = 158;
+        INT32  SetStep = 33;
+        INT32  SetRowH = 28;
+        INT32  TbtGrpY = SetRowY + 5 * SetStep + 33;  // 356: divider + "Thunderbolt / PCIe eGPU (IOMMU & ReBAR)"
+        INT32  CsmGrpY = TbtGrpY + 2 * SetStep + 33;  // 455: divider + "CSM Guest Peripherals & Networking"
         INT32  BtnY    = H - 102;
-        AddCtrl (State, PaneX + 12, SetRowY + 0 * SetStep, PaneW - 24, 32, AURORA_CTRL_CHOICE, CTRL_SET_SERIAL_DEBUG, 0);
-        AddCtrl (State, PaneX + 12, SetRowY + 1 * SetStep, PaneW - 24, 32, AURORA_CTRL_TOGGLE, CTRL_SET_USB_AUTO, 0);
-        AddCtrl (State, PaneX + 12, SetRowY + 2 * SetStep, PaneW - 24, 32, AURORA_CTRL_TOGGLE, CTRL_SET_EXT_USB_BOOT, 0);
-        AddCtrl (State, PaneX + 12, SetRowY + 3 * SetStep, PaneW - 24, 32, AURORA_CTRL_TOGGLE, CTRL_SET_FAST_BOOT, 0);
-        AddCtrl (State, PaneX + 12, SetRowY + 4 * SetStep, PaneW - 24, 32, AURORA_CTRL_TOGGLE, CTRL_SET_ENTER_ONCE, 0);
-        AddCtrl (State, PaneX + 12, CsmGrpY + 0 * SetStep, PaneW - 24, 32, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_NIC, 0);
-        AddCtrl (State, PaneX + 12, CsmGrpY + 1 * SetStep, PaneW - 24, 32, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_PXE, 0);
-        AddCtrl (State, PaneX + 12, CsmGrpY + 2 * SetStep, PaneW - 24, 32, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_AUDIO, 0);
-        AddCtrl (State, PaneX + 12, CsmGrpY + 3 * SetStep, PaneW - 24, 32, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_USB, 0);
+        AddCtrl (State, PaneX + 12, SetRowY + 0 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_CHOICE, CTRL_SET_SERIAL_DEBUG, 0);
+        AddCtrl (State, PaneX + 12, SetRowY + 1 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_USB_AUTO, 0);
+        AddCtrl (State, PaneX + 12, SetRowY + 2 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_EXT_USB_BOOT, 0);
+        AddCtrl (State, PaneX + 12, SetRowY + 3 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_FAST_BOOT, 0);
+        AddCtrl (State, PaneX + 12, SetRowY + 4 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_ENTER_ONCE, 0);
+        AddCtrl (State, PaneX + 12, TbtGrpY + 0 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_CHOICE, CTRL_SET_TBT_IOMMU, 0);
+        AddCtrl (State, PaneX + 12, TbtGrpY + 1 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_PCIE_REBAR, 0);
+        AddCtrl (State, PaneX + 12, CsmGrpY + 0 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_NIC, 0);
+        AddCtrl (State, PaneX + 12, CsmGrpY + 1 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_PXE, 0);
+        AddCtrl (State, PaneX + 12, CsmGrpY + 2 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_AUDIO, 0);
+        AddCtrl (State, PaneX + 12, CsmGrpY + 3 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_USB, 0);
+        AddCtrl (State, PaneX + 12, CsmGrpY + 4 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_FULL_HEIGHT_SCALE, 0);
         AddCtrl (State, PaneX + 12, BtnY, 280, 34, AURORA_CTRL_BUTTON, CTRL_BTN_SCAN_USB, 0);
         AddCtrl (State, PaneX + 308, BtnY, 280, 34, AURORA_CTRL_BUTTON, CTRL_BTN_LOAD_DEFAULTS, 0);
         break;
@@ -848,7 +1118,7 @@ SwapBootEntries (
   AuroraBiosSyncPreferredArmBoot (State);
   State->PendingAction   = AURORA_ACTION_REORDER_BOOT;
   AuroraBiosBuildLayout (State);
-  AuroraBiosSetStatus (State, "Boot sequence updated (Press F10 to Save & Exit)", COL_ORANGE_HI);
+  AuroraBiosSetStatus (State, "Boot sequence updated (Press F10 to Save & Exit)", GetTheme (State)->AccentHi);
 }
 
 static VOID
@@ -858,9 +1128,12 @@ ActivateControl (
   INT32              Dir
   )
 {
+  const AURORA_BIOS_THEME_PALETTE  *T;
+
   if (CtrlIdx < 0 || CtrlIdx >= State->ControlCount) {
     return;
   }
+  T = GetTheme (State);
   AURORA_UI_RECT  *R = &State->Controls[CtrlIdx];
 
   switch (R->Id) {
@@ -893,7 +1166,7 @@ ActivateControl (
       State->Mode      = AURORA_MODE_ADVANCED;
       State->ActiveTab = AURORA_TAB_SYSINFO;
       AuroraBiosBuildLayout (State);
-      AuroraBiosSetStatus (State, "Viewing live Hardware, MTP Input & Backlight status", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "Viewing live Hardware, MTP Input & Backlight status", T->AccentHi);
       return;
 
     case CTRL_UTIL_DEFAULTS:
@@ -901,27 +1174,27 @@ ActivateControl (
       AuroraBiosConfigSetDefaults (&State->Config);
       State->PendingAction    = AURORA_ACTION_SET_KBD_BACKLIGHT;
       State->PendingActionArg = AuroraBiosKblLevelToPwm (State->Config.KbdBacklightLevel);
-      AuroraBiosSetStatus (State, "Loaded Optimized Defaults (F10 to Save & Exit)", COL_AMBER);
+      AuroraBiosSetStatus (State, "Loaded Optimized Defaults (F10 to Save & Exit)", GetTheme (State)->Amber);
       return;
 
     case CTRL_UTIL_SAVE_EXIT:
     case CTRL_BTN_SAVE_EXIT:
       AuroraBiosConfigFinalize (&State->Config);
       State->PendingAction = AURORA_ACTION_SAVE_AND_BOOT;
-      AuroraBiosSetStatus (State, "Saving settings and booting OS...", COL_GREEN);
+      AuroraBiosSetStatus (State, "Saving settings and booting OS...", T->Green);
       return;
 
     case CTRL_UTIL_SHELL:
     case CTRL_EASY_QA_SHELL:
     case CTRL_BTN_LAUNCH_SHELL:
       State->PendingAction = AURORA_ACTION_LAUNCH_SHELL;
-      AuroraBiosSetStatus (State, "Launching UEFI Shell...", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "Launching UEFI Shell...", T->AccentHi);
       return;
 
     case CTRL_UTIL_BOOT_OS:
     case CTRL_BTN_DISCARD_EXIT:
       State->PendingAction = AURORA_ACTION_DISCARD_AND_BOOT;
-      AuroraBiosSetStatus (State, "Exiting setup and booting OS...", COL_TEXT_PRI);
+      AuroraBiosSetStatus (State, "Exiting setup and booting OS...", T->TextPri);
       return;
 
     case CTRL_EASY_POWER_BTN:
@@ -947,17 +1220,17 @@ ActivateControl (
 
     case CTRL_SET_PERF_PROFILE:
       State->Config.PerformanceProfile = (State->Config.PerformanceProfile + (Dir < 0 ? 2u : 1u)) % 3u;
-      AuroraBiosSetStatus (State, "Performance Mode updated", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "Performance Mode updated", T->AccentHi);
       return;
 
     case CTRL_SET_DIRECT_SCANOUT:
       State->Config.DirectScanout = (State->Config.DirectScanout == 0u) ? 1u : 0u;
-      AuroraBiosSetStatus (State, "Direct Scanout preference updated", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "Direct Scanout preference updated", T->AccentHi);
       return;
 
     case CTRL_SET_GPU_POOL:
       State->Config.GpuLocalPoolEnable = (State->Config.GpuLocalPoolEnable == 0u) ? 1u : 0u;
-      AuroraBiosSetStatus (State, "GPU Local Pool preference updated", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "GPU Local Pool preference updated", T->AccentHi);
       return;
 
     case CTRL_SET_KBD_BACKLIGHT: {
@@ -967,13 +1240,13 @@ ActivateControl (
       State->Config.KbdBacklightLevel = (UINT8)Lvl;
       State->PendingAction            = AURORA_ACTION_SET_KBD_BACKLIGHT;
       State->PendingActionArg         = AuroraBiosKblLevelToPwm (State->Config.KbdBacklightLevel);
-      AuroraBiosSetStatus (State, "Keyboard Backlight brightness applied live", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "Keyboard Backlight brightness applied live", T->AccentHi);
       return;
     }
 
     case CTRL_SET_SCALE_MODE:
       State->Config.ConsoleScaleMode = (State->Config.ConsoleScaleMode == 2u) ? 1u : 2u;
-      AuroraBiosSetStatus (State, "HiDPI Display Scale updated", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "HiDPI Display Scale updated", T->AccentHi);
       return;
 
     case CTRL_SET_MOUSE_SPEED: {
@@ -981,23 +1254,23 @@ ActivateControl (
       if (Spd < 1)  Spd = 10;
       if (Spd > 10) Spd = 1;
       State->Config.MouseSpeed = (UINT8)Spd;
-      AuroraBiosSetStatus (State, "Pointer sensitivity updated", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "Pointer sensitivity updated", T->AccentHi);
       return;
     }
 
     case CTRL_SET_FAST_BOOT:
       State->Config.FastBoot = (State->Config.FastBoot == 0u) ? 1u : 0u;
-      AuroraBiosSetStatus (State, "Fast Boot updated", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "Fast Boot updated", T->AccentHi);
       return;
 
     case CTRL_SET_SPLASH_LOGO:
       State->Config.BootSplashLogo = (State->Config.BootSplashLogo == 0u) ? 1u : 0u;
-      AuroraBiosSetStatus (State, "Boot Splash Logo updated", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "Boot Splash Logo updated", T->AccentHi);
       return;
 
     case CTRL_SET_DEFAULT_TARGET:
       State->Config.DefaultBootTarget = (UINT8)((State->Config.DefaultBootTarget + (Dir < 0 ? 3u : 1u)) % 4u);
-      AuroraBiosSetStatus (State, "Default Boot Target updated", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "Default Boot Target updated", T->AccentHi);
       return;
 
     case CTRL_SET_BOOT_TIMEOUT: {
@@ -1005,28 +1278,28 @@ ActivateControl (
       if (V < 0)  V = 10;
       if (V > 10) V = 0;
       State->Config.BootTimeoutSec = (UINT32)V;
-      AuroraBiosSetStatus (State, "Boot Timeout updated", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "Boot Timeout updated", T->AccentHi);
       return;
     }
 
     case CTRL_SET_SERIAL_DEBUG:
       State->Config.SerialDebugLevel = (UINT8)((State->Config.SerialDebugLevel + (Dir < 0 ? 2u : 1u)) % 3u);
-      AuroraBiosSetStatus (State, "Serial Debug verbosity updated", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "Serial Debug verbosity updated", T->AccentHi);
       return;
 
     case CTRL_SET_USB_AUTO:
       State->Config.UsbHidAutoConnect = (State->Config.UsbHidAutoConnect == 0u) ? 1u : 0u;
-      AuroraBiosSetStatus (State, "USB HID Auto-Scan preference updated", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "USB HID Auto-Scan preference updated", T->AccentHi);
       return;
 
     case CTRL_SET_EXT_USB_BOOT:
       State->Config.ExternalUsbBoot = (State->Config.ExternalUsbBoot == 0u) ? 1u : 0u;
-      AuroraBiosSetStatus (State, "External USB Boot preference updated", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "External USB Boot preference updated", T->AccentHi);
       return;
 
     case CTRL_SET_ENTER_ONCE:
       State->Config.EnterBiosOnce = (State->Config.EnterBiosOnce == 0u) ? 1u : 0u;
-      AuroraBiosSetStatus (State, "One-Shot Enter Setup on next boot toggled", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "One-Shot Enter Setup on next boot toggled", T->AccentHi);
       return;
 
     case CTRL_SET_VIRTUALIZATION:
@@ -1036,7 +1309,7 @@ ActivateControl (
         State->Config.VirtualizationEnable
           ? "CPU Virtualization (EL2 / Hyper-V / WSL2) enabled"
           : "CPU Virtualization disabled (OS will boot natively at EL1)",
-        COL_ORANGE_HI
+        T->AccentHi
         );
       return;
 
@@ -1047,13 +1320,13 @@ ActivateControl (
         State->Config.CsmEnable
           ? "CSM Support enabled (x86/x86_64 Legacy BIOS + UEFI x64 ISO boot)"
           : "CSM Support disabled (Native AArch64 UEFI boot only)",
-        COL_ORANGE_HI
+        T->AccentHi
         );
       return;
 
     case CTRL_SET_CSM_BOOT_MODE:
       State->Config.CsmBootMode = (UINT8)((State->Config.CsmBootMode + (Dir < 0 ? 3u : 1u)) % 4u);
-      AuroraBiosSetStatus (State, "CSM x86/x64 boot mode updated", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "CSM x86/x64 boot mode updated", T->AccentHi);
       return;
 
     case CTRL_SET_CSM_TSO:
@@ -1063,7 +1336,7 @@ ActivateControl (
         State->Config.CsmTsoEnable
           ? "CSM Apple Silicon Hardware TSO acceleration enabled"
           : "CSM Software memory-ordering fallback selected",
-        COL_ORANGE_HI
+        T->AccentHi
         );
       return;
 
@@ -1074,7 +1347,7 @@ ActivateControl (
         State->Config.CsmHwMmuEnable
           ? "CSM Bare-Metal EL1 4KiB/2MiB Hardware Shadow MMU enabled"
           : "CSM Portable Software TLB fallback selected",
-        COL_ORANGE_HI
+        T->AccentHi
         );
       return;
 
@@ -1086,7 +1359,7 @@ ActivateControl (
       }
       Idx = (Idx + (Dir < 0 ? 3 : 1)) % 4;
       State->Config.CsmVcpuCount = Counts[Idx];
-      AuroraBiosSetStatus (State, "CSM SMP vCPU allocation updated", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "CSM SMP vCPU allocation updated", T->AccentHi);
       return;
     }
 
@@ -1098,7 +1371,7 @@ ActivateControl (
       }
       Idx = (Idx + (Dir < 0 ? 4 : 1)) % 5;
       State->Config.CsmRamMiB = Sizes[Idx];
-      AuroraBiosSetStatus (State, "CSM Guest Memory allocation updated", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "CSM Guest Memory allocation updated", T->AccentHi);
       return;
     }
 
@@ -1124,22 +1397,22 @@ ActivateControl (
       }
       if (Cur == 0u) {
         State->Config.CsmIsoName[0] = '\0';
-        AuroraBiosSetStatus (State, "CSM Boot Media set to Auto-Detect", COL_ORANGE_HI);
+        AuroraBiosSetStatus (State, "CSM Boot Media set to Auto-Detect", T->AccentHi);
       } else {
         BiosStrCpy (State->Config.CsmIsoName, sizeof (State->Config.CsmIsoName), State->CsmIsoList[Cur - 1u]);
-        AuroraBiosSetStatus (State, "CSM Boot Media image selected", COL_ORANGE_HI);
+        AuroraBiosSetStatus (State, "CSM Boot Media image selected", T->AccentHi);
       }
       return;
     }
 
     case CTRL_SET_ARM_BOOT_ORDER:
       State->Config.ArmBootDeviceOrder = (UINT8)((State->Config.ArmBootDeviceOrder + (Dir < 0 ? 3u : 1u)) % 4u);
-      AuroraBiosSetStatus (State, "Native ARM64 UEFI boot device priority updated", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "Native ARM64 UEFI boot device priority updated", T->AccentHi);
       return;
 
     case CTRL_SET_CSM_BOOT_ORDER:
       State->Config.CsmBootDeviceOrder = (UINT8)((State->Config.CsmBootDeviceOrder + (Dir < 0 ? 4u : 1u)) % 5u);
-      AuroraBiosSetStatus (State, "CSM x86/x64 boot device priority updated", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "CSM x86/x64 boot device priority updated", T->AccentHi);
       return;
 
     case CTRL_SET_CSM_NIC:
@@ -1149,7 +1422,7 @@ ActivateControl (
         State->Config.CsmNicEnable
           ? "CSM Intel e1000 Gigabit Ethernet NIC enabled"
           : "CSM Intel e1000 NIC disabled",
-        COL_ORANGE_HI
+        T->AccentHi
         );
       return;
 
@@ -1160,7 +1433,7 @@ ActivateControl (
         State->Config.CsmPxeEnable
           ? "CSM Real PXE Network Boot ROM enabled"
           : "CSM PXE Network Boot ROM disabled",
-        COL_ORANGE_HI
+        T->AccentHi
         );
       return;
 
@@ -1171,7 +1444,7 @@ ActivateControl (
         State->Config.CsmAudioEnable
           ? "CSM Intel HDA + Sound Blaster 16 audio enabled"
           : "CSM guest audio disabled",
-        COL_ORANGE_HI
+        T->AccentHi
         );
       return;
 
@@ -1182,14 +1455,64 @@ ActivateControl (
         State->Config.CsmUsbEnable
           ? "CSM xHCI + UHCI USB controllers enabled"
           : "CSM guest USB controllers disabled",
-        COL_ORANGE_HI
+        T->AccentHi
+        );
+      return;
+
+    case CTRL_SET_CSM_FULL_HEIGHT_SCALE:
+      State->Config.CsmFullHeightScale = (State->Config.CsmFullHeightScale == 0u) ? 1u : 0u;
+      AuroraBiosSetStatus (
+        State,
+        State->Config.CsmFullHeightScale
+          ? "CSM Aspect-Preserving Full-Height display scaling enabled"
+          : "CSM Centered Integer (1x/2x) display scaling selected",
+        T->AccentHi
+        );
+      return;
+
+    case CTRL_SET_UI_THEME: {
+      UINT32  Step = (Dir < 0) ? (AURORA_THEME_COUNT - 1u) : 1u;
+      State->Config.UiTheme = (UINT8)((State->Config.UiTheme + Step) % AURORA_THEME_COUNT);
+      T = GetTheme (State);
+      AuroraBiosSetStatus (
+        State,
+        (State->Config.UiTheme == AURORA_THEME_ORANGE)
+          ? "BIOS Theme switched to Classic Orange (F10 to Save)"
+          : "BIOS Theme switched to Aurora (F10 to Save)",
+        T->AccentHi
+        );
+      return;
+    }
+
+    case CTRL_SET_TBT_IOMMU: {
+      UINT32  Step = (Dir < 0) ? (AURORA_TBT_IOMMU_COUNT - 1u) : 1u;
+      State->Config.TbtIommuMode = (UINT8)((State->Config.TbtIommuMode + Step) % AURORA_TBT_IOMMU_COUNT);
+      AuroraBiosSetStatus (
+        State,
+        (State->Config.TbtIommuMode == AURORA_TBT_IOMMU_IDENTITY) ? "Thunderbolt IOMMU: 4-level DART Identity Map (eGPU ready)" :
+        (State->Config.TbtIommuMode == AURORA_TBT_IOMMU_STRICT)   ? "Thunderbolt IOMMU: Strict DART page tables + fault trap" :
+        (State->Config.TbtIommuMode == AURORA_TBT_IOMMU_BYPASS)   ? "Thunderbolt IOMMU: Hardware Bypass (Identity fallback on M5)" :
+                                                                    "Thunderbolt IOMMU: Disabled (PCIe DMA blocked)",
+        T->AccentHi
+        );
+      return;
+    }
+
+    case CTRL_SET_PCIE_REBAR:
+      State->Config.PcieResizableBar = (State->Config.PcieResizableBar == 0u) ? 1u : 0u;
+      AuroraBiosSetStatus (
+        State,
+        State->Config.PcieResizableBar
+          ? "PCIe Resizable BAR enabled (up to 8 GiB aperture per Thunderbolt port)"
+          : "PCIe Resizable BAR disabled (standard 256 MiB GPU BAR)",
+        T->AccentHi
         );
       return;
 
     case CTRL_BTN_LAUNCH_CSM:
       AuroraBiosConfigFinalize (&State->Config);
       State->PendingAction = AURORA_ACTION_LAUNCH_CSM;
-      AuroraBiosSetStatus (State, "Launching Aurora CSM (x86/x64 TSO Mode)...", COL_GREEN);
+      AuroraBiosSetStatus (State, "Launching Aurora CSM (x86/x64 TSO Mode)...", T->Green);
       return;
 
     case CTRL_BTN_BOOT_UP:
@@ -1208,13 +1531,13 @@ ActivateControl (
       if (State->SelectedBootIdx < State->BootEntryCount) {
         State->PendingAction    = AURORA_ACTION_BOOT_OPTION;
         State->PendingActionArg = State->SelectedBootIdx;
-        AuroraBiosSetStatus (State, "Booting selected UEFI entry...", COL_GREEN);
+        AuroraBiosSetStatus (State, "Booting selected UEFI entry...", T->Green);
       }
       return;
 
     case CTRL_BTN_SCAN_USB:
       State->PendingAction = AURORA_ACTION_SCAN_USB_HID;
-      AuroraBiosSetStatus (State, "Scanning input protocols...", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "Scanning input protocols...", T->AccentHi);
       return;
 
     case CTRL_BTN_SAVE_ONLY:
@@ -1225,12 +1548,12 @@ ActivateControl (
     case CTRL_BTN_SAVE_REBOOT:
       AuroraBiosConfigFinalize (&State->Config);
       State->PendingAction = AURORA_ACTION_SAVE_AND_REBOOT;
-      AuroraBiosSetStatus (State, "Saving settings and rebooting...", COL_AMBER);
+      AuroraBiosSetStatus (State, "Saving settings and rebooting...", T->Amber);
       return;
 
     case CTRL_BTN_POWER_OFF:
       State->PendingAction = AURORA_ACTION_POWER_OFF;
-      AuroraBiosSetStatus (State, "Powering off system...", COL_RED);
+      AuroraBiosSetStatus (State, "Powering off system...", T->Red);
       return;
 
     default:
@@ -1248,7 +1571,7 @@ ActivateControl (
               (State->TickCount - State->LastClickTick) <= 45u) {
             State->PendingAction    = AURORA_ACTION_BOOT_OPTION;
             State->PendingActionArg = Idx;
-            AuroraBiosSetStatus (State, "Booting selected entry...", COL_GREEN);
+            AuroraBiosSetStatus (State, "Booting selected entry...", T->Green);
           } else {
             State->SelectedBootIdx  = Idx;
             State->LastClickBootIdx = Idx;
@@ -1325,28 +1648,29 @@ AuroraBiosHandleKey (
       AuroraBiosConfigSetDefaults (&State->Config);
       State->PendingAction    = AURORA_ACTION_SET_KBD_BACKLIGHT;
       State->PendingActionArg = AuroraBiosKblLevelToPwm (State->Config.KbdBacklightLevel);
-      AuroraBiosSetStatus (State, "Loaded Optimized Defaults (Press F10 to Save & Exit)", COL_AMBER);
+      AuroraBiosSetStatus (State, "Loaded Optimized Defaults (Press F10 to Save & Exit)", GetTheme (State)->Amber);
       return;
 
     case AURORA_KEY_F10:
       AuroraBiosConfigFinalize (&State->Config);
       State->PendingAction = AURORA_ACTION_SAVE_AND_BOOT;
-      AuroraBiosSetStatus (State, "Saving settings and booting OS...", COL_GREEN);
+      AuroraBiosSetStatus (State, "Saving settings and booting OS...", GetTheme (State)->Green);
       return;
 
     case AURORA_KEY_F11:
       State->PendingAction = AURORA_ACTION_LAUNCH_SHELL;
-      AuroraBiosSetStatus (State, "Launching UEFI Shell...", COL_ORANGE_HI);
+      AuroraBiosSetStatus (State, "Launching UEFI Shell...", GetTheme (State)->AccentHi);
       return;
 
     case AURORA_KEY_ESC:
       if (State->Mode == AURORA_MODE_ADVANCED && State->ActiveTab != AURORA_TAB_EXIT) {
-        State->ActiveTab = AURORA_TAB_EXIT;
+        State->ActiveTab      = AURORA_TAB_EXIT;
+        State->FocusedCtrlIdx = 13;
         AuroraBiosBuildLayout (State);
         MarkFullDirty (State);
       } else {
         State->PendingAction = AURORA_ACTION_DISCARD_AND_BOOT;
-        AuroraBiosSetStatus (State, "Exiting setup...", COL_TEXT_PRI);
+        AuroraBiosSetStatus (State, "Exiting setup...", GetTheme (State)->TextPri);
       }
       return;
 
@@ -1378,7 +1702,8 @@ AuroraBiosHandleKey (
 
     case AURORA_KEY_LEFT:
       if (State->Mode == AURORA_MODE_ADVANCED &&
-          (State->FocusedCtrlIdx < 13 || State->Controls[State->FocusedCtrlIdx].Kind == AURORA_CTRL_TAB)) {
+          (State->FocusedCtrlIdx < 13 || State->FocusedCtrlIdx >= State->ControlCount ||
+           State->Controls[State->FocusedCtrlIdx].Kind == AURORA_CTRL_TAB)) {
         State->ActiveTab = (AURORA_BIOS_TAB)((State->ActiveTab + AURORA_TAB_COUNT - 1) % AURORA_TAB_COUNT);
         AuroraBiosBuildLayout (State);
         MarkFullDirty (State);
@@ -1396,7 +1721,8 @@ AuroraBiosHandleKey (
 
     case AURORA_KEY_RIGHT:
       if (State->Mode == AURORA_MODE_ADVANCED &&
-          (State->FocusedCtrlIdx < 13 || State->Controls[State->FocusedCtrlIdx].Kind == AURORA_CTRL_TAB)) {
+          (State->FocusedCtrlIdx < 13 || State->FocusedCtrlIdx >= State->ControlCount ||
+           State->Controls[State->FocusedCtrlIdx].Kind == AURORA_CTRL_TAB)) {
         State->ActiveTab = (AURORA_BIOS_TAB)((State->ActiveTab + 1) % AURORA_TAB_COUNT);
         AuroraBiosBuildLayout (State);
         MarkFullDirty (State);
@@ -1604,6 +1930,28 @@ FillGradV (
 }
 
 static VOID
+FillGradH (
+  UINT32  *Buf,
+  INT32   W,
+  INT32   H,
+  INT32   X,
+  INT32   Y,
+  INT32   RW,
+  INT32   RH,
+  UINT32  LeftCol,
+  UINT32  RightCol
+  )
+{
+  INT32  Px;
+  if (RH <= 0 || RW <= 0) return;
+  for (Px = 0; Px < RW; Px++) {
+    UINT32  A   = (RW > 1) ? ((UINT32)Px * 255u) / (UINT32)(RW - 1) : 0u;
+    UINT32  Col = BlendRgb (LeftCol, RightCol, A);
+    FillRect (Buf, W, H, X + Px, Y, 1, RH, Col);
+  }
+}
+
+static VOID
 DrawRectBorder (
   UINT32  *Buf,
   INT32   W,
@@ -1621,14 +1969,16 @@ DrawRectBorder (
   FillRect (Buf, W, H, X + RW - 1, Y, 1, RH, Col);
 }
 
-// Gigabyte Signature Molten-Orange Horizontal Light Streak
+// Theme Signature Horizontal Light Streak
+// (Aurora: sunrise gold -> ice periwinkle -> cobalt sapphire; Classic Orange: molten orange)
 static VOID
-DrawOrangeLightBar (
-  UINT32  *Buf,
-  INT32   W,
-  INT32   H,
-  INT32   CenterY,
-  INT32   HalfThickness
+DrawThemeLightBar (
+  UINT32                           *Buf,
+  INT32                            W,
+  INT32                            H,
+  INT32                            CenterY,
+  INT32                            HalfThickness,
+  const AURORA_BIOS_THEME_PALETTE  *T
   )
 {
   INT32  Dy;
@@ -1639,7 +1989,7 @@ DrawOrangeLightBar (
     INT32   Dist = (Dy < 0) ? -Dy : Dy;
     UINT32  VertStrength;
     if (Y < 0 || Y >= H) continue;
-    // Sharp bright core at Dist==0, exponential warm orange falloff
+    // Sharp bright core at Dist==0, smooth luminous falloff
     if (Dist == 0) {
       VertStrength = 255u;
     } else if (Dist == 1) {
@@ -1654,13 +2004,26 @@ DrawOrangeLightBar (
     for (Px = 0; Px < W; Px++) {
       // Subtle edge fade at extreme left/right 10%
       UINT32  HScale = 255u;
+      UINT32  Tint;
       if (Px < W / 10) {
         HScale = 70u + (UINT32)(Px * 185) / (UINT32)(W / 10);
       } else if (Px > W - W / 10) {
         HScale = 70u + (UINT32)((W - 1 - Px) * 185) / (UINT32)(W / 10);
       }
+      if (T->UseLogoGradientBar != 0u && W > 1) {
+        UINT32  Pos = ((UINT32)Px * 255u) / (UINT32)(W - 1);
+        UINT32  C0  = (Dist == 0) ? T->BarLeftCore  : T->BarLeftGlow;
+        UINT32  C1  = (Dist == 0) ? T->BarMidCore   : T->BarMidGlow;
+        UINT32  C2  = (Dist == 0) ? T->BarRightCore : T->BarRightGlow;
+        if (Pos <= 96u) {
+          Tint = BlendRgb (C0, C1, (Pos * 255u) / 96u);
+        } else {
+          Tint = BlendRgb (C1, C2, ((Pos - 96u) * 255u) / 159u);
+        }
+      } else {
+        Tint = (Dist == 0) ? T->BarLeftCore : T->BarLeftGlow;
+      }
       UINT32  Alpha = (VertStrength * HScale) / 255u;
-      UINT32  Tint  = (Dist == 0) ? 0x00FF8E3Cu : COL_ORANGE;
       Buf[Y * W + Px] = BlendRgb (Buf[Y * W + Px], Tint, Alpha);
     }
   }
@@ -1779,10 +2142,11 @@ DrawTextClipped (
 
 static VOID
 GetMediaBadge (
-  const AURORA_BOOT_ENTRY  *Entry,
-  const char               **OutTag,
-  UINT32                   *OutFg,
-  UINT32                   *OutBg
+  const AURORA_BIOS_THEME_PALETTE  *T,
+  const AURORA_BOOT_ENTRY          *Entry,
+  const char                       **OutTag,
+  UINT32                           *OutFg,
+  UINT32                           *OutBg
   )
 {
   UINT8  Kind = (Entry != NULL) ? Entry->MediaKind : AURORA_MEDIA_OTHER;
@@ -1798,18 +2162,18 @@ GetMediaBadge (
       return;
     case AURORA_MEDIA_USB:
       *OutTag = "[USB]";
-      *OutFg  = COL_GREEN;
+      *OutFg  = T->Green;
       *OutBg  = 0x00092615u;
       return;
     case AURORA_MEDIA_PXE:
       *OutTag = "[PXE]";
-      *OutFg  = COL_AMBER;
+      *OutFg  = T->Amber;
       *OutBg  = 0x002A1D06u;
       return;
     case AURORA_MEDIA_CSM:
       *OutTag = "[CSM]";
-      *OutFg  = COL_ORANGE_HI;
-      *OutBg  = 0x002D1305u;
+      *OutFg  = T->WarmHi;
+      *OutBg  = T->AccentDark;
       return;
     case AURORA_MEDIA_SHELL:
       *OutTag = "[SHELL]";
@@ -1818,8 +2182,8 @@ GetMediaBadge (
       return;
     default:
       *OutTag = "[UEFI]";
-      *OutFg  = COL_TEXT_SEC;
-      *OutBg  = 0x001A1A1Au;
+      *OutFg  = T->TextSec;
+      *OutBg  = T->BgRowAlt;
       return;
   }
 }
@@ -1845,20 +2209,21 @@ DrawTextCentered (
 }
 
 // ---------------------------------------------------------------------------
-// Gigabyte Slanted Trapezoid Mode Tab (EASY MODE / ADVANCED MODE)
+// Slanted Trapezoid Mode Tab (EASY MODE / ADVANCED MODE)
 // ---------------------------------------------------------------------------
 static VOID
 DrawSlantedModeTab (
-  UINT32         *Buf,
-  INT32          W,
-  INT32          H,
-  INT32          X,
-  INT32          Y,
-  INT32          TW,
-  INT32          TH,
-  BOOLEAN        Active,
-  BOOLEAN        Hovered,
-  const char     *Label
+  UINT32                           *Buf,
+  INT32                            W,
+  INT32                            H,
+  INT32                            X,
+  INT32                            Y,
+  INT32                            TW,
+  INT32                            TH,
+  BOOLEAN                          Active,
+  BOOLEAN                          Hovered,
+  const char                       *Label,
+  const AURORA_BIOS_THEME_PALETTE  *T
   )
 {
   INT32  Row;
@@ -1874,14 +2239,14 @@ DrawSlantedModeTab (
 
     if (Active) {
       UINT32  G = (Row < TH / 2) ? (UINT32)((TH / 2 - Row) * 255 / (TH / 2)) : (UINT32)((Row - TH / 2) * 255 / (TH / 2));
-      FillCol = BlendRgb (0x000D0603u, 0x00331405u, G);
-      EdgeCol = COL_ORANGE_HI;
+      FillCol = BlendRgb (T->ModeActA, T->ModeActB, G);
+      EdgeCol = T->AccentHi;
     } else if (Hovered) {
-      FillCol = BlendRgb (0x002C2C2Cu, 0x001A1A1Au, (UINT32)(Row * 255 / TH));
-      EdgeCol = COL_ORANGE;
+      FillCol = BlendRgb (T->ModeHovTop, T->ModeHovBot, (UINT32)(Row * 255 / TH));
+      EdgeCol = T->Accent;
     } else {
-      FillCol = BlendRgb (0x002A2A2Au, 0x00161616u, (UINT32)(Row * 255 / TH));
-      EdgeCol = 0x00404040u;
+      FillCol = BlendRgb (T->ModeIdleTop, T->ModeIdleBot, (UINT32)(Row * 255 / TH));
+      EdgeCol = T->ModeIdleEdge;
     }
 
     FillRect (Buf, W, H, Lx, Y + Row, Rx - Lx, 1, FillCol);
@@ -1897,16 +2262,16 @@ DrawSlantedModeTab (
 
   DrawTextCentered (
     Buf, W, H, &mAuroraFontBold, X, Y, TW, TH,
-    Active ? COL_ORANGE_HI : (Hovered ? COL_WHITE : 0x00929292u),
+    Active ? T->ModeActText : (Hovered ? T->White : T->ModeIdleText),
     Label
     );
 }
 
 // ---------------------------------------------------------------------------
-// Bold Geometric White Brand Wordmark ("AURORA" - 1:1 weight to GIGABYTE)
+// Bold Geometric White Brand Wordmark (+ 4-Pane Aurora Glass Emblem in Aurora Theme)
 // ---------------------------------------------------------------------------
 static VOID
-DrawAuroraLogo (
+DrawAuroraEmblem (
   UINT32  *Buf,
   INT32   W,
   INT32   H,
@@ -1914,104 +2279,131 @@ DrawAuroraLogo (
   INT32   Y
   )
 {
-  // Crisp geometric 22px-tall clean modern block letters for "AURORA"
+  // Crisp 20x20 4-pane luminous glass emblem inspired by the Aurora boot splash logo:
+  // Top-left sunrise gold -> top-right ice periwinkle -> bottom-left sapphire -> bottom-right deep cobalt
+  FillGradV (Buf, W, H, X + 0,  Y + 0,  9, 9, 0x00FECB91u, 0x00DE8F50u);
+  PutPx (Buf, W, H, X + 1, Y + 1, 0x00FFF1DEu);
+  FillGradV (Buf, W, H, X + 11, Y + 0,  9, 9, 0x00A6B2ECu, 0x006A7FD0u);
+  FillGradV (Buf, W, H, X + 0,  Y + 11, 9, 9, 0x007E96E8u, 0x004764D1u);
+  FillGradV (Buf, W, H, X + 11, Y + 11, 9, 9, 0x004764D1u, 0x001E389Cu);
+}
+
+static VOID
+DrawAuroraLogo (
+  UINT32                           *Buf,
+  INT32                            W,
+  INT32                            H,
+  INT32                            X,
+  INT32                            Y,
+  const AURORA_BIOS_THEME_PALETTE  *T
+  )
+{
+  // Crisp geometric 20px-tall modern block letters for "AURORA"
   // A: [0..18], U: [24..42], R: [48..66], O: [72..92], R: [98..116], A: [122..140]
-  INT32  S = 4;  // Stroke thickness
-  INT32  LH = 20;
+  INT32   S  = 4;  // Stroke thickness
+  INT32   LH = 20;
+  UINT32  C  = T->White;
+
+  if (T->UseLogoGradientBar != 0u) {
+    DrawAuroraEmblem (Buf, W, H, X - 4, Y);
+    X += 26;
+  }
 
   // 'A'
-  FillRect (Buf, W, H, X + 2, Y, 14, S, COL_WHITE);
-  FillRect (Buf, W, H, X, Y + 2, S, LH - 2, COL_WHITE);
-  FillRect (Buf, W, H, X + 14, Y + 2, S, LH - 2, COL_WHITE);
-  FillRect (Buf, W, H, X + S, Y + 10, 10, 3, COL_WHITE);
+  FillRect (Buf, W, H, X + 2, Y, 14, S, C);
+  FillRect (Buf, W, H, X, Y + 2, S, LH - 2, C);
+  FillRect (Buf, W, H, X + 14, Y + 2, S, LH - 2, C);
+  FillRect (Buf, W, H, X + S, Y + 10, 10, 3, C);
 
   // 'U'
   {
     INT32  Ux = X + 24;
-    FillRect (Buf, W, H, Ux, Y, S, LH - 2, COL_WHITE);
-    FillRect (Buf, W, H, Ux + 14, Y, S, LH - 2, COL_WHITE);
-    FillRect (Buf, W, H, Ux + 2, Y + LH - S, 14, S, COL_WHITE);
+    FillRect (Buf, W, H, Ux, Y, S, LH - 2, C);
+    FillRect (Buf, W, H, Ux + 14, Y, S, LH - 2, C);
+    FillRect (Buf, W, H, Ux + 2, Y + LH - S, 14, S, C);
   }
 
   // 'R'
   {
     INT32  Rx = X + 48;
-    FillRect (Buf, W, H, Rx, Y, S, LH, COL_WHITE);
-    FillRect (Buf, W, H, Rx, Y, 15, S, COL_WHITE);
-    FillRect (Buf, W, H, Rx + 14, Y + 2, S, 7, COL_WHITE);
-    FillRect (Buf, W, H, Rx, Y + 9, 15, 3, COL_WHITE);
-    FillRect (Buf, W, H, Rx + 11, Y + 12, 4, 4, COL_WHITE);
-    FillRect (Buf, W, H, Rx + 14, Y + 15, 4, 5, COL_WHITE);
+    FillRect (Buf, W, H, Rx, Y, S, LH, C);
+    FillRect (Buf, W, H, Rx, Y, 15, S, C);
+    FillRect (Buf, W, H, Rx + 14, Y + 2, S, 7, C);
+    FillRect (Buf, W, H, Rx, Y + 9, 15, 3, C);
+    FillRect (Buf, W, H, Rx + 11, Y + 12, 4, 4, C);
+    FillRect (Buf, W, H, Rx + 14, Y + 15, 4, 5, C);
   }
 
-  // 'O' (subtle molten orange accent dot in center? No, keep pure crisp white like GIGABYTE!)
+  // 'O'
   {
     INT32  Ox = X + 72;
-    FillRect (Buf, W, H, Ox + 2, Y, 16, S, COL_WHITE);
-    FillRect (Buf, W, H, Ox + 2, Y + LH - S, 16, S, COL_WHITE);
-    FillRect (Buf, W, H, Ox, Y + 2, S, LH - 4, COL_WHITE);
-    FillRect (Buf, W, H, Ox + 16, Y + 2, S, LH - 4, COL_WHITE);
+    FillRect (Buf, W, H, Ox + 2, Y, 16, S, C);
+    FillRect (Buf, W, H, Ox + 2, Y + LH - S, 16, S, C);
+    FillRect (Buf, W, H, Ox, Y + 2, S, LH - 4, C);
+    FillRect (Buf, W, H, Ox + 16, Y + 2, S, LH - 4, C);
   }
 
   // 'R'
   {
     INT32  Rx = X + 98;
-    FillRect (Buf, W, H, Rx, Y, S, LH, COL_WHITE);
-    FillRect (Buf, W, H, Rx, Y, 15, S, COL_WHITE);
-    FillRect (Buf, W, H, Rx + 14, Y + 2, S, 7, COL_WHITE);
-    FillRect (Buf, W, H, Rx, Y + 9, 15, 3, COL_WHITE);
-    FillRect (Buf, W, H, Rx + 11, Y + 12, 4, 4, COL_WHITE);
-    FillRect (Buf, W, H, Rx + 14, Y + 15, 4, 5, COL_WHITE);
+    FillRect (Buf, W, H, Rx, Y, S, LH, C);
+    FillRect (Buf, W, H, Rx, Y, 15, S, C);
+    FillRect (Buf, W, H, Rx + 14, Y + 2, S, 7, C);
+    FillRect (Buf, W, H, Rx, Y + 9, 15, 3, C);
+    FillRect (Buf, W, H, Rx + 11, Y + 12, 4, 4, C);
+    FillRect (Buf, W, H, Rx + 14, Y + 15, 4, 5, C);
   }
 
   // 'A'
   {
     INT32  Ax = X + 122;
-    FillRect (Buf, W, H, Ax + 2, Y, 14, S, COL_WHITE);
-    FillRect (Buf, W, H, Ax, Y + 2, S, LH - 2, COL_WHITE);
-    FillRect (Buf, W, H, Ax + 14, Y + 2, S, LH - 2, COL_WHITE);
-    FillRect (Buf, W, H, Ax + S, Y + 10, 10, 3, COL_WHITE);
+    FillRect (Buf, W, H, Ax + 2, Y, 14, S, C);
+    FillRect (Buf, W, H, Ax, Y + 2, S, LH - 2, C);
+    FillRect (Buf, W, H, Ax + 14, Y + 2, S, LH - 2, C);
+    FillRect (Buf, W, H, Ax + S, Y + 10, 10, 3, C);
   }
 }
 
 // ---------------------------------------------------------------------------
-// Gigabyte Widgets: Metallic Button, Orange Toggle Switch, Dropdown Box, Icons
+// Widgets: Metallic Button, Theme Toggle Switch, Dropdown Box, Icons
 // ---------------------------------------------------------------------------
 static VOID
 DrawMetallicButton (
-  UINT32      *Buf,
-  INT32       W,
-  INT32       H,
-  INT32       X,
-  INT32       Y,
-  INT32       BW,
-  INT32       BH,
-  BOOLEAN     Hovered,
-  BOOLEAN     Focused,
-  UINT32      TextCol,
-  const char  *Label
+  UINT32                           *Buf,
+  INT32                            W,
+  INT32                            H,
+  INT32                            X,
+  INT32                            Y,
+  INT32                            BW,
+  INT32                            BH,
+  BOOLEAN                          Hovered,
+  BOOLEAN                          Focused,
+  UINT32                           TextCol,
+  const char                       *Label,
+  const AURORA_BIOS_THEME_PALETTE  *T
   )
 {
-  UINT32  TopC = Hovered ? 0x00422412u : (Focused ? 0x003B2110u : 0x00343434u);
-  UINT32  BotC = Hovered ? 0x001D0E06u : (Focused ? 0x00180C05u : 0x000F0F0Fu);
-  UINT32  BdrC = (Hovered || Focused) ? COL_ORANGE : 0x00383838u;
+  UINT32  TopC = Hovered ? T->BtnHovTop : (Focused ? T->BtnFocTop : T->BtnIdleTop);
+  UINT32  BotC = Hovered ? T->BtnHovBot : (Focused ? T->BtnFocBot : T->BtnIdleBot);
+  UINT32  BdrC = (Hovered || Focused) ? T->Accent : T->BtnIdleBorder;
 
   FillGradV (Buf, W, H, X + 1, Y + 1, BW - 2, BH - 2, TopC, BotC);
   DrawRectBorder (Buf, W, H, X, Y, BW, BH, BdrC);
   // Crisp metallic top highlight
-  FillRect (Buf, W, H, X + 1, Y + 1, BW - 2, 1, (Hovered || Focused) ? COL_ORANGE_HI : 0x00525252u);
+  FillRect (Buf, W, H, X + 1, Y + 1, BW - 2, 1, (Hovered || Focused) ? T->AccentHi : T->BtnIdleSheen);
   DrawTextCentered (Buf, W, H, &mAuroraFontBody, X, Y, BW, BH, TextCol, Label);
 }
 
-// Gigabyte Signature Metallic Toggle Switch (Orange left track when ON, brushed silver thumb)
+// Metallic Toggle Switch (Theme accent left track when ON, brushed silver thumb)
 static VOID
 DrawGigabyteToggle (
-  UINT32   *Buf,
-  INT32    W,
-  INT32    H,
-  INT32    X,
-  INT32    Y,
-  BOOLEAN  On
+  UINT32                           *Buf,
+  INT32                            W,
+  INT32                            H,
+  INT32                            X,
+  INT32                            Y,
+  BOOLEAN                          On,
+  const AURORA_BIOS_THEME_PALETTE  *T
   )
 {
   INT32  TW = 46;
@@ -2020,67 +2412,69 @@ DrawGigabyteToggle (
   INT32  ThumbX = On ? (X + TW - ThumbW - 1) : (X + 1);
 
   // Outer recessed bezel
-  FillRect (Buf, W, H, X, Y, TW, TH, 0x00141414u);
-  DrawRectBorder (Buf, W, H, X, Y, TW, TH, 0x00383838u);
+  FillRect (Buf, W, H, X, Y, TW, TH, T->ToggleBezelBg);
+  DrawRectBorder (Buf, W, H, X, Y, TW, TH, T->ToggleBezelBorder);
 
   if (On) {
-    // Glowing molten-orange active track behind thumb
-    FillGradV (Buf, W, H, X + 1, Y + 1, TW - ThumbW - 2, TH - 2, COL_ORANGE_HI, 0x00B83D08u);
+    // Glowing themed active track behind thumb
+    FillGradV (Buf, W, H, X + 1, Y + 1, TW - ThumbW - 2, TH - 2, T->ToggleOnTop, T->ToggleOnBot);
   } else {
-    FillRect (Buf, W, H, X + ThumbW + 1, Y + 1, TW - ThumbW - 2, TH - 2, 0x00202020u);
+    FillRect (Buf, W, H, X + ThumbW + 1, Y + 1, TW - ThumbW - 2, TH - 2, T->ToggleOffTrack);
   }
 
   // Brushed silver-metallic sliding thumb
-  FillGradV (Buf, W, H, ThumbX, Y + 1, ThumbW, TH - 2, 0x00D8D8D8u, 0x007C7C7Cu);
-  DrawRectBorder (Buf, W, H, ThumbX, Y + 1, ThumbW, TH - 2, 0x00E8E8E8u);
+  FillGradV (Buf, W, H, ThumbX, Y + 1, ThumbW, TH - 2, T->ToggleThumbTop, T->ToggleThumbBot);
+  DrawRectBorder (Buf, W, H, ThumbX, Y + 1, ThumbW, TH - 2, T->ToggleThumbBorder);
 }
 
-// Gigabyte Metallic Dropdown Selector Box with Right Chevron Button
+// Metallic Dropdown Selector Box with Right Chevron Button
 static VOID
 DrawGigabyteDropdown (
-  UINT32      *Buf,
-  INT32       W,
-  INT32       H,
-  INT32       X,
-  INT32       Y,
-  INT32       DW,
-  INT32       DH,
-  BOOLEAN     Hovered,
-  BOOLEAN     Focused,
-  const char  *Value
+  UINT32                           *Buf,
+  INT32                            W,
+  INT32                            H,
+  INT32                            X,
+  INT32                            Y,
+  INT32                            DW,
+  INT32                            DH,
+  BOOLEAN                          Hovered,
+  BOOLEAN                          Focused,
+  const char                       *Value,
+  const AURORA_BIOS_THEME_PALETTE  *T
   )
 {
   INT32   ArrW = 20;
-  UINT32  TopC = (Hovered || Focused) ? 0x00462A18u : 0x003A3A3Au;
-  UINT32  BotC = (Hovered || Focused) ? 0x0026140Au : 0x00242424u;
-  UINT32  BdrC = (Hovered || Focused) ? COL_ORANGE : 0x00484848u;
+  UINT32  TopC = (Hovered || Focused) ? T->DropActTop : T->DropIdleTop;
+  UINT32  BotC = (Hovered || Focused) ? T->DropActBot : T->DropIdleBot;
+  UINT32  BdrC = (Hovered || Focused) ? T->Accent : T->DropIdleBorder;
 
   FillGradV (Buf, W, H, X + 1, Y + 1, DW - 2, DH - 2, TopC, BotC);
   DrawRectBorder (Buf, W, H, X, Y, DW, DH, BdrC);
   // Right chevron compartment
-  FillRect (Buf, W, H, X + DW - ArrW, Y + 1, 1, DH - 2, 0x004E4E4Eu);
+  FillRect (Buf, W, H, X + DW - ArrW, Y + 1, 1, DH - 2, T->DropSep);
   // Draw crisp down-pointing triangle chevron
   {
     INT32  Cx = X + DW - ArrW / 2;
     INT32  Cy = Y + DH / 2 - 2;
     INT32  Row;
     for (Row = 0; Row < 5; Row++) {
-      FillRect (Buf, W, H, Cx - (4 - Row), Cy + Row, (4 - Row) * 2 + 1, 1, (Hovered || Focused) ? COL_ORANGE_HI : 0x009C9C9Cu);
+      FillRect (Buf, W, H, Cx - (4 - Row), Cy + Row, (4 - Row) * 2 + 1, 1, (Hovered || Focused) ? T->DropChevronAct : T->DropChevronIdle);
     }
   }
-  DrawTextFace (Buf, W, H, &mAuroraFontSmall, X + 8, Y + (DH - (INT32)mAuroraFontSmall.LineHeight) / 2, COL_WHITE, Value);
+  DrawTextClipped (Buf, W, H, &mAuroraFontSmall, X + 8, Y + (DH - (INT32)mAuroraFontSmall.LineHeight) / 2, DW - ArrW - 10, T->White, Value);
 }
 
 // Crisp Fan/Turbine Icon (mirrors Gigabyte Smart Fan 6 icon)
 static VOID
 DrawFanIcon (
-  UINT32  *Buf,
-  INT32   W,
-  INT32   H,
-  INT32   Cx,
-  INT32   Cy,
-  INT32   R,
-  UINT32  Col
+  UINT32                           *Buf,
+  INT32                            W,
+  INT32                            H,
+  INT32                            Cx,
+  INT32                            Cy,
+  INT32                            R,
+  UINT32                           Col,
+  const AURORA_BIOS_THEME_PALETTE  *T
   )
 {
   INT32  Y;
@@ -2099,7 +2493,7 @@ DrawFanIcon (
                           (Y > 0 && X >= -2 && X <= 2) ||
                           (Y < 0 && X >= -2 && X <= 2));
         if (Blade) {
-          PutPx (Buf, W, H, Cx + X, Cy + Y, BlendRgb (COL_BLACK, Col, 210u));
+          PutPx (Buf, W, H, Cx + X, Cy + Y, BlendRgb (T->BgCard, Col, 210u));
         }
       }
     }
@@ -2109,21 +2503,22 @@ DrawFanIcon (
 // Crisp Storage Drive Icon (1:1 mirror of Gigabyte Boot Sequence HDD/SSD icon)
 static VOID
 DrawDriveIcon (
-  UINT32  *Buf,
-  INT32   W,
-  INT32   H,
-  INT32   X,
-  INT32   Y
+  UINT32                           *Buf,
+  INT32                            W,
+  INT32                            H,
+  INT32                            X,
+  INT32                            Y,
+  const AURORA_BIOS_THEME_PALETTE  *T
   )
 {
-  // Crisp white 26x32 drive chassis with dark circular platter & diagonal arm
-  FillRect (Buf, W, H, X + 1, Y, 24, 32, 0x00EAEAEAu);
-  FillRect (Buf, W, H, X, Y + 1, 26, 30, 0x00EAEAEAu);
+  // Crisp light 26x32 drive chassis with dark circular platter & diagonal arm
+  FillRect (Buf, W, H, X + 1, Y, 24, 32, T->TextPri);
+  FillRect (Buf, W, H, X, Y + 1, 26, 30, T->TextPri);
   // Corner screw dots
-  PutPx (Buf, W, H, X + 3, Y + 3, COL_BLACK);
-  PutPx (Buf, W, H, X + 22, Y + 3, COL_BLACK);
-  PutPx (Buf, W, H, X + 3, Y + 28, COL_BLACK);
-  PutPx (Buf, W, H, X + 22, Y + 28, COL_BLACK);
+  PutPx (Buf, W, H, X + 3, Y + 3, T->BgCanvas);
+  PutPx (Buf, W, H, X + 22, Y + 3, T->BgCanvas);
+  PutPx (Buf, W, H, X + 3, Y + 28, T->BgCanvas);
+  PutPx (Buf, W, H, X + 22, Y + 28, T->BgCanvas);
   // Dark circular platter centered at (X+13, Y+13), R=8
   {
     INT32  Dy;
@@ -2132,34 +2527,35 @@ DrawDriveIcon (
       for (Dx = -8; Dx <= 8; Dx++) {
         INT32  D2 = Dx * Dx + Dy * Dy;
         if (D2 <= 64 && D2 >= 9) {
-          PutPx (Buf, W, H, X + 13 + Dx, Y + 13 + Dy, 0x00161616u);
+          PutPx (Buf, W, H, X + 13 + Dx, Y + 13 + Dy, T->ToggleOffTrack);
         }
       }
     }
   }
   // Actuator arm
-  FillRect (Buf, W, H, X + 5, Y + 23, 12, 3, 0x00161616u);
-  FillRect (Buf, W, H, X + 11, Y + 18, 4, 6, 0x00161616u);
+  FillRect (Buf, W, H, X + 5, Y + 23, 12, 3, T->ToggleOffTrack);
+  FillRect (Buf, W, H, X + 11, Y + 18, 4, 6, T->ToggleOffTrack);
 }
 
-// Card Frame with Gigabyte Floating Title Above Top Border
+// Card Frame with Floating Title Above Top Border
 static VOID
 DrawGigabyteCard (
-  UINT32      *Buf,
-  INT32       W,
-  INT32       H,
-  INT32       X,
-  INT32       Y,
-  INT32       CW,
-  INT32       CH,
-  const char  *Title
+  UINT32                           *Buf,
+  INT32                            W,
+  INT32                            H,
+  INT32                            X,
+  INT32                            Y,
+  INT32                            CW,
+  INT32                            CH,
+  const char                       *Title,
+  const AURORA_BIOS_THEME_PALETTE  *T
   )
 {
   if (Title != NULL && Title[0] != '\0') {
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, X + 2, Y - 22, 0x00BDBDBDu, Title);
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, X + 2, Y - 22, T->CardTitle, Title);
   }
-  FillRect (Buf, W, H, X, Y, CW, CH, COL_BG_CARD);
-  DrawRectBorder (Buf, W, H, X, Y, CW, CH, COL_BORDER);
+  FillRect (Buf, W, H, X, Y, CW, CH, T->BgCard);
+  DrawRectBorder (Buf, W, H, X, Y, CW, CH, T->Border);
 }
 
 // ---------------------------------------------------------------------------
@@ -2199,6 +2595,10 @@ GetControlLabel (
     case CTRL_SET_CSM_PXE:        return "CSM PXE Network Boot";
     case CTRL_SET_CSM_AUDIO:      return "Audio (HDA + SB16)";
     case CTRL_SET_CSM_USB:        return "USB (xHCI + UHCI)";
+    case CTRL_SET_CSM_FULL_HEIGHT_SCALE: return "CSM Full-Height Scale";
+    case CTRL_SET_UI_THEME:       return "BIOS Theme";
+    case CTRL_SET_TBT_IOMMU:      return "Thunderbolt IOMMU";
+    case CTRL_SET_PCIE_REBAR:     return "PCIe Resizable BAR";
     default:                      return "";
   }
 }
@@ -2339,6 +2739,22 @@ GetControlValueStr (
     case CTRL_SET_CSM_USB:
       BiosStrCpy (Out, OutSize, C->CsmUsbEnable ? "Enabled" : "Disabled");
       return;
+    case CTRL_SET_CSM_FULL_HEIGHT_SCALE:
+      BiosStrCpy (Out, OutSize, C->CsmFullHeightScale ? "Aspect-Fit Full" : "Centered (1x/2x)");
+      return;
+    case CTRL_SET_UI_THEME:
+      BiosStrCpy (Out, OutSize, mAuroraThemes[(C->UiTheme < AURORA_THEME_COUNT) ? C->UiTheme : AURORA_THEME_AURORA].Name);
+      return;
+    case CTRL_SET_TBT_IOMMU: {
+      static const char  *Modes[AURORA_TBT_IOMMU_COUNT] = {
+        "DART Identity", "Strict (Fault)", "Bypass (Legacy)", "Disabled"
+      };
+      BiosStrCpy (Out, OutSize, Modes[(C->TbtIommuMode < AURORA_TBT_IOMMU_COUNT) ? C->TbtIommuMode : 0u]);
+      return;
+    }
+    case CTRL_SET_PCIE_REBAR:
+      BiosStrCpy (Out, OutSize, C->PcieResizableBar ? "Enabled" : "Disabled");
+      return;
     default:
       Out[0] = '\0';
       return;
@@ -2367,6 +2783,8 @@ GetControlToggleBool (
     case CTRL_SET_CSM_PXE:        return State->Config.CsmPxeEnable != 0u;
     case CTRL_SET_CSM_AUDIO:      return State->Config.CsmAudioEnable != 0u;
     case CTRL_SET_CSM_USB:        return State->Config.CsmUsbEnable != 0u;
+    case CTRL_SET_CSM_FULL_HEIGHT_SCALE: return State->Config.CsmFullHeightScale != 0u;
+    case CTRL_SET_PCIE_REBAR:     return State->Config.PcieResizableBar != 0u;
     default:                      return FALSE;
   }
 }
@@ -2433,6 +2851,14 @@ GetItemHelpText (
       return "Enable Intel HD Audio (ICH6 HDA) + Sound Blaster 16 ISA audio devices for x86/x64 CSM guests.";
     case CTRL_SET_CSM_USB:
       return "Enable xHCI (USB 3.0) + UHCI (USB 1.1) host controllers for x86/x64 CSM guests.";
+    case CTRL_SET_CSM_FULL_HEIGHT_SCALE:
+      return "Scale x86/x64 CSM guest display to full native panel height while preserving aspect ratio (default ON). Disable for centered integer 1x/2x scaling.";
+    case CTRL_SET_UI_THEME:
+      return "Switch Aurora UEFI Setup color theme immediately: Aurora (logo cobalt sapphire & sunrise gold) or Classic Orange.";
+    case CTRL_SET_TBT_IOMMU:
+      return "Configure Apple DART IOMMU for Thunderbolt/USB4 PCIe (apciec): DART Identity (4-level 1:1 DRAM map for stock eGPU drivers), Strict (fault-trapped translation), Bypass (legacy hardware bypass with identity fallback), or Disabled (block PCIe DMA).";
+    case CTRL_SET_PCIE_REBAR:
+      return "Enable PCIe Resizable BAR (Cap 0x0015) for UEFI PciBusDxe and Thunderbolt/USB4 eGPUs (negotiates up to the full 8 GiB 64-bit BAR window per port on Apple Silicon).";
     case CTRL_BTN_LAUNCH_CSM:
       return "Save settings and immediately launch Aurora CSM to boot the selected x86/x64 media (ISO, USB, HDD, or PXE).";
     case CTRL_BTN_SAVE_EXIT:
@@ -2453,11 +2879,12 @@ RenderEasyMode (
   UINT32                   *Buf
   )
 {
-  INT32  W = State->Width;
-  INT32  H = State->Height;
-  INT32  I;
-  char   Tmp[64];
-  char   Num[24];
+  const AURORA_BIOS_THEME_PALETTE  *T = GetTheme (State);
+  INT32                            W  = State->Width;
+  INT32                            H  = State->Height;
+  INT32                            I;
+  char                             Tmp[64];
+  char                             Num[24];
 
   // =========================================================================
   // LEFT COLUMN: Card 1 "Information" + Card 2 "Memory & Display"
@@ -2467,87 +2894,96 @@ RenderEasyMode (
     INT32  Lw = 316;
 
     // Card 1: Information (Y = 128..354)
-    DrawGigabyteCard (Buf, W, H, Lx, 128, Lw, 226, "Information");
+    DrawGigabyteCard (Buf, W, H, Lx, 128, Lw, 226, "Information", T);
     {
       INT32  Ky = 144;
       INT32  Vy = 28;
       INT32  Vx = Lx + 96;
 
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Ky + 0 * Vy, COL_TEXT_MUTED, "Model:");
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,      Ky + 0 * Vy, COL_TEXT_PRI, State->Info.PlatformName);
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Ky + 0 * Vy, T->TextMuted, "Model:");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,      Ky + 0 * Vy, T->TextPri, State->Info.PlatformName);
 
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Ky + 1 * Vy, COL_TEXT_MUTED, "BIOS Ver.:");
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,      Ky + 1 * Vy, COL_TEXT_PRI, State->Info.FirmwareVersion);
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Ky + 1 * Vy, T->TextMuted, "BIOS Ver.:");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,      Ky + 1 * Vy, T->TextPri, State->Info.FirmwareVersion);
 
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Ky + 2 * Vy, COL_TEXT_MUTED, "CPU:");
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,      Ky + 2 * Vy, COL_TEXT_PRI, State->Info.SocName);
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Ky + 2 * Vy, T->TextMuted, "CPU:");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,      Ky + 2 * Vy, T->TextPri, State->Info.SocName);
 
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Ky + 3 * Vy, COL_TEXT_MUTED, "Memory:");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Ky + 3 * Vy, T->TextMuted, "Memory:");
       BiosFmtU32 (Num, sizeof (Num), (UINT32)((State->Info.TotalRamMiB + 512ULL) / 1024ULL));
       BiosStrCpy (Tmp, sizeof (Tmp), Num);
       BiosStrCat (Tmp, sizeof (Tmp), " GB Unified LPDDR5X");
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,      Ky + 3 * Vy, COL_TEXT_PRI, Tmp);
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,      Ky + 3 * Vy, T->TextPri, Tmp);
 
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Ky + 4 * Vy, COL_TEXT_MUTED, "GPU:");
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,      Ky + 4 * Vy, COL_TEXT_PRI, State->Info.GpuName);
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Ky + 4 * Vy, T->TextMuted, "GPU:");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,      Ky + 4 * Vy, T->TextPri, State->Info.GpuName);
 
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Ky + 5 * Vy, COL_TEXT_MUTED, "Input:");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Ky + 5 * Vy, T->TextMuted, "Input:");
       if (State->Info.MtpKbReady && State->Info.MtpTpReady) {
-        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Ky + 5 * Vy, COL_GREEN, "KB + Trackpad LIVE");
+        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Ky + 5 * Vy, T->Green, "KB + Trackpad LIVE");
       } else if (State->Info.MtpKbReady) {
-        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Ky + 5 * Vy, COL_ORANGE_HI, "Keyboard LIVE");
+        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Ky + 5 * Vy, T->AccentHi, "Keyboard LIVE");
       } else {
-        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Ky + 5 * Vy, COL_TEXT_SEC, "UEFI ConIn / Pointer");
+        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Ky + 5 * Vy, T->TextSec, "UEFI ConIn / Pointer");
       }
 
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Ky + 6 * Vy, COL_TEXT_MUTED, "Kbd LED:");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Ky + 6 * Vy, T->TextMuted, "Kbd LED:");
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Ky + 6 * Vy,
-        State->Info.KblActive ? COL_GREEN : COL_TEXT_MUTED,
+        State->Info.KblActive ? T->Green : T->TextMuted,
         State->Info.KblActive ? "FPWM0 Active" : "Unavailable");
     }
 
     // Card 2: Memory & Display (mirrors Gigabyte DRAM Status card, Y = 390..H-52)
-    DrawGigabyteCard (Buf, W, H, Lx, 390, Lw, H - 52 - 390, "Memory & Display");
+    DrawGigabyteCard (Buf, W, H, Lx, 390, Lw, H - 52 - 390, "Memory & Display", T);
     {
-      INT32  Sy = 406;
-      INT32  Vx = Lx + 106;
+      INT32  Sy   = 402;
+      INT32  Step = 22;
+      INT32  Vx   = Lx + 106;
+      INT32  DivY = (H >= 780) ? (H - 248) : (H - 226);
 
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Sy + 0 * 24, COL_TEXT_MUTED, "UNIFIED_0");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Sy + 0 * Step, T->TextMuted, "UNIFIED_0");
       BiosFmtU32 (Num, sizeof (Num), (UINT32)State->Info.TotalRamMiB);
       BiosStrCpy (Tmp, sizeof (Tmp), Num);
       BiosStrCat (Tmp, sizeof (Tmp), " MB Active");
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 0 * 24, COL_TEXT_PRI, Tmp);
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 0 * Step, T->TextPri, Tmp);
 
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Sy + 1 * 24, COL_TEXT_MUTED, "GPU_POOL");
-      if (State->Info.GpuPoolActive) {
-        UINT32  PoolMb = (State->Info.GpuPoolMiB > 0u) ? State->Info.GpuPoolMiB : 512u;
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Sy + 1 * Step, T->TextMuted, "GPU_POOL");
+      if (State->Config.GpuLocalPoolEnable == 0u) {
+        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 1 * Step, T->TextMuted, "Disabled");
+      } else if (State->Info.GpuPoolActive) {
+        UINT32  PoolMb = (State->Info.GpuPoolMiB > 0u) ? State->Info.GpuPoolMiB : 1024u;
         BiosFmtU32 (Num, sizeof (Num), PoolMb);
         BiosStrCpy (Tmp, sizeof (Tmp), Num);
         BiosStrCat (Tmp, sizeof (Tmp), " MB Reserved");
-        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 1 * 24, COL_ORANGE_HI, Tmp);
+        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 1 * Step, T->WarmHi, Tmp);
+      } else if (State->Info.GpuPoolMiB > 0u) {
+        BiosFmtU32 (Num, sizeof (Num), State->Info.GpuPoolMiB);
+        BiosStrCpy (Tmp, sizeof (Tmp), Num);
+        BiosStrCat (Tmp, sizeof (Tmp), " MB @ OS Boot");
+        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 1 * Step, T->WarmHi, Tmp);
       } else {
-        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 1 * 24, COL_TEXT_MUTED, "Disabled");
+        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 1 * Step, T->TextMuted, "No GPU Handoff");
       }
 
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Sy + 2 * 24, COL_TEXT_MUTED, "DISPLAY");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Sy + 2 * Step, T->TextMuted, "DISPLAY");
       BiosFmtU32 (Tmp, sizeof (Tmp), State->Info.GopWidth);
       BiosStrCat (Tmp, sizeof (Tmp), "x");
       BiosFmtU32 (Num, sizeof (Num), State->Info.GopHeight);
       BiosStrCat (Tmp, sizeof (Tmp), Num);
       BiosStrCat (Tmp, sizeof (Tmp), (State->Info.GopBpp == 30u) ? " 30bpp" : " 32bpp");
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 2 * 24, COL_TEXT_PRI, Tmp);
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 2 * Step, T->TextPri, Tmp);
 
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Sy + 3 * 24, COL_TEXT_MUTED, "INPUT_BUS");
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 3 * 24,
-        State->Info.MtpActive ? COL_GREEN : COL_TEXT_MUTED,
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Sy + 3 * Step, T->TextMuted, "INPUT_BUS");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 3 * Step,
+        State->Info.MtpActive ? T->Green : T->TextMuted,
         State->Info.MtpActive ? State->Info.InputBusName : "Inactive");
 
-      FillRect (Buf, W, H, Lx + 10, H - 234, Lw - 20, 1, COL_DIVIDER);
+      FillRect (Buf, W, H, Lx + 10, DivY, Lw - 20, 1, T->Divider);
     }
   }
 
   // =========================================================================
-  // CENTER-TOP: Floating Hero Telemetry (Pure Black, NO Border - 1:1 Gigabyte!)
+  // CENTER-TOP: Floating Hero Telemetry (No Border - 1:1 Gigabyte!)
   // =========================================================================
   {
     INT32  C1 = 384;
@@ -2557,46 +2993,53 @@ RenderEasyMode (
     INT32  R2 = 224;
 
     // Row 1 Col 1: CPU Cores
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C1, R1, COL_TEXT_SEC, "CPU Cores");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C1, R1, T->TextSec, "CPU Cores");
     BiosFmtU32 (Num, sizeof (Num), State->Info.CpuCores > 0u ? State->Info.CpuCores : 10u);
-    DrawTextFace (Buf, W, H, &mAuroraFontHero, C1, R1 + 18, COL_WHITE, Num);
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C1 + MeasureText (&mAuroraFontHero, Num) + 6, R1 + 32, COL_TEXT_SEC, "ARMv9");
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C1, R1 + 52, COL_TEXT_MUTED, State->Info.SocShortName);
+    DrawTextFace (Buf, W, H, &mAuroraFontHero, C1, R1 + 18, T->White, Num);
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C1 + MeasureText (&mAuroraFontHero, Num) + 6, R1 + 32, T->TextSec, "ARMv9");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C1, R1 + 52, T->TextMuted, State->Info.SocShortName);
 
     // Row 1 Col 2: Display Resolution
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C2, R1, COL_TEXT_SEC, "Display");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C2, R1, T->TextSec, "Display");
     BiosFmtU32 (Tmp, sizeof (Tmp), State->Info.GopWidth);
     BiosStrCat (Tmp, sizeof (Tmp), "x");
     BiosFmtU32 (Num, sizeof (Num), State->Info.GopHeight);
     BiosStrCat (Tmp, sizeof (Tmp), Num);
-    DrawTextFace (Buf, W, H, &mAuroraFontHero, C2, R1 + 18, COL_WHITE, Tmp);
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C2, R1 + 52, COL_TEXT_MUTED, State->Info.DisplayPanelName);
+    DrawTextFace (Buf, W, H, &mAuroraFontHero, C2, R1 + 18, T->White, Tmp);
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C2, R1 + 52, T->TextMuted, State->Info.DisplayPanelName);
 
     // Row 1 Col 3: Unified RAM
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C3, R1, COL_TEXT_SEC, "Memory");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C3, R1, T->TextSec, "Memory");
     BiosFmtU32 (Num, sizeof (Num), (UINT32)((State->Info.TotalRamMiB + 512ULL) / 1024ULL));
     BiosStrCat (Num, sizeof (Num), ".0");
-    DrawTextFace (Buf, W, H, &mAuroraFontHero, C3, R1 + 18, COL_WHITE, Num);
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C3 + MeasureText (&mAuroraFontHero, Num) + 6, R1 + 32, COL_TEXT_SEC, "GB");
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C3, R1 + 52, COL_TEXT_MUTED, "LPDDR5X Unified");
+    DrawTextFace (Buf, W, H, &mAuroraFontHero, C3, R1 + 18, T->White, Num);
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C3 + MeasureText (&mAuroraFontHero, Num) + 6, R1 + 32, T->TextSec, "GB");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C3, R1 + 52, T->TextMuted, "LPDDR5X Unified");
 
     // Row 2 Col 1: GPU Local Pool
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C1, R2, COL_TEXT_SEC, "GPU Local Pool");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C1, R2, T->TextSec, "GPU Local Pool");
     {
-      UINT32  PoolMb = State->Info.GpuPoolActive ? ((State->Info.GpuPoolMiB > 0u) ? State->Info.GpuPoolMiB : 512u) : 0u;
+      UINT32  PoolMb = 0u;
+      if (State->Config.GpuLocalPoolEnable != 0u) {
+        if (State->Info.GpuPoolActive) {
+          PoolMb = (State->Info.GpuPoolMiB > 0u) ? State->Info.GpuPoolMiB : 1024u;
+        } else if (State->Info.GpuPoolMiB > 0u) {
+          PoolMb = State->Info.GpuPoolMiB;
+        }
+      }
       BiosFmtU32 (Num, sizeof (Num), PoolMb);
       BiosStrCat (Num, sizeof (Num), ".0");
-      DrawTextFace (Buf, W, H, &mAuroraFontHero, C1, R2 + 18, COL_WHITE, Num);
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, C1 + MeasureText (&mAuroraFontHero, Num) + 6, R2 + 32, COL_TEXT_SEC, "MB");
+      DrawTextFace (Buf, W, H, &mAuroraFontHero, C1, R2 + 18, T->White, Num);
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, C1 + MeasureText (&mAuroraFontHero, Num) + 6, R2 + 32, T->TextSec, "MB");
     }
 
     // Row 2 Col 2: Input Rate
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C2, R2, COL_TEXT_SEC, "Input Poll Rate");
-    DrawTextFace (Buf, W, H, &mAuroraFontHero, C2, R2 + 18, COL_WHITE, "1000");
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C2 + MeasureText (&mAuroraFontHero, "1000") + 6, R2 + 32, COL_TEXT_SEC, "Hz");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C2, R2, T->TextSec, "Input Poll Rate");
+    DrawTextFace (Buf, W, H, &mAuroraFontHero, C2, R2 + 18, T->White, "1000");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C2 + MeasureText (&mAuroraFontHero, "1000") + 6, R2 + 32, T->TextSec, "Hz");
 
     // Row 2 Col 3: Live Uptime (ticks visibly every second!)
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C3, R2, COL_TEXT_SEC, "Setup Uptime");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C3, R2, T->TextSec, "Setup Uptime");
     {
       char  Mm[4];
       char  Ss[4];
@@ -2605,8 +3048,8 @@ RenderEasyMode (
       BiosStrCpy (Tmp, sizeof (Tmp), Mm);
       BiosStrCat (Tmp, sizeof (Tmp), ":");
       BiosStrCat (Tmp, sizeof (Tmp), Ss);
-      DrawTextFace (Buf, W, H, &mAuroraFontHero, C3, R2 + 18, COL_WHITE, Tmp);
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, C3 + MeasureText (&mAuroraFontHero, Tmp) + 6, R2 + 32, COL_ORANGE_HI, "LIVE");
+      DrawTextFace (Buf, W, H, &mAuroraFontHero, C3, R2 + 18, T->White, Tmp);
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, C3 + MeasureText (&mAuroraFontHero, Tmp) + 6, R2 + 32, T->WarmHi, "LIVE");
     }
   }
 
@@ -2619,13 +3062,17 @@ RenderEasyMode (
     INT32  Pw = 300;
     INT32  Ph = 188;
 
-    FillRect (Buf, W, H, Px, Py, Pw, Ph, COL_BG_CARD);
-    DrawRectBorder (Buf, W, H, Px, Py, Pw, Ph, COL_BORDER);
-    // Signature glowing orange top header strip
-    FillGradV (Buf, W, H, Px + 1, Py + 1, Pw - 2, 30, 0x003D1806u, 0x00140702u);
-    FillRect (Buf, W, H, Px, Py, Pw, 2, COL_ORANGE);
-    FillRect (Buf, W, H, Px + 1, Py + 31, Pw - 2, 1, 0x005C250Au);
-    DrawTextCentered (Buf, W, H, &mAuroraFontBold, Px, Py + 1, Pw, 30, COL_ORANGE_HI, "Aurora PerfDrive");
+    FillRect (Buf, W, H, Px, Py, Pw, Ph, T->BgCard);
+    DrawRectBorder (Buf, W, H, Px, Py, Pw, Ph, T->Border);
+    // Signature glowing theme header strip
+    FillGradV (Buf, W, H, Px + 1, Py + 1, Pw - 2, 30, T->PerfTop, T->PerfBot);
+    if (T->UseLogoGradientBar != 0u) {
+      FillGradH (Buf, W, H, Px, Py, Pw, 2, T->WarmAccent, T->Accent);
+    } else {
+      FillRect (Buf, W, H, Px, Py, Pw, 2, T->Accent);
+    }
+    FillRect (Buf, W, H, Px + 1, Py + 31, Pw - 2, 1, T->PerfDivider);
+    DrawTextCentered (Buf, W, H, &mAuroraFontBold, Px, Py + 1, Pw, 30, T->PerfTitle, "Aurora PerfDrive");
   }
 
   // =========================================================================
@@ -2642,48 +3089,48 @@ RenderEasyMode (
     INT32  Col3W = 300;
 
     // Card A: Power & Thermal (mirrors Smart Fan 6)
-    DrawGigabyteCard (Buf, W, H, Col1X, MidY, Col1W, MidH, "Power & Thermal");
-    DrawFanIcon (Buf, W, H, Col1X + 34, MidY + 34, 11, COL_TEXT_PRI);
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col1X + 54, MidY + 20, COL_TEXT_MUTED, "PROFILE");
+    DrawGigabyteCard (Buf, W, H, Col1X, MidY, Col1W, MidH, "Power & Thermal", T);
+    DrawFanIcon (Buf, W, H, Col1X + 34, MidY + 34, 11, T->TextPri, T);
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col1X + 54, MidY + 20, T->TextMuted, "PROFILE");
     GetControlValueStr (State, CTRL_SET_PERF_PROFILE, Tmp, sizeof (Tmp));
-    DrawTextFace (Buf, W, H, &mAuroraFontBody,  Col1X + 54, MidY + 38, COL_WHITE, Tmp);
+    DrawTextFace (Buf, W, H, &mAuroraFontBody,  Col1X + 54, MidY + 38, T->White, Tmp);
 
-    DrawFanIcon (Buf, W, H, Col1X + 178, MidY + 34, 11, State->Info.KblActive ? COL_ORANGE_HI : COL_TEXT_MUTED);
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col1X + 198, MidY + 20, COL_TEXT_MUTED, "KBD LED");
+    DrawFanIcon (Buf, W, H, Col1X + 178, MidY + 34, 11, State->Info.KblActive ? T->WarmHi : T->TextMuted, T);
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col1X + 198, MidY + 20, T->TextMuted, "KBD LED");
     GetControlValueStr (State, CTRL_SET_KBD_BACKLIGHT, Tmp, sizeof (Tmp));
-    DrawTextFace (Buf, W, H, &mAuroraFontBody,  Col1X + 198, MidY + 38, COL_WHITE, Tmp);
+    DrawTextFace (Buf, W, H, &mAuroraFontBody,  Col1X + 198, MidY + 38, T->White, Tmp);
 
     // Card B: Peripherals (mirrors Peripherals)
-    DrawGigabyteCard (Buf, W, H, Col2X, MidY, Col2W, MidH, "Peripherals");
+    DrawGigabyteCard (Buf, W, H, Col2X, MidY, Col2W, MidH, "Peripherals", T);
     {
       INT32  Py = MidY + 18;
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 14, Py + 0 * 28, COL_TEXT_MUTED, "DISK:");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 14, Py + 0 * 28, T->TextMuted, "DISK:");
       BiosFmtU32 (Num, sizeof (Num), (UINT32)State->Info.PrimaryDiskGiB);
       BiosStrCpy (Tmp, sizeof (Tmp), State->Info.StorageName);
       BiosStrCat (Tmp, sizeof (Tmp), " (");
       BiosStrCat (Tmp, sizeof (Tmp), Num);
       BiosStrCat (Tmp, sizeof (Tmp), " GB)");
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 64, Py + 0 * 28, COL_TEXT_PRI, Tmp);
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 64, Py + 0 * 28, T->TextPri, Tmp);
 
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 14, Py + 1 * 28, COL_TEXT_MUTED, "GPU:");
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 64, Py + 1 * 28, COL_TEXT_PRI, State->Info.GpuName);
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 14, Py + 1 * 28, T->TextMuted, "GPU:");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 64, Py + 1 * 28, T->TextPri, State->Info.GpuName);
 
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 14, Py + 2 * 28, COL_TEXT_MUTED, "KBD:");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 14, Py + 2 * 28, T->TextMuted, "KBD:");
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 64, Py + 2 * 28,
-        State->Info.MtpKbReady ? COL_GREEN : COL_TEXT_SEC,
+        State->Info.MtpKbReady ? T->Green : T->TextSec,
         State->Info.MtpKbReady ? "Built-in / I0 LIVE" : "UEFI ConIn");
 
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 14, Py + 3 * 28, COL_TEXT_MUTED, "TPAD:");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 14, Py + 3 * 28, T->TextMuted, "TPAD:");
       if (State->Info.MtpTpReady) {
         BiosStrCpy (Tmp, sizeof (Tmp), "Trackpad LIVE (");
         BiosStrCat (Tmp, sizeof (Tmp), State->Info.MtpFwSource);
         BiosStrCat (Tmp, sizeof (Tmp), ")");
-        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 64, Py + 3 * 28, COL_GREEN, Tmp);
+        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 64, Py + 3 * 28, T->Green, Tmp);
       } else {
-        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 64, Py + 3 * 28, COL_AMBER, "Inactive");
+        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 64, Py + 3 * 28, T->Amber, "Inactive");
       }
 
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 14, Py + 4 * 28, COL_TEXT_MUTED, "RX:");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 14, Py + 4 * 28, T->TextMuted, "RX:");
       BiosFmtU32 (Tmp, sizeof (Tmp), State->Info.MtpPacketsRx);
       BiosStrCat (Tmp, sizeof (Tmp), " pkts (");
       BiosFmtU32 (Num, sizeof (Num), State->Info.MtpKbReports);
@@ -2692,19 +3139,42 @@ RenderEasyMode (
       BiosFmtU32 (Num, sizeof (Num), State->Info.MtpTpReports);
       BiosStrCat (Tmp, sizeof (Tmp), Num);
       BiosStrCat (Tmp, sizeof (Tmp), "T)");
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 64, Py + 4 * 28, COL_TEXT_SEC, Tmp);
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 64, Py + 4 * 28, T->TextSec, Tmp);
     }
 
     // Card C: Boot Sequence (mirrors Boot Sequence with drive icon)
-    DrawGigabyteCard (Buf, W, H, Col3X, MidY, Col3W, MidH, "Boot Sequence");
-    DrawDriveIcon (Buf, W, H, Col3X + 18, MidY + 18);
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col3X + 56, MidY + 20, COL_TEXT_MUTED, "Primary Boot Device");
-    if (State->BootEntryCount > 0u) {
-      DrawTextClipped (Buf, W, H, &mAuroraFontBody, Col3X + 56, MidY + 38, Col3W - 68, COL_WHITE, State->BootEntries[0].Description);
-    } else {
-      DrawTextFace (Buf, W, H, &mAuroraFontBody, Col3X + 56, MidY + 38, COL_TEXT_MUTED, "No UEFI Entries");
+    DrawGigabyteCard (Buf, W, H, Col3X, MidY, Col3W, MidH, "Boot Sequence", T);
+    DrawDriveIcon (Buf, W, H, Col3X + 18, MidY + 18, T);
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col3X + 56, MidY + 20, T->TextMuted, "Primary Boot Device");
+    {
+      const char  *PrimaryLabel = NULL;
+      if (State->Config.DefaultBootTarget == AURORA_BOOT_TARGET_SHELL) {
+        PrimaryLabel = "UEFI Internal Shell";
+      } else if (State->Config.DefaultBootTarget == AURORA_BOOT_TARGET_BIOS) {
+        PrimaryLabel = "Aurora UEFI Setup";
+      } else if (State->Config.DefaultBootTarget == AURORA_BOOT_TARGET_CSM && State->Config.CsmEnable != 0u) {
+        PrimaryLabel = "Aurora CSM (x86/x64)";
+      } else if (State->Config.ArmPreferredBootLabel[0] != '\0') {
+        PrimaryLabel = State->Config.ArmPreferredBootLabel;
+      } else {
+        UINT32  Bi;
+        for (Bi = 0u; Bi < State->BootEntryCount; Bi++) {
+          if (!State->BootEntries[Bi].IsShell) {
+            PrimaryLabel = State->BootEntries[Bi].Description;
+            break;
+          }
+        }
+        if (PrimaryLabel == NULL && State->BootEntryCount > 0u) {
+          PrimaryLabel = State->BootEntries[0].Description;
+        }
+      }
+      if (PrimaryLabel != NULL) {
+        DrawTextClipped (Buf, W, H, &mAuroraFontBody, Col3X + 56, MidY + 38, Col3W - 68, T->White, PrimaryLabel);
+      } else {
+        DrawTextFace (Buf, W, H, &mAuroraFontBody, Col3X + 56, MidY + 38, T->TextMuted, "No UEFI Entries");
+      }
     }
-    FillRect (Buf, W, H, Col3X + 10, MidY + 62, Col3W - 20, 1, COL_DIVIDER);
+    FillRect (Buf, W, H, Col3X + 10, MidY + 62, Col3W - 20, 1, T->Divider);
   }
 
   // =========================================================================
@@ -2715,7 +3185,7 @@ RenderEasyMode (
     INT32  QaW = W - QaX - 24;
     INT32  QaY = 568;
     INT32  QaH = H - 52 - QaY;
-    DrawGigabyteCard (Buf, W, H, QaX, QaY, QaW, QaH, "Quick Access");
+    DrawGigabyteCard (Buf, W, H, QaX, QaY, QaW, QaH, "Quick Access", T);
   }
 
   // =========================================================================
@@ -2733,29 +3203,29 @@ RenderEasyMode (
     if (R->Kind == AURORA_CTRL_TOGGLE) {
       BOOLEAN  On = GetControlToggleBool (State, R->Id);
       if (Hov || Foc) {
-        FillRect (Buf, W, H, R->X - 4, R->Y - 1, R->W + 8, R->H + 2, Foc ? COL_BG_ROW_FOC : COL_BG_ROW_HOV);
-        FillRect (Buf, W, H, R->X - 4, R->Y - 1, 2, R->H + 2, COL_ORANGE);
+        FillRect (Buf, W, H, R->X - 4, R->Y - 1, R->W + 8, R->H + 2, Foc ? T->BgRowFoc : T->BgRowHov);
+        FillRect (Buf, W, H, R->X - 4, R->Y - 1, 2, R->H + 2, T->Accent);
       }
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, R->X + 2, R->Y + (R->H - (INT32)mAuroraFontSmall.LineHeight) / 2,
-        (Hov || Foc) ? COL_WHITE : (On ? COL_TEXT_PRI : COL_TEXT_SEC),
+        (Hov || Foc) ? T->White : (On ? T->TextPri : T->TextSec),
         GetControlLabel (R->Id));
-      DrawGigabyteToggle (Buf, W, H, R->X + R->W - 46, R->Y + (R->H - 18) / 2, On);
+      DrawGigabyteToggle (Buf, W, H, R->X + R->W - 46, R->Y + (R->H - 18) / 2, On, T);
     } else if (R->Kind == AURORA_CTRL_CHOICE) {
-      INT32  DropW = (R->W > 260) ? 116 : 108;
+      INT32  DropW = (R->W > 260) ? 132 : 108;
       if (Hov || Foc) {
-        FillRect (Buf, W, H, R->X - 4, R->Y - 1, R->W + 8, R->H + 2, Foc ? COL_BG_ROW_FOC : COL_BG_ROW_HOV);
+        FillRect (Buf, W, H, R->X - 4, R->Y - 1, R->W + 8, R->H + 2, Foc ? T->BgRowFoc : T->BgRowHov);
       }
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, R->X + 2, R->Y + (R->H - (INT32)mAuroraFontSmall.LineHeight) / 2,
-        (Hov || Foc) ? COL_WHITE : COL_TEXT_PRI,
+        (Hov || Foc) ? T->White : T->TextPri,
         GetControlLabel (R->Id));
       GetControlValueStr (State, R->Id, Tmp, sizeof (Tmp));
-      DrawGigabyteDropdown (Buf, W, H, R->X + R->W - DropW, R->Y + 2, DropW, R->H - 4, Hov, Foc, Tmp);
+      DrawGigabyteDropdown (Buf, W, H, R->X + R->W - DropW, R->Y + 1, DropW, R->H - 2, Hov, Foc, Tmp, T);
     } else if (R->Kind == AURORA_CTRL_BUTTON) {
       const char  *Lbl = "Action";
-      UINT32      TCol = (Hov || Foc) ? COL_WHITE : COL_TEXT_PRI;
+      UINT32      TCol = (Hov || Foc) ? T->White : T->TextPri;
       if (R->Id == CTRL_EASY_POWER_BTN) {
         Lbl  = "Power & Thermal Setup";
-        TCol = COL_ORANGE_HI;
+        TCol = T->WarmHi;
       } else if (R->Id == CTRL_EASY_QA_SHELL) {
         Lbl = "UEFI Shell";
       } else if (R->Id == CTRL_EASY_QA_SYSINFO) {
@@ -2763,30 +3233,30 @@ RenderEasyMode (
       } else if (R->Id == CTRL_EASY_QA_BOOT) {
         Lbl = "Boot Priority Setup";
       }
-      DrawMetallicButton (Buf, W, H, R->X, R->Y, R->W, R->H, Hov, Foc, TCol, Lbl);
+      DrawMetallicButton (Buf, W, H, R->X, R->Y, R->W, R->H, Hov, Foc, TCol, Lbl, T);
     } else if (R->Kind == AURORA_CTRL_BOOT_ROW) {
       UINT32   Idx = R->Param;
       BOOLEAN  Sel = (Idx == State->SelectedBootIdx);
       if (Sel || Hov || Foc) {
-        FillRect (Buf, W, H, R->X, R->Y, R->W, R->H, Sel ? COL_BG_ROW_FOC : COL_BG_ROW_HOV);
-        FillRect (Buf, W, H, R->X, R->Y, 3, R->H, Sel ? COL_ORANGE_HI : COL_ORANGE);
+        FillRect (Buf, W, H, R->X, R->Y, R->W, R->H, Sel ? T->BgRowFoc : T->BgRowHov);
+        FillRect (Buf, W, H, R->X, R->Y, 3, R->H, Sel ? T->AccentHi : T->Accent);
       }
       if (Idx < State->BootEntryCount) {
         const char  *Tag;
         UINT32      TagFg;
         UINT32      TagBg;
         INT32       TextX;
-        GetMediaBadge (&State->BootEntries[Idx], &Tag, &TagFg, &TagBg);
+        GetMediaBadge (T, &State->BootEntries[Idx], &Tag, &TagFg, &TagBg);
         BiosFmtU32 (Num, sizeof (Num), Idx + 1u);
         BiosStrCpy (Tmp, sizeof (Tmp), Num);
         BiosStrCat (Tmp, sizeof (Tmp), ".");
-        DrawTextFace (Buf, W, H, &mAuroraFontSmall, R->X + 6, R->Y + 4, COL_TEXT_MUTED, Tmp);
+        DrawTextFace (Buf, W, H, &mAuroraFontSmall, R->X + 6, R->Y + 4, T->TextMuted, Tmp);
         DrawTextFace (Buf, W, H, &mAuroraFontSmall, R->X + 24, R->Y + 4, TagFg, Tag);
         TextX = R->X + 28 + MeasureText (&mAuroraFontSmall, Tag);
         DrawTextClipped (
           Buf, W, H, &mAuroraFontSmall, TextX, R->Y + 4,
           (R->X + R->W - 6) - TextX,
-          Sel ? COL_WHITE : COL_TEXT_SEC,
+          Sel ? T->White : T->TextSec,
           State->BootEntries[Idx].Description
           );
       }
@@ -2806,75 +3276,83 @@ RenderAdvancedMode (
   static const char  *SubTabNames[AURORA_TAB_COUNT] = {
     "Tweaker", "Settings", "System Info.", "Boot", "Save & Exit"
   };
-  INT32  W     = State->Width;
-  INT32  H     = State->Height;
-  INT32  PaneX = 24;
-  INT32  PaneY = 148;
-  INT32  PaneW = W - 384;
-  INT32  PaneH = H - 52 - PaneY;
-  INT32  SideX = PaneX + PaneW + 16;
-  INT32  SideW = W - SideX - 24;
-  INT32  I;
-  char   Tmp[128];
-  char   Num[24];
+  const AURORA_BIOS_THEME_PALETTE  *T    = GetTheme (State);
+  INT32                            W     = State->Width;
+  INT32                            H     = State->Height;
+  INT32                            PaneX = 24;
+  INT32                            PaneY = 148;
+  INT32                            PaneW = W - 384;
+  INT32                            PaneH = H - 52 - PaneY;
+  INT32                            SideX = PaneX + PaneW + 16;
+  INT32                            SideW = W - SideX - 24;
+  INT32                            I;
+  char                             Tmp[128];
+  char                             Num[24];
 
   // Sub-tab bar underline
-  FillRect (Buf, W, H, 24, 136, W - 48, 1, COL_BORDER);
+  FillRect (Buf, W, H, 24, 136, W - 48, 1, T->Border);
 
   // Main Left Settings Container
-  FillRect (Buf, W, H, PaneX, PaneY, PaneW, PaneH, COL_BG_CARD);
-  DrawRectBorder (Buf, W, H, PaneX, PaneY, PaneW, PaneH, COL_BORDER);
+  FillRect (Buf, W, H, PaneX, PaneY, PaneW, PaneH, T->BgCard);
+  DrawRectBorder (Buf, W, H, PaneX, PaneY, PaneW, PaneH, T->Border);
 
   // Right Sidebar: Hardware Monitor + Item Help
-  DrawGigabyteCard (Buf, W, H, SideX, PaneY + 22, SideW, 286, "Hardware Monitor");
+  DrawGigabyteCard (Buf, W, H, SideX, PaneY + 22, SideW, 286, "Hardware Monitor", T);
   {
     INT32  Hy = PaneY + 36;
     INT32  Vx = SideX + 132;
 
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 0 * 28, COL_TEXT_MUTED, "Platform");
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,         Hy + 0 * 28, COL_TEXT_PRI, State->Info.PlatformName);
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 0 * 28, T->TextMuted, "Platform");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,         Hy + 0 * 28, T->TextPri, State->Info.PlatformName);
 
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 1 * 28, COL_TEXT_MUTED, "Processor");
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,         Hy + 1 * 28, COL_TEXT_PRI, State->Info.SocShortName);
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 1 * 28, T->TextMuted, "Processor");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,         Hy + 1 * 28, T->TextPri, State->Info.SocShortName);
 
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 2 * 28, COL_TEXT_MUTED, "Unified Memory");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 2 * 28, T->TextMuted, "Unified Memory");
     BiosFmtU32 (Num, sizeof (Num), (UINT32)((State->Info.TotalRamMiB + 512ULL) / 1024ULL));
     BiosStrCpy (Tmp, sizeof (Tmp), Num);
     BiosStrCat (Tmp, sizeof (Tmp), " GB");
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,         Hy + 2 * 28, COL_TEXT_PRI, Tmp);
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,         Hy + 2 * 28, T->TextPri, Tmp);
 
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 3 * 28, COL_TEXT_MUTED, "GPU Local Pool");
-    if (State->Info.GpuPoolActive) {
-      UINT32  PoolMb = (State->Info.GpuPoolMiB > 0u) ? State->Info.GpuPoolMiB : 512u;
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 3 * 28, T->TextMuted, "GPU Local Pool");
+    if (State->Config.GpuLocalPoolEnable == 0u) {
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Hy + 3 * 28, T->TextMuted, "Off");
+    } else if (State->Info.GpuPoolActive) {
+      UINT32  PoolMb = (State->Info.GpuPoolMiB > 0u) ? State->Info.GpuPoolMiB : 1024u;
       BiosFmtU32 (Num, sizeof (Num), PoolMb);
       BiosStrCpy (Tmp, sizeof (Tmp), Num);
       BiosStrCat (Tmp, sizeof (Tmp), " MB Active");
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Hy + 3 * 28, COL_ORANGE_HI, Tmp);
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Hy + 3 * 28, T->WarmHi, Tmp);
+    } else if (State->Info.GpuPoolMiB > 0u) {
+      BiosFmtU32 (Num, sizeof (Num), State->Info.GpuPoolMiB);
+      BiosStrCpy (Tmp, sizeof (Tmp), Num);
+      BiosStrCat (Tmp, sizeof (Tmp), " MB @ Boot");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Hy + 3 * 28, T->WarmHi, Tmp);
     } else {
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Hy + 3 * 28, COL_TEXT_MUTED, "Off");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Hy + 3 * 28, T->TextMuted, "Unavailable");
     }
 
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 4 * 28, COL_TEXT_MUTED, "MTP Keyboard");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 4 * 28, T->TextMuted, "MTP Keyboard");
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,         Hy + 4 * 28,
-      State->Info.MtpKbReady ? COL_GREEN : COL_TEXT_SEC,
+      State->Info.MtpKbReady ? T->Green : T->TextSec,
       State->Info.MtpKbReady ? "LIVE" : "Fallback");
 
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 5 * 28, COL_TEXT_MUTED, "MTP Trackpad");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 5 * 28, T->TextMuted, "MTP Trackpad");
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,         Hy + 5 * 28,
-      State->Info.MtpTpReady ? COL_GREEN : COL_AMBER,
+      State->Info.MtpTpReady ? T->Green : T->Amber,
       State->Info.MtpTpReady ? "LIVE" : "Inactive");
 
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 6 * 28, COL_TEXT_MUTED, "Kbd Backlight");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 6 * 28, T->TextMuted, "Kbd Backlight");
     GetControlValueStr (State, CTRL_SET_KBD_BACKLIGHT, Tmp, sizeof (Tmp));
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,         Hy + 6 * 28,
-      State->Info.KblActive ? COL_ORANGE_HI : COL_TEXT_MUTED, Tmp);
+      State->Info.KblActive ? T->WarmHi : T->TextMuted, Tmp);
 
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 7 * 28, COL_TEXT_MUTED, "Unsaved Edits");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 7 * 28, T->TextMuted, "Unsaved Edits");
     BiosFmtU32 (Num, sizeof (Num), AuroraBiosCountModified (State));
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,         Hy + 7 * 28,
-      AuroraBiosCountModified (State) > 0u ? COL_AMBER : COL_GREEN, Num);
+      AuroraBiosCountModified (State) > 0u ? T->Amber : T->Green, Num);
 
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 8 * 28, COL_TEXT_MUTED, "Setup Uptime");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 8 * 28, T->TextMuted, "Setup Uptime");
     {
       char  Mm[4];
       char  Ss[4];
@@ -2883,7 +3361,7 @@ RenderAdvancedMode (
       BiosStrCpy (Tmp, sizeof (Tmp), Mm);
       BiosStrCat (Tmp, sizeof (Tmp), ":");
       BiosStrCat (Tmp, sizeof (Tmp), Ss);
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Hy + 8 * 28, COL_WHITE, Tmp);
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Hy + 8 * 28, T->White, Tmp);
     }
   }
 
@@ -2898,8 +3376,12 @@ RenderAdvancedMode (
     } else if (State->FocusedCtrlIdx >= 0 && State->FocusedCtrlIdx < State->ControlCount) {
       HelpId = State->Controls[State->FocusedCtrlIdx].Id;
     }
-    DrawGigabyteCard (Buf, W, H, SideX, HelpY, SideW, HelpH, "Item Help");
-    FillRect (Buf, W, H, SideX + 1, HelpY + 1, SideW - 2, 2, COL_ORANGE);
+    DrawGigabyteCard (Buf, W, H, SideX, HelpY, SideW, HelpH, "Item Help", T);
+    if (T->UseLogoGradientBar != 0u) {
+      FillGradH (Buf, W, H, SideX + 1, HelpY + 1, SideW - 2, 2, T->WarmAccent, T->Accent);
+    } else {
+      FillRect (Buf, W, H, SideX + 1, HelpY + 1, SideW - 2, 2, T->Accent);
+    }
 
     // Simple word-wrap for contextual help inside sidebar
     {
@@ -2920,16 +3402,16 @@ RenderAdvancedMode (
         }
         BiosCopy (Line, Msg + Pos, Len);
         Line[Len] = '\0';
-        DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Ly, COL_TEXT_PRI, Line);
+        DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Ly, T->TextPri, Line);
         Ly += 20;
         Pos += Len;
         while (Msg[Pos] == ' ') Pos++;
       }
     }
 
-    FillRect (Buf, W, H, SideX + 12, HelpY + HelpH - 52, SideW - 24, 1, COL_DIVIDER);
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, HelpY + HelpH - 42, COL_TEXT_MUTED, "Arrows / Mouse: Select & Change");
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, HelpY + HelpH - 24, COL_TEXT_MUTED, "F2: Easy Mode   |   F10: Save & Exit");
+    FillRect (Buf, W, H, SideX + 12, HelpY + HelpH - 52, SideW - 24, 1, T->Divider);
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, HelpY + HelpH - 42, T->TextMuted, "Arrows / Mouse: Select & Change");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, HelpY + HelpH - 24, T->TextMuted, "F2: Easy Mode   |   F10: Save & Exit");
   }
 
   // If System Info tab is open, draw full live hardware + input diagnostics table
@@ -2938,36 +3420,36 @@ RenderAdvancedMode (
     INT32  Step = 30;
     INT32  Vx = PaneX + 260;
 
-    DrawTextFace (Buf, W, H, &mAuroraFontBold, PaneX + 18, Sy, COL_ORANGE_HI, "System & Native Input Diagnostics");
+    DrawTextFace (Buf, W, H, &mAuroraFontBold, PaneX + 18, Sy, T->WarmHi, "System & Native Input Diagnostics");
     Sy += 34;
 
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 0 * Step, COL_TEXT_SEC, "Platform / Board");
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 0 * Step, COL_WHITE, State->Info.PlatformName);
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 0 * Step, T->TextSec, "Platform / Board");
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 0 * Step, T->White, State->Info.PlatformName);
 
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 1 * Step, COL_TEXT_SEC, "Processor / SoC");
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 1 * Step, COL_WHITE, State->Info.SocName);
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 1 * Step, T->TextSec, "Processor / SoC");
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 1 * Step, T->White, State->Info.SocName);
 
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 2 * Step, COL_TEXT_SEC, "UEFI Firmware Build");
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 2 * Step, COL_WHITE, State->Info.FirmwareVersion);
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 2 * Step, T->TextSec, "UEFI Firmware Build");
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 2 * Step, T->White, State->Info.FirmwareVersion);
 
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 3 * Step, COL_TEXT_SEC, "Graphics Output (GOP)");
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 3 * Step, T->TextSec, "Graphics Output (GOP)");
     BiosFmtU32 (Tmp, sizeof (Tmp), State->Info.GopWidth);
     BiosStrCat (Tmp, sizeof (Tmp), " x ");
     BiosFmtU32 (Num, sizeof (Num), State->Info.GopHeight);
     BiosStrCat (Tmp, sizeof (Tmp), Num);
     BiosStrCat (Tmp, sizeof (Tmp), "  (32 bpp, 2x HiDPI)");
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 3 * Step, COL_WHITE, Tmp);
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 3 * Step, T->White, Tmp);
 
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 4 * Step, COL_TEXT_SEC, "Storage / ESP");
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 4 * Step, T->TextSec, "Storage / ESP");
     BiosFmtU32 (Num, sizeof (Num), (UINT32)State->Info.PrimaryDiskGiB);
     BiosStrCpy (Tmp, sizeof (Tmp), Num);
     BiosStrCat (Tmp, sizeof (Tmp), " GB ");
     BiosStrCat (Tmp, sizeof (Tmp), State->Info.StorageName);
     BiosStrCat (Tmp, sizeof (Tmp), "  |  ESP: ");
     BiosStrCat (Tmp, sizeof (Tmp), State->Info.EspWritable ? "Writable" : "Read-Only");
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 4 * Step, COL_WHITE, Tmp);
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 4 * Step, T->White, Tmp);
 
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 5 * Step, COL_TEXT_SEC, "Apple MTP Keyboard");
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 5 * Step, T->TextSec, "Apple MTP Keyboard");
     BiosStrCpy (Tmp, sizeof (Tmp), State->Info.MtpKbReady ? "ACTIVE  (" : "INACTIVE  (");
     BiosFmtU32 (Num, sizeof (Num), State->Info.MtpKbReports);
     BiosStrCat (Tmp, sizeof (Tmp), Num);
@@ -2975,23 +3457,23 @@ RenderAdvancedMode (
     BiosFmtU32 (Num, sizeof (Num), State->Info.KeyPresses);
     BiosStrCat (Tmp, sizeof (Tmp), Num);
     BiosStrCat (Tmp, sizeof (Tmp), " key events)");
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 5 * Step, State->Info.MtpKbReady ? COL_GREEN : COL_AMBER, Tmp);
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 5 * Step, State->Info.MtpKbReady ? T->Green : T->Amber, Tmp);
 
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 6 * Step, COL_TEXT_SEC, "Apple MTP Trackpad");
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 6 * Step, T->TextSec, "Apple MTP Trackpad");
     BiosStrCpy (Tmp, sizeof (Tmp), State->Info.MtpTpReady ? "ACTIVE  (FW: " : "INACTIVE  (FW: ");
     BiosStrCat (Tmp, sizeof (Tmp), State->Info.MtpFwSource);
     BiosStrCat (Tmp, sizeof (Tmp), ", ");
     BiosFmtU32 (Num, sizeof (Num), State->Info.MtpTpReports);
     BiosStrCat (Tmp, sizeof (Tmp), Num);
     BiosStrCat (Tmp, sizeof (Tmp), " reports)");
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 6 * Step, State->Info.MtpTpReady ? COL_GREEN : COL_AMBER, Tmp);
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 6 * Step, State->Info.MtpTpReady ? T->Green : T->Amber, Tmp);
 
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 7 * Step, COL_TEXT_SEC, "Keyboard Backlight (FPWM0)");
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 7 * Step, T->TextSec, "Keyboard Backlight (FPWM0)");
     GetControlValueStr (State, CTRL_SET_KBD_BACKLIGHT, Tmp, sizeof (Tmp));
     BiosStrCat (Tmp, sizeof (Tmp), State->Info.KblActive ? "  (Hardware Active)" : "  (Unavailable)");
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 7 * Step, State->Info.KblActive ? COL_ORANGE_HI : COL_TEXT_MUTED, Tmp);
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 7 * Step, State->Info.KblActive ? T->WarmHi : T->TextMuted, Tmp);
 
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 8 * Step, COL_TEXT_SEC, "Live Pointer Telemetry");
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 8 * Step, T->TextSec, "Live Pointer Telemetry");
     BiosStrCpy (Tmp, sizeof (Tmp), "Pos (");
     BiosFmtI32 (Num, sizeof (Num), State->MouseX);
     BiosStrCat (Tmp, sizeof (Tmp), Num);
@@ -3007,20 +3489,20 @@ RenderAdvancedMode (
     BiosStrCat (Tmp, sizeof (Tmp), ")  |  Clicks: ");
     BiosFmtU32 (Num, sizeof (Num), State->Info.MouseClicks);
     BiosStrCat (Tmp, sizeof (Tmp), Num);
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 8 * Step, COL_TEXT_PRI, Tmp);
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 8 * Step, T->TextPri, Tmp);
 
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 9 * Step, COL_TEXT_SEC, "CPU Virtualization (EL2)");
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 9 * Step, T->TextSec, "CPU Virtualization (EL2)");
     if (!State->Info.VirtSupported) {
-      DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx, Sy + 9 * Step, COL_TEXT_MUTED, "Unavailable (EL1 Boot Profile)");
+      DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx, Sy + 9 * Step, T->TextMuted, "Unavailable (EL1 Boot Profile)");
     } else if (State->Config.VirtualizationEnable != 0u) {
-      DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx, Sy + 9 * Step, COL_GREEN, "FEAT_NV2 Armed  (Hyper-V / WSL2 Ready)");
+      DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx, Sy + 9 * Step, T->Green, "FEAT_NV2 Armed  (Hyper-V / WSL2 Ready)");
     } else {
-      DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx, Sy + 9 * Step, COL_AMBER, "FEAT_NV2 Armed  (Disarms to EL1 on OS Boot)");
+      DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx, Sy + 9 * Step, T->Amber, "FEAT_NV2 Armed  (Disarms to EL1 on OS Boot)");
     }
 
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 10 * Step, COL_TEXT_SEC, "Aurora CSM Engine (x86/x64)");
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 10 * Step, T->TextSec, "Aurora CSM Engine (x86/x64)");
     if (State->Config.CsmEnable == 0u) {
-      DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx, Sy + 10 * Step, COL_TEXT_MUTED, "Disabled  (Native ARM64 UEFI Only)");
+      DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx, Sy + 10 * Step, T->TextMuted, "Disabled  (Native ARM64 UEFI Only)");
     } else {
       BiosStrCpy (Tmp, sizeof (Tmp), (State->Info.CsmTsoSupported && State->Config.CsmTsoEnable) ? "HW TSO" : "SW Order");
       BiosStrCat (Tmp, sizeof (Tmp), (State->Info.CsmHwMmuSupported && State->Config.CsmHwMmuEnable) ? " + EL1 MMU" : " + SoftTLB");
@@ -3041,10 +3523,10 @@ RenderAdvancedMode (
       if (State->Config.CsmUsbEnable) {
         BiosStrCat (Tmp, sizeof (Tmp), " + xHCI");
       }
-      DrawTextClipped (Buf, W, H, &mAuroraFontBody, Vx, Sy + 10 * Step, (PaneX + PaneW - 14) - Vx, COL_GREEN, Tmp);
+      DrawTextClipped (Buf, W, H, &mAuroraFontBody, Vx, Sy + 10 * Step, (PaneX + PaneW - 14) - Vx, T->Green, Tmp);
     }
 
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 11 * Step, COL_TEXT_SEC, "Boot Priority Policy");
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 11 * Step, T->TextSec, "Boot Priority Policy");
     {
       char  ArmStr[32];
       char  CsmStr[32];
@@ -3059,14 +3541,35 @@ RenderAdvancedMode (
       }
       BiosStrCat (Tmp, sizeof (Tmp), "  |  CSM: ");
       BiosStrCat (Tmp, sizeof (Tmp), CsmStr);
-      DrawTextClipped (Buf, W, H, &mAuroraFontBody, Vx, Sy + 11 * Step, (PaneX + PaneW - 14) - Vx, COL_TEXT_PRI, Tmp);
+      DrawTextClipped (Buf, W, H, &mAuroraFontBody, Vx, Sy + 11 * Step, (PaneX + PaneW - 14) - Vx, T->TextPri, Tmp);
+    }
+
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 12 * Step, T->TextSec, "Thunderbolt / eGPU");
+    {
+      char  IommuStr[32];
+      GetControlValueStr (State, CTRL_SET_TBT_IOMMU, IommuStr, sizeof (IommuStr));
+      BiosFmtU32 (Num, sizeof (Num), State->Info.TbtPortCount);
+      BiosStrCpy (Tmp, sizeof (Tmp), Num);
+      BiosStrCat (Tmp, sizeof (Tmp), " TBT (");
+      BiosFmtU32 (Num, sizeof (Num), (UINT32)(State->Info.TbtMmio64MiB / 1024ULL));
+      BiosStrCat (Tmp, sizeof (Tmp), Num);
+      BiosStrCat (Tmp, sizeof (Tmp), "G BAR) | ");
+      BiosStrCat (Tmp, sizeof (Tmp), IommuStr);
+      BiosStrCat (Tmp, sizeof (Tmp), State->Config.PcieResizableBar ? " | ReBAR ON | " : " | ReBAR OFF | ");
+      BiosStrCat (Tmp, sizeof (Tmp), State->Info.ExternalGpuName);
+      DrawTextClipped (
+        Buf, W, H, &mAuroraFontBody, Vx, Sy + 12 * Step, (PaneX + PaneW - 14) - Vx,
+        State->Info.ExternalGpuFound ? T->Green : T->TextPri, Tmp
+        );
     }
   } else if (State->ActiveTab == AURORA_TAB_SETTINGS) {
-    FillRect (Buf, W, H, PaneX + 12, 356, PaneW - 24, 1, COL_DIVIDER);
-    DrawTextFace (Buf, W, H, &mAuroraFontBold, PaneX + 16, 364, COL_ORANGE_HI, "CSM Guest Peripherals & Networking");
+    FillRect (Buf, W, H, PaneX + 12, 326, PaneW - 24, 1, T->Divider);
+    DrawTextFace (Buf, W, H, &mAuroraFontBold, PaneX + 16, 333, T->WarmHi, "Thunderbolt / PCIe eGPU (IOMMU & ReBAR)");
+    FillRect (Buf, W, H, PaneX + 12, 425, PaneW - 24, 1, T->Divider);
+    DrawTextFace (Buf, W, H, &mAuroraFontBold, PaneX + 16, 432, T->WarmHi, "CSM Guest Peripherals & Networking");
   } else if (State->ActiveTab == AURORA_TAB_BOOT) {
-    FillRect (Buf, W, H, PaneX + 12, 488, PaneW - 24, 1, COL_DIVIDER);
-    DrawTextFace (Buf, W, H, &mAuroraFontBold, PaneX + 16, 495, COL_ORANGE_HI, "UEFI Boot Option Priorities (Double-Click to Boot)");
+    FillRect (Buf, W, H, PaneX + 12, 488, PaneW - 24, 1, T->Divider);
+    DrawTextFace (Buf, W, H, &mAuroraFontBold, PaneX + 16, 495, T->WarmHi, "UEFI Boot Option Priorities (Double-Click to Boot)");
   }
 
   // Render all registered Advanced Mode controls
@@ -3082,39 +3585,43 @@ RenderAdvancedMode (
     if (R->Kind == AURORA_CTRL_TAB) {
       BOOLEAN  Act = ((AURORA_BIOS_TAB)R->Param == State->ActiveTab);
       if (Act) {
-        FillGradV (Buf, W, H, R->X, R->Y, R->W, R->H, 0x00241005u, 0x00100702u);
-        FillRect (Buf, W, H, R->X, R->Y + R->H - 2, R->W, 2, COL_ORANGE_HI);
+        FillGradV (Buf, W, H, R->X, R->Y, R->W, R->H, T->SubTabActTop, T->SubTabActBot);
+        if (T->UseLogoGradientBar != 0u) {
+          FillGradH (Buf, W, H, R->X, R->Y + R->H - 2, R->W, 2, T->WarmAccent, T->AccentHi);
+        } else {
+          FillRect (Buf, W, H, R->X, R->Y + R->H - 2, R->W, 2, T->AccentHi);
+        }
       } else if (Hov) {
-        FillRect (Buf, W, H, R->X, R->Y, R->W, R->H, 0x00181818u);
+        FillRect (Buf, W, H, R->X, R->Y, R->W, R->H, T->SubTabHovBg);
       }
       DrawTextCentered (Buf, W, H, &mAuroraFontBold, R->X, R->Y, R->W, R->H,
-        Act ? COL_ORANGE_HI : (Hov ? COL_WHITE : 0x008A8A8Au),
+        Act ? T->ModeActText : (Hov ? T->White : T->SubTabIdleText),
         SubTabNames[R->Param % AURORA_TAB_COUNT]);
     } else if (R->Kind == AURORA_CTRL_TOGGLE) {
       BOOLEAN  On = GetControlToggleBool (State, R->Id);
-      FillRect (Buf, W, H, R->X, R->Y, R->W, R->H, (Foc || Hov) ? (Foc ? COL_BG_ROW_FOC : COL_BG_ROW_HOV) : COL_BG_ROW_ALT);
+      FillRect (Buf, W, H, R->X, R->Y, R->W, R->H, (Foc || Hov) ? (Foc ? T->BgRowFoc : T->BgRowHov) : T->BgRowAlt);
       if (Foc || Hov) {
-        FillRect (Buf, W, H, R->X, R->Y, 3, R->H, COL_ORANGE_HI);
+        FillRect (Buf, W, H, R->X, R->Y, 3, R->H, T->AccentHi);
       }
       DrawTextFace (Buf, W, H, &mAuroraFontBody, R->X + 16, R->Y + (R->H - (INT32)mAuroraFontBody.LineHeight) / 2,
-        (Foc || Hov) ? COL_WHITE : COL_TEXT_PRI, GetControlLabel (R->Id));
-      DrawGigabyteToggle (Buf, W, H, R->X + R->W - 60, R->Y + (R->H - 18) / 2, On);
+        (Foc || Hov) ? T->White : T->TextPri, GetControlLabel (R->Id));
+      DrawGigabyteToggle (Buf, W, H, R->X + R->W - 60, R->Y + (R->H - 18) / 2, On, T);
     } else if (R->Kind == AURORA_CTRL_CHOICE) {
       INT32  DropPad = (R->H >= 30) ? 3 : 2;
-      FillRect (Buf, W, H, R->X, R->Y, R->W, R->H, (Foc || Hov) ? (Foc ? COL_BG_ROW_FOC : COL_BG_ROW_HOV) : COL_BG_ROW_ALT);
+      FillRect (Buf, W, H, R->X, R->Y, R->W, R->H, (Foc || Hov) ? (Foc ? T->BgRowFoc : T->BgRowHov) : T->BgRowAlt);
       if (Foc || Hov) {
-        FillRect (Buf, W, H, R->X, R->Y, 3, R->H, COL_ORANGE_HI);
+        FillRect (Buf, W, H, R->X, R->Y, 3, R->H, T->AccentHi);
       }
       DrawTextFace (Buf, W, H, &mAuroraFontBody, R->X + 16, R->Y + (R->H - (INT32)mAuroraFontBody.LineHeight) / 2,
-        (Foc || Hov) ? COL_WHITE : COL_TEXT_PRI, GetControlLabel (R->Id));
+        (Foc || Hov) ? T->White : T->TextPri, GetControlLabel (R->Id));
       GetControlValueStr (State, R->Id, Tmp, sizeof (Tmp));
-      DrawGigabyteDropdown (Buf, W, H, R->X + R->W - 216, R->Y + DropPad, 202, R->H - 2 * DropPad, Hov, Foc, Tmp);
+      DrawGigabyteDropdown (Buf, W, H, R->X + R->W - 216, R->Y + DropPad, 202, R->H - 2 * DropPad, Hov, Foc, Tmp, T);
     } else if (R->Kind == AURORA_CTRL_BOOT_ROW) {
       UINT32   Idx = R->Param;
       BOOLEAN  Sel = (Idx == State->SelectedBootIdx);
-      FillRect (Buf, W, H, R->X, R->Y, R->W, R->H, (Sel || Foc || Hov) ? (Sel ? COL_BG_ROW_FOC : COL_BG_ROW_HOV) : COL_BG_ROW_ALT);
+      FillRect (Buf, W, H, R->X, R->Y, R->W, R->H, (Sel || Foc || Hov) ? (Sel ? T->BgRowFoc : T->BgRowHov) : T->BgRowAlt);
       if (Sel || Foc) {
-        FillRect (Buf, W, H, R->X, R->Y, 3, R->H, COL_ORANGE_HI);
+        FillRect (Buf, W, H, R->X, R->Y, 3, R->H, T->AccentHi);
       }
       if (Idx < State->BootEntryCount) {
         const AURORA_BOOT_ENTRY  *Ent = &State->BootEntries[Idx];
@@ -3127,11 +3634,11 @@ RenderAdvancedMode (
         INT32                    DescX  = BadgeX + BadgeW + 10;
         INT32                    DescMaxW = (R->X + R->W - 12) - DescX;
         INT32                    DescW;
-        GetMediaBadge (Ent, &Tag, &TagFg, &TagBg);
+        GetMediaBadge (T, Ent, &Tag, &TagFg, &TagBg);
         BiosFmtU32 (Num, sizeof (Num), Idx + 1u);
         BiosStrCpy (Tmp, sizeof (Tmp), "#");
         BiosStrCat (Tmp, sizeof (Tmp), Num);
-        DrawTextFace (Buf, W, H, &mAuroraFontSmall, R->X + 12, R->Y + (R->H - (INT32)mAuroraFontSmall.LineHeight) / 2, COL_TEXT_MUTED, Tmp);
+        DrawTextFace (Buf, W, H, &mAuroraFontSmall, R->X + 12, R->Y + (R->H - (INT32)mAuroraFontSmall.LineHeight) / 2, T->TextMuted, Tmp);
         FillRect (Buf, W, H, BadgeX, BadgeY, BadgeW, 18, TagBg);
         DrawRectBorder (Buf, W, H, BadgeX, BadgeY, BadgeW, 18, TagFg);
         DrawTextCentered (Buf, W, H, &mAuroraFontSmall, BadgeX, BadgeY, BadgeW, 18, TagFg, Tag);
@@ -3143,7 +3650,7 @@ RenderAdvancedMode (
             DrawTextFace (
               Buf, W, H, &mAuroraFontSmall, HintX,
               R->Y + (R->H - (INT32)mAuroraFontSmall.LineHeight) / 2,
-              COL_TEXT_MUTED, Ent->LoaderPath
+              T->TextMuted, Ent->LoaderPath
               );
             DescMaxW = HintX - DescX - 12;
           }
@@ -3151,31 +3658,31 @@ RenderAdvancedMode (
         DrawTextClipped (
           Buf, W, H, &mAuroraFontBody, DescX,
           R->Y + (R->H - (INT32)mAuroraFontBody.LineHeight) / 2,
-          DescMaxW, Sel ? COL_WHITE : COL_TEXT_PRI, Ent->Description
+          DescMaxW, Sel ? T->White : T->TextPri, Ent->Description
           );
       }
     } else if (R->Kind == AURORA_CTRL_BUTTON) {
       const char  *Lbl  = "Action";
-      UINT32      TCol  = (Hov || Foc) ? COL_WHITE : COL_TEXT_PRI;
+      UINT32      TCol  = (Hov || Foc) ? T->White : T->TextPri;
       switch (R->Id) {
         case CTRL_BTN_BOOT_UP:      Lbl = "Move Up"; break;
         case CTRL_BTN_BOOT_DOWN:    Lbl = "Move Down"; break;
-        case CTRL_BTN_BOOT_NOW:     Lbl = "Boot Selected Entry"; TCol = COL_ORANGE_HI; break;
+        case CTRL_BTN_BOOT_NOW:     Lbl = "Boot Selected Entry"; TCol = T->WarmHi; break;
         case CTRL_BTN_LAUNCH_CSM:
           Lbl = (State->Config.CsmBootDeviceOrder == AURORA_CSM_BOOT_PXE) ? "Boot CSM PXE" : "Boot CSM x86/x64";
-          TCol = COL_GREEN;
+          TCol = T->Green;
           break;
         case CTRL_BTN_LAUNCH_SHELL: Lbl = "Launch UEFI Shell"; break;
         case CTRL_BTN_SCAN_USB:     Lbl = "Re-Scan Input Devices"; break;
-        case CTRL_BTN_LOAD_DEFAULTS:Lbl = "Load Optimized Defaults (F7)"; TCol = COL_AMBER; break;
-        case CTRL_BTN_SAVE_EXIT:    Lbl = "Save & Exit Setup (F10)"; TCol = COL_ORANGE_HI; break;
+        case CTRL_BTN_LOAD_DEFAULTS:Lbl = "Load Optimized Defaults (F7)"; TCol = T->Amber; break;
+        case CTRL_BTN_SAVE_EXIT:    Lbl = "Save & Exit Setup (F10)"; TCol = T->WarmHi; break;
         case CTRL_BTN_SAVE_ONLY:    Lbl = "Save Configuration to NVRAM + ESP"; break;
         case CTRL_BTN_DISCARD_EXIT: Lbl = "Discard Changes & Exit Setup"; break;
         case CTRL_BTN_SAVE_REBOOT:  Lbl = "Save Changes & Cold Reboot"; break;
-        case CTRL_BTN_POWER_OFF:    Lbl = "Power Off System"; TCol = COL_RED; break;
+        case CTRL_BTN_POWER_OFF:    Lbl = "Power Off System"; TCol = T->Red; break;
         default: break;
       }
-      DrawMetallicButton (Buf, W, H, R->X, R->Y, R->W, R->H, Hov, Foc, TCol, Lbl);
+      DrawMetallicButton (Buf, W, H, R->X, R->Y, R->W, R->H, Hov, Foc, TCol, Lbl, T);
     }
   }
 }
@@ -3189,13 +3696,14 @@ RenderHelpModal (
   UINT32                   *Buf
   )
 {
-  INT32  W  = State->Width;
-  INT32  H  = State->Height;
-  INT32  MW = 560;
-  INT32  MH = 340;
-  INT32  MX = (W - MW) / 2;
-  INT32  MY = (H - MH) / 2;
-  INT32  Y  = MY + 56;
+  const AURORA_BIOS_THEME_PALETTE  *T = GetTheme (State);
+  INT32                            W  = State->Width;
+  INT32                            H  = State->Height;
+  INT32                            MW = 560;
+  INT32                            MH = 340;
+  INT32                            MX = (W - MW) / 2;
+  INT32                            MY = (H - MH) / 2;
+  INT32                            Y  = MY + 56;
 
   // Dim backdrop
   {
@@ -3209,21 +3717,24 @@ RenderHelpModal (
     }
   }
 
-  FillRect (Buf, W, H, MX, MY, MW, MH, 0x000A0A0Au);
-  DrawRectBorder (Buf, W, H, MX, MY, MW, MH, COL_ORANGE);
-  FillGradV (Buf, W, H, MX + 1, MY + 1, MW - 2, 36, 0x003D1806u, 0x00160702u);
-  DrawTextCentered (Buf, W, H, &mAuroraFontBold, MX, MY + 1, MW, 36, COL_ORANGE_HI, "Aurora UEFI Setup - Controls & Shortcuts");
+  FillRect (Buf, W, H, MX, MY, MW, MH, T->ModalBg);
+  DrawRectBorder (Buf, W, H, MX, MY, MW, MH, T->Accent);
+  FillGradV (Buf, W, H, MX + 1, MY + 1, MW - 2, 36, T->ModalHdrTop, T->ModalHdrBot);
+  if (T->UseLogoGradientBar != 0u) {
+    FillGradH (Buf, W, H, MX, MY, MW, 2, T->WarmAccent, T->Accent);
+  }
+  DrawTextCentered (Buf, W, H, &mAuroraFontBold, MX, MY + 1, MW, 36, T->PerfTitle, "Aurora UEFI Setup - Controls & Shortcuts");
 
-  DrawTextFace (Buf, W, H, &mAuroraFontBody, MX + 28, Y + 0 * 30, COL_WHITE, "Trackpad / Mouse : Move cursor, click or tap-to-click any control");
-  DrawTextFace (Buf, W, H, &mAuroraFontBody, MX + 28, Y + 1 * 30, COL_WHITE, "F2               : Switch between Easy Mode and Advanced Mode");
-  DrawTextFace (Buf, W, H, &mAuroraFontBody, MX + 28, Y + 2 * 30, COL_WHITE, "Up / Down / Tab  : Select setting or button");
-  DrawTextFace (Buf, W, H, &mAuroraFontBody, MX + 28, Y + 3 * 30, COL_WHITE, "Left / Right / Enter : Toggle or cycle setting value");
-  DrawTextFace (Buf, W, H, &mAuroraFontBody, MX + 28, Y + 4 * 30, COL_WHITE, "F7               : Load Optimized Defaults");
-  DrawTextFace (Buf, W, H, &mAuroraFontBody, MX + 28, Y + 5 * 30, COL_WHITE, "F10              : Save Settings & Boot OS");
-  DrawTextFace (Buf, W, H, &mAuroraFontBody, MX + 28, Y + 6 * 30, COL_WHITE, "F11              : Launch UEFI Shell");
-  DrawTextFace (Buf, W, H, &mAuroraFontBody, MX + 28, Y + 7 * 30, COL_WHITE, "ESC              : Discard & Exit Setup");
+  DrawTextFace (Buf, W, H, &mAuroraFontBody, MX + 28, Y + 0 * 30, T->White, "Trackpad / Mouse : Move cursor, click or tap-to-click any control");
+  DrawTextFace (Buf, W, H, &mAuroraFontBody, MX + 28, Y + 1 * 30, T->White, "F2               : Switch between Easy Mode and Advanced Mode");
+  DrawTextFace (Buf, W, H, &mAuroraFontBody, MX + 28, Y + 2 * 30, T->White, "Up / Down / Tab  : Select setting or button");
+  DrawTextFace (Buf, W, H, &mAuroraFontBody, MX + 28, Y + 3 * 30, T->White, "Left / Right / Enter : Toggle or cycle setting value");
+  DrawTextFace (Buf, W, H, &mAuroraFontBody, MX + 28, Y + 4 * 30, T->White, "F7               : Load Optimized Defaults");
+  DrawTextFace (Buf, W, H, &mAuroraFontBody, MX + 28, Y + 5 * 30, T->White, "F10              : Save Settings & Boot OS");
+  DrawTextFace (Buf, W, H, &mAuroraFontBody, MX + 28, Y + 6 * 30, T->White, "F11              : Launch UEFI Shell");
+  DrawTextFace (Buf, W, H, &mAuroraFontBody, MX + 28, Y + 7 * 30, T->White, "ESC              : Discard & Exit Setup");
 
-  DrawTextCentered (Buf, W, H, &mAuroraFontSmall, MX, MY + MH - 36, MW, 24, COL_ORANGE_HI, "Press any key or click anywhere to close");
+  DrawTextCentered (Buf, W, H, &mAuroraFontSmall, MX, MY + MH - 36, MW, 24, T->AccentHi, "Press any key or click anywhere to close");
 }
 
 // ---------------------------------------------------------------------------
@@ -3239,21 +3750,22 @@ AuroraBiosRender (
     "Help (F1)", "Input Info", "Load Defaults (F7)",
     "Save & Exit (F10)", "UEFI Shell (F11)", "Boot OS (ESC)"
   };
-  INT32  W = State->Width;
-  INT32  H = State->Height;
-  INT32  I;
+  const AURORA_BIOS_THEME_PALETTE  *T = GetTheme (State);
+  INT32                            W  = State->Width;
+  INT32                            H  = State->Height;
+  INT32                            I;
 
-  // 1. Pure obsidian-black background (1:1 Gigabyte canvas)
-  FillRect (BackBuffer, W, H, 0, 0, W, H, COL_BLACK);
+  // 1. Deep obsidian canvas background
+  FillRect (BackBuffer, W, H, 0, 0, W, H, T->BgCanvas);
 
-  // Subtle dark warm metallic header background above orange streak
-  FillGradV (BackBuffer, W, H, 0, 0, W, 50, 0x0016100Cu, COL_BLACK);
+  // Subtle metallic header gradient above signature streak
+  FillGradV (BackBuffer, W, H, 0, 0, W, 50, T->HeaderTop, T->BgCanvas);
 
-  // 2. Top-left bold white AURORA wordmark
-  DrawAuroraLogo (BackBuffer, W, H, 28, 13);
+  // 2. Top-left bold white AURORA wordmark (+ 4-pane Aurora emblem in Aurora theme)
+  DrawAuroraLogo (BackBuffer, W, H, 28, 13, T);
 
-  // 3. Signature top horizontal molten-orange light bar
-  DrawOrangeLightBar (BackBuffer, W, H, 51, 6);
+  // 3. Signature top horizontal light bar
+  DrawThemeLightBar (BackBuffer, W, H, 51, 6, T);
 
   // 4. Slanted EASY MODE / ADVANCED MODE tabs (Controls[0..1])
   for (I = 0; I < State->ControlCount; I++) {
@@ -3263,7 +3775,8 @@ AuroraBiosRender (
       BOOLEAN  Hov = (I == State->HoveredCtrlIdx);
       DrawSlantedModeTab (
         BackBuffer, W, H, R->X, R->Y, R->W, R->H, Act, Hov,
-        (R->Param == AURORA_MODE_EASY) ? "EASY MODE" : "ADVANCED MODE"
+        (R->Param == AURORA_MODE_EASY) ? "EASY MODE" : "ADVANCED MODE",
+        T
         );
     } else if (R->Kind == AURORA_CTRL_UTIL_BTN) {
       BOOLEAN  Hov = (I == State->HoveredCtrlIdx);
@@ -3274,8 +3787,9 @@ AuroraBiosRender (
       }
       DrawMetallicButton (
         BackBuffer, W, H, R->X, R->Y, R->W, R->H, Hov, Foc,
-        (R->Param == 1u && State->Info.MtpKbReady) ? COL_GREEN : ((Hov || Foc) ? COL_WHITE : COL_TEXT_PRI),
-        Lbl
+        (R->Param == 1u && State->Info.MtpKbReady) ? T->Green : ((Hov || Foc) ? T->White : T->TextPri),
+        Lbl,
+        T
         );
     }
   }
@@ -3301,8 +3815,8 @@ AuroraBiosRender (
     BiosStrCat (Clk, sizeof (Clk), ":");
     BiosStrCat (Clk, sizeof (Clk), Ss);
     // Live blinking heartbeat dot every second
-    FillRect (BackBuffer, W, H, W - 102, 20, 6, 6, (State->Info.UptimeSec & 1u) ? COL_ORANGE_HI : COL_ORANGE_DEEP);
-    DrawTextFace (BackBuffer, W, H, &mAuroraFontSmall, W - 90, 16, COL_TEXT_SEC, Clk);
+    FillRect (BackBuffer, W, H, W - 102, 20, 6, 6, (State->Info.UptimeSec & 1u) ? T->WarmHi : T->AccentDeep);
+    DrawTextFace (BackBuffer, W, H, &mAuroraFontSmall, W - 90, 16, T->TextSec, Clk);
   }
 
   // 5. Render Active Mode Content
@@ -3312,10 +3826,10 @@ AuroraBiosRender (
     RenderAdvancedMode (State, BackBuffer);
   }
 
-  // 6. Bottom Status Bar + Signature Molten-Orange Bottom Edge Streak
+  // 6. Bottom Status Bar + Signature Theme Bottom Edge Streak
   DrawTextFace (BackBuffer, W, H, &mAuroraFontSmall, 24, H - 36, State->StatusColor, State->StatusMsg);
-  DrawTextFace (BackBuffer, W, H, &mAuroraFontSmall, W - 404, H - 36, COL_TEXT_MUTED, "F1: Help   F2: Easy/Advanced   F7: Defaults   F10: Save & Exit");
-  DrawOrangeLightBar (BackBuffer, W, H, H - 6, 6);
+  DrawTextFace (BackBuffer, W, H, &mAuroraFontSmall, W - 404, H - 36, T->TextMuted, "F1: Help   F2: Easy/Advanced   F7: Defaults   F10: Save & Exit");
+  DrawThemeLightBar (BackBuffer, W, H, H - 6, 6, T);
 
   // 7. Optional Help Modal Overlay
   if (State->ShowHelpModal) {
@@ -3333,14 +3847,15 @@ AuroraBiosRenderDynamicOnly (
   AURORA_DIRTY_RECT        OutRects[3]
   )
 {
-  INT32   W     = State->Width;
-  INT32   H     = State->Height;
-  UINT32  Count = 0;
-  char    Tmp[64];
-  char    Num[24];
-  char    Hh[4];
-  char    Mm[4];
-  char    Ss[4];
+  const AURORA_BIOS_THEME_PALETTE  *T    = GetTheme (State);
+  INT32                            W     = State->Width;
+  INT32                            H     = State->Height;
+  UINT32                           Count = 0;
+  char                             Tmp[64];
+  char                             Num[24];
+  char                             Hh[4];
+  char                             Mm[4];
+  char                             Ss[4];
 
   if (State->ShowHelpModal) {
     return 0;
@@ -3353,7 +3868,7 @@ AuroraBiosRenderDynamicOnly (
     INT32  Cw = 104;
     INT32  Ch = 26;
 
-    FillGradV (BackBuffer, W, H, Cx, Cy, Cw, Ch, 0x00110C09u, 0x00070504u);
+    FillGradV (BackBuffer, W, H, Cx, Cy, Cw, Ch, T->ClockTop, T->ClockBot);
     if (State->Info.ClockHour != 0u || State->Info.ClockMin != 0u || State->Info.ClockSec != 0u) {
       BiosFmt2D (Hh, State->Info.ClockHour);
       BiosFmt2D (Mm, State->Info.ClockMin);
@@ -3368,8 +3883,8 @@ AuroraBiosRenderDynamicOnly (
     BiosStrCat (Tmp, sizeof (Tmp), Mm);
     BiosStrCat (Tmp, sizeof (Tmp), ":");
     BiosStrCat (Tmp, sizeof (Tmp), Ss);
-    FillRect (BackBuffer, W, H, W - 102, 20, 6, 6, (State->Info.UptimeSec & 1u) ? COL_ORANGE_HI : COL_ORANGE_DEEP);
-    DrawTextFace (BackBuffer, W, H, &mAuroraFontSmall, W - 90, 16, COL_TEXT_SEC, Tmp);
+    FillRect (BackBuffer, W, H, W - 102, 20, 6, 6, (State->Info.UptimeSec & 1u) ? T->WarmHi : T->AccentDeep);
+    DrawTextFace (BackBuffer, W, H, &mAuroraFontSmall, W - 90, 16, T->TextSec, Tmp);
 
     OutRects[Count].Valid = TRUE;
     OutRects[Count].MinX  = Cx;
@@ -3380,19 +3895,19 @@ AuroraBiosRenderDynamicOnly (
   }
 
   if (State->Mode == AURORA_MODE_EASY) {
-    // 2. Easy Mode: Setup Uptime hero readout (pure black background!)
+    // 2. Easy Mode: Setup Uptime hero readout (canvas background!)
     INT32  Ux = 786;
     INT32  Uy = 240;
     INT32  Uw = 156;
     INT32  Uh = 42;
-    FillRect (BackBuffer, W, H, Ux, Uy, Uw, Uh, COL_BLACK);
+    FillRect (BackBuffer, W, H, Ux, Uy, Uw, Uh, T->BgCanvas);
     BiosFmt2D (Mm, (State->Info.UptimeSec / 60u) % 100u);
     BiosFmt2D (Ss, State->Info.UptimeSec % 60u);
     BiosStrCpy (Tmp, sizeof (Tmp), Mm);
     BiosStrCat (Tmp, sizeof (Tmp), ":");
     BiosStrCat (Tmp, sizeof (Tmp), Ss);
-    DrawTextFace (BackBuffer, W, H, &mAuroraFontHero, 790, 242, COL_WHITE, Tmp);
-    DrawTextFace (BackBuffer, W, H, &mAuroraFontSmall, 790 + MeasureText (&mAuroraFontHero, Tmp) + 6, 256, COL_ORANGE_HI, "LIVE");
+    DrawTextFace (BackBuffer, W, H, &mAuroraFontHero, 790, 242, T->White, Tmp);
+    DrawTextFace (BackBuffer, W, H, &mAuroraFontSmall, 790 + MeasureText (&mAuroraFontHero, Tmp) + 6, 256, T->WarmHi, "LIVE");
 
     OutRects[Count].Valid = TRUE;
     OutRects[Count].MinX  = Ux;
@@ -3408,7 +3923,7 @@ AuroraBiosRenderDynamicOnly (
       INT32  Rw = (W - 324 - 14 - 674) - 66;
       INT32  Rh = 22;
       if (Rw > 40) {
-        FillRect (BackBuffer, W, H, Rx, Ry, Rw, Rh, COL_BG_CARD);
+        FillRect (BackBuffer, W, H, Rx, Ry, Rw, Rh, T->BgCard);
         BiosFmtU32 (Tmp, sizeof (Tmp), State->Info.MtpPacketsRx);
         BiosStrCat (Tmp, sizeof (Tmp), " pkts (");
         BiosFmtU32 (Num, sizeof (Num), State->Info.MtpKbReports);
@@ -3417,7 +3932,7 @@ AuroraBiosRenderDynamicOnly (
         BiosFmtU32 (Num, sizeof (Num), State->Info.MtpTpReports);
         BiosStrCat (Tmp, sizeof (Tmp), Num);
         BiosStrCat (Tmp, sizeof (Tmp), "T)");
-        DrawTextFace (BackBuffer, W, H, &mAuroraFontSmall, 674 + 64, 338 + 18 + 4 * 28, COL_TEXT_SEC, Tmp);
+        DrawTextFace (BackBuffer, W, H, &mAuroraFontSmall, 674 + 64, 338 + 18 + 4 * 28, T->TextSec, Tmp);
 
         OutRects[Count].Valid = TRUE;
         OutRects[Count].MinX  = Rx;
@@ -3434,13 +3949,13 @@ AuroraBiosRenderDynamicOnly (
     INT32  Uy    = 148 + 36 + 8 * 28 - 2;
     INT32  Uw    = 96;
     INT32  Uh    = 22;
-    FillRect (BackBuffer, W, H, Vx - 2, Uy, Uw, Uh, COL_BG_CARD);
+    FillRect (BackBuffer, W, H, Vx - 2, Uy, Uw, Uh, T->BgCard);
     BiosFmt2D (Mm, (State->Info.UptimeSec / 60u) % 100u);
     BiosFmt2D (Ss, State->Info.UptimeSec % 60u);
     BiosStrCpy (Tmp, sizeof (Tmp), Mm);
     BiosStrCat (Tmp, sizeof (Tmp), ":");
     BiosStrCat (Tmp, sizeof (Tmp), Ss);
-    DrawTextFace (BackBuffer, W, H, &mAuroraFontSmall, Vx, 148 + 36 + 8 * 28, COL_WHITE, Tmp);
+    DrawTextFace (BackBuffer, W, H, &mAuroraFontSmall, Vx, 148 + 36 + 8 * 28, T->White, Tmp);
 
     OutRects[Count].Valid = TRUE;
     OutRects[Count].MinX  = Vx - 2;
@@ -3454,15 +3969,16 @@ AuroraBiosRenderDynamicOnly (
 }
 
 // ---------------------------------------------------------------------------
-// Crisp Pointer Arrow Sprite (High-Visibility 18x22 White + Black + Orange)
+// Crisp Pointer Arrow Sprite (High-Visibility 18x22 White + Black + Theme Accent)
 // ---------------------------------------------------------------------------
 VOID
-AuroraBiosDrawCursor (
+AuroraBiosDrawCursorThemed (
   UINT32  *BackBuffer,
   INT32   Width,
   INT32   Height,
   INT32   MouseX,
-  INT32   MouseY
+  INT32   MouseY,
+  UINT32  AccentHi
   )
 {
   static const char  *Sprite[18] = {
@@ -3492,12 +4008,24 @@ AuroraBiosDrawCursor (
     for (Sx = 0; Sx < 16; Sx++) {
       char  C = Sprite[Sy][Sx];
       if (C == 'X') {
-        PutPx (BackBuffer, Width, Height, MouseX + Sx, MouseY + Sy, COL_BLACK);
+        PutPx (BackBuffer, Width, Height, MouseX + Sx, MouseY + Sy, 0x00000000u);
       } else if (C == 'W') {
-        PutPx (BackBuffer, Width, Height, MouseX + Sx, MouseY + Sy, COL_WHITE);
+        PutPx (BackBuffer, Width, Height, MouseX + Sx, MouseY + Sy, 0x00FFFFFFu);
       } else if (C == 'O') {
-        PutPx (BackBuffer, Width, Height, MouseX + Sx, MouseY + Sy, COL_ORANGE_HI);
+        PutPx (BackBuffer, Width, Height, MouseX + Sx, MouseY + Sy, AccentHi);
       }
     }
   }
+}
+
+VOID
+AuroraBiosDrawCursor (
+  UINT32  *BackBuffer,
+  INT32   Width,
+  INT32   Height,
+  INT32   MouseX,
+  INT32   MouseY
+  )
+{
+  AuroraBiosDrawCursorThemed (BackBuffer, Width, Height, MouseX, MouseY, mAuroraThemes[AURORA_THEME_AURORA].AccentHi);
 }

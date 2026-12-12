@@ -6,6 +6,7 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferWidth|2560
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferHeight|1600
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferPixelBpp|30
+  gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor|2
 
 
 [PcdsPatchableInModule.common]

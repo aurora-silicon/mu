@@ -1,6 +1,7 @@
 # Copyright (c) 2026 Aurora Silicon
 
 [PcdsFixedAtBuild.common]
+  gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor|2
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemFamily|"iMac"
   #will be changed later on, default values
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferWidth|1920
@@ -14,14 +15,13 @@
 
 [PcdsDynamicDefault.common]
   #screen resolution settings
-  gEfiMdeModulePkgTokenSpaceGuid.PcdVideoHorizontalResolution|1920
-  gEfiMdeModulePkgTokenSpaceGuid.PcdVideoVerticalResolution|1080
-  gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoHorizontalResolution|1902
-  gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoVerticalResolution|1080
-  gEfiMdeModulePkgTokenSpaceGuid.PcdSetupConOutRow|150
-  gEfiMdeModulePkgTokenSpaceGuid.PcdSetupConOutColumn|150
-  gEfiMdeModulePkgTokenSpaceGuid.PcdConOutRow|150
-  gEfiMdeModulePkgTokenSpaceGuid.PcdConOutColumn|150
-
+  gEfiMdeModulePkgTokenSpaceGuid.PcdVideoHorizontalResolution|0
+gEfiMdeModulePkgTokenSpaceGuid.PcdVideoVerticalResolution|0
+gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoHorizontalResolution|0
+gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoVerticalResolution|0
+gEfiMdeModulePkgTokenSpaceGuid.PcdSetupConOutRow|0
+gEfiMdeModulePkgTokenSpaceGuid.PcdSetupConOutColumn|0
+gEfiMdeModulePkgTokenSpaceGuid.PcdConOutRow|0
+gEfiMdeModulePkgTokenSpaceGuid.PcdConOutColumn|0
 [Components.common]
   iMacFamilyPkg/AcpiTables/DeviceFamilyAcpiTables.inf

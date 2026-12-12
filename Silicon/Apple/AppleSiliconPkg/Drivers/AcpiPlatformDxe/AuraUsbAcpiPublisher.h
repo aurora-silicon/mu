@@ -47,8 +47,18 @@
 #define AURA_USBC_SEC_APCIEC_DEBUG        0x32U
 #define AURA_USBC_SEC_APCIEC_PORT0_CFG    0x33U
 #define AURA_USBC_SEC_DART_APCIEC         0x34U
+#define AURA_USBC_SEC_PCIE_POLICY         0x35U
 
 #define AURA_USBC_SEC_FLAG_RAW            0x0001U /* Payload is raw bytes, not triples */
+
+#define AURA_USB4_PCIE_POLICY_VERSION     1U
+#define AURA_USB4_MAX_POLICY_PORTS        4U
+
+#define AURA_USB4_IOMMU_IDENTITY          0U
+#define AURA_USB4_IOMMU_STRICT            1U
+#define AURA_USB4_IOMMU_BYPASS            2U
+#define AURA_USB4_IOMMU_DISABLED          3U
+#define AURA_USB4_IOMMU_COUNT             4U
 
 #pragma pack(push, 1)
 
@@ -77,9 +87,30 @@ typedef struct {
   UINT32  GuestPortMask;
   UINT32  SectionCount;
   UINT32  Crc32;
-  UINT32  Reserved;
+  UINT32  ProxyUsb4PortMask; /* Subset of GuestPortMask where Aura owns USB2/DWC3 and guest owns USB4/CIO only */
   /* Followed by SectionCount AURA_USBC_HANDOFF_SECTION descriptors, then payload bytes. */
 } AURA_USBC_HANDOFF_HEADER;
+
+typedef struct {
+  UINT64  EcamBase;
+  UINT64  EcamSize;
+  UINT64  Mmio64Base;
+  UINT64  Mmio64Size;
+  UINT64  Mmio32Base;
+  UINT64  Mmio32Size;
+  UINT64  Pref32Base;
+  UINT64  Pref32Size;
+} AURA_USB4_PORT_PCI_WINDOWS;
+
+typedef struct {
+  UINT32                      Version;
+  UINT8                       IommuMode;
+  UINT8                       ResizableBarEnable;
+  UINT16                      Reserved0;
+  UINT64                      DramBase;
+  UINT64                      DramSize;
+  AURA_USB4_PORT_PCI_WINDOWS  Ports[AURA_USB4_MAX_POLICY_PORTS];
+} AURA_USB4_PCIE_POLICY;
 
 #pragma pack(pop)
 

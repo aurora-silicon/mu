@@ -2,8 +2,8 @@
 
 [Defines]
   DEC_SPECIFICATION              = 0x00010005
-  PACKAGE_NAME                   = MacBookProFamilyPkg
-  PACKAGE_GUID                   = 9e431ff8-55d6-4abc-94e7-9d6b5a1d40fb
+  PACKAGE_NAME                   = MacBookPro14M3MaxPkg
+  PACKAGE_GUID                   = 1715527e-16fb-5f7f-8be2-585330a0b405
   PACKAGE_VERSION                = 1.0
 
 [Includes.common]
@@ -11,5 +11,5 @@
 
 [Guids.common]
   #a4298582-e8de-4f33-99a8-8601662110b9
-  gMacBookProFamilyPkgTokenSpaceGuid = { 0xa4298582, 0xe8de, 0x4f33, { 0x99, 0xa8, 0x86, 0x01, 0x66, 0x21, 0x10, 0xb9 } }
+  gMacBookPro14M3MaxPkgTokenSpaceGuid = { 0xfcd32bdd, 0xf123, 0x54bb, { 0x98, 0xc3, 0xa7, 0x62, 0x2f, 0x7c, 0x18, 0x5a } }
 

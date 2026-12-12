@@ -128,20 +128,10 @@
   # Unread by any code -- declared in AppleSiliconPkg.dec and set here and in the
   # other platform DSCs, but nothing consumes it. Kept consistent for clarity.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Darts|8
-  # J704's only keyboard is internal (MTP over dockchannel), and there is no UEFI
-  # driver for it yet, so the USB class keyboard path in ConIn can never resolve.
-  # Leaving it there makes the console depend on the USB stack, which stalls in
-  # UsbRootHubInit at ReadyToBoot before BDS attempts any boot option -- see
-  # docs/NEXT-STEPS.md attempt 30. XhciDxe stays registered either way.
-  # Set back to TRUE once USB enumeration completes, or once an external USB
-  # keyboard is wanted for the menu.
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectUsbKeyboardConsole|FALSE
-  # THE actual cause of the UsbRootHubInit stall (attempt 31). PostReadyToBoot()
-  # calls EfiBootManagerConnectAll() because the boot target is the internal
-  # Shell; that binds XhciDxe and hangs before the Shell image ever starts.
-  # FALSE gets a Shell prompt over the VUART, from which `connect -r` reproduces
-  # the stall interactively. Set back to TRUE once USB enumeration completes.
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectAllForInternalShell|FALSE
+  # UsbBusDxe override provides bounded Stall-backed UsbRootHubInit and
+  # ExitBootServices xHCI HCRST quiesce, enabling UEFI USB keyboard and Shell enumeration.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectUsbKeyboardConsole|TRUE
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectAllForInternalShell|TRUE
   # Turn on BootRamdiskHelperDxe. It no-ops unless a RAW section with
   # gAppleSiliconPkgEmbeddedRamdiskGuid is actually in the FV, so this is safe to
   # leave on -- but the FDF currently embeds a 16 MiB FAT16 *test* image, not

@@ -74,6 +74,7 @@ extern BOOLEAN  HostPcd_PcdAppleJ813UnifiedDisplay;
 extern BOOLEAN  HostPcd_PcdAppleN1BusHandoff;
 extern BOOLEAN  HostPcd_PcdAppleJ813GpuLocalPool;
 extern BOOLEAN  HostPcd_PcdAppleJ516cUnifiedDisplay;
+extern BOOLEAN  HostPcd_PcdAppleJ313UnifiedDisplay;
 extern BOOLEAN  HostPcd_PcdAppleUsbDisabledAcpiPolicy;
 extern BOOLEAN  HostPcd_PcdAppleCpuFreqAcpiPolicy;
 extern BOOLEAN  HostPcd_PcdAppleMtpAcpiPolicy;
@@ -157,5 +158,6 @@ BOOLEAN AppleG17GpuTableAdmitted (IN OUT EFI_ACPI_DESCRIPTION_HEADER *Table, IN 
 BOOLEAN AppleJ813DisplayTableAdmitted (IN CONST EFI_ACPI_DESCRIPTION_HEADER *Table, IN UINTN Size);
 BOOLEAN AppleJ813UnifiedDisplaySelected (VOID);
 BOOLEAN AppleJ516cGpuTableAdmitted (IN OUT EFI_ACPI_DESCRIPTION_HEADER *Table, IN UINTN Size);
+BOOLEAN AppleJ313GpuTableAdmitted (IN OUT EFI_ACPI_DESCRIPTION_HEADER *Table, IN UINTN Size);
 
 #endif

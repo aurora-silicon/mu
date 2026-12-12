@@ -47,7 +47,8 @@ typedef bool      BOOLEAN;
 #define AURORA_BIOS_CONFIG_VAR_NAME  L"AuroraBiosConfig"
 #define AURORA_BIOS_CONFIG_ESP_PATH  L"\\EFI\\Aurora\\bios.cfg"
 #define AURORA_BIOS_CONFIG_MAGIC     0x41555242u  // 'AURB'
-#define AURORA_BIOS_CONFIG_VERSION   6u
+#define AURORA_BIOS_CONFIG_VERSION   9u
+#define AURORA_BIOS_CONFIG_V8_VERSION 8u
 
 // Aurora CSM UEFI Application FILE_GUID {9B4D7E21-5C3A-4F8B-A2D6-1E9F8C4A02C5}
 #define AURORA_CSM_FILE_GUID_INIT \
@@ -115,6 +116,35 @@ typedef bool      BOOLEAN;
 #define AURORA_DEBUG_ERRORS          0u
 #define AURORA_DEBUG_INFO            1u
 #define AURORA_DEBUG_VERBOSE         2u
+
+// Aurora UEFI Setup UI Themes
+#define AURORA_THEME_AURORA          0u  // Aurora Logo (Cobalt Sapphire + Sunrise Gold)
+#define AURORA_THEME_ORANGE          1u  // Classic Orange (Original Gigabyte-style)
+#define AURORA_THEME_COUNT           2u
+
+// Thunderbolt / USB4 PCIe IOMMU (dart-apciec) Modes
+#define AURORA_TBT_IOMMU_IDENTITY    0u  // 4-Level 1:1 Identity Map (eGPU Compatible)
+#define AURORA_TBT_IOMMU_STRICT      1u  // Strict Page-Table Translation + Fault Trap
+#define AURORA_TBT_IOMMU_BYPASS      2u  // Hardware Bypass (Falls Back to Identity on M5)
+#define AURORA_TBT_IOMMU_DISABLED    3u  // Disabled (Block Thunderbolt PCIe DMA)
+#define AURORA_TBT_IOMMU_COUNT       4u
+
+// Map AURORA_BIOS_CONFIG.SerialDebugLevel (0..2) to EDK2 DEBUG_* bitmask.
+static inline UINT32
+AuroraBiosDebugLevelToMask (
+  UINT8  SerialDebugLevel
+  )
+{
+  switch (SerialDebugLevel) {
+    case AURORA_DEBUG_ERRORS:
+      return 0x80000000u;  // DEBUG_ERROR
+    case AURORA_DEBUG_VERBOSE:
+      return 0x804000FFu;  // ERROR|INFO|WARN|INIT|LOAD|FS|BLKIO|VARIABLE|DISPATCH
+    case AURORA_DEBUG_INFO:
+    default:
+      return 0x80000043u;  // DEBUG_ERROR | DEBUG_INFO | DEBUG_WARN | DEBUG_INIT
+  }
+}
 
 // Top-Level Modes (Gigabyte 1:1 Easy Mode / Advanced Mode)
 typedef enum {
@@ -211,9 +241,52 @@ typedef struct {
   UINT8   ArmBootDeviceOrder;   // 0=UEFI Order, 1=NVMe First, 2=USB First, 3=PXE Network
   char    ArmPreferredBootPath[96];  // e.g. \EFI\Microsoft\Boot\bootmgfw.efi
   char    ArmPreferredBootLabel[48]; // e.g. Windows Boot Manager (ARM64)
+  // UI Theme preference (v7): 0=Aurora (Logo Cobalt/Gold), 1=Classic Orange
+  UINT8   UiTheme;
+  // Thunderbolt / PCIe eGPU policies (v8)
+  UINT8   PcieResizableBar;     // 0=Disabled (256 MiB BAR), 1=Enabled (Up to 8+ GiB ReBAR)
+  UINT8   TbtIommuMode;         // 0=DART Identity, 1=Strict, 2=Bypass, 3=Disabled
+  // CSM Display Scaling preference (v9): 1=Aspect-Preserving Full-Height (default), 0=Centered 1x/2x
+  UINT8   CsmFullHeightScale;
   UINT32  Crc32;
 } AURORA_BIOS_CONFIG;
 #pragma pack(pop)
+
+#define AURORA_BIOS_CONFIG_V8_CRC_OFFSET  AURORA_OFFSET_OF (AURORA_BIOS_CONFIG, CsmFullHeightScale)
+#define AURORA_BIOS_CONFIG_V8_SIZE        (AURORA_BIOS_CONFIG_V8_CRC_OFFSET + sizeof (UINT32))
+
+static inline BOOLEAN
+AuroraBiosConfigMigrateV8InPlace (
+  AURORA_BIOS_CONFIG  *Cfg,
+  UINTN               ReadSize,
+  UINT32              (*CrcFn)(const VOID *, UINTN)
+  )
+{
+  const UINT8  *Raw;
+  UINT32       StoredCrc;
+
+  if ((Cfg == NULL) || (CrcFn == NULL) || (ReadSize != AURORA_BIOS_CONFIG_V8_SIZE)) {
+    return FALSE;
+  }
+  if ((Cfg->Magic != AURORA_BIOS_CONFIG_MAGIC) || (Cfg->Version != AURORA_BIOS_CONFIG_V8_VERSION)) {
+    return FALSE;
+  }
+
+  Raw       = (const UINT8 *)Cfg + AURORA_BIOS_CONFIG_V8_CRC_OFFSET;
+  StoredCrc = ((UINT32)Raw[0]) |
+              ((UINT32)Raw[1] << 8) |
+              ((UINT32)Raw[2] << 16) |
+              ((UINT32)Raw[3] << 24);
+  if (StoredCrc != CrcFn (Cfg, AURORA_BIOS_CONFIG_V8_CRC_OFFSET)) {
+    return FALSE;
+  }
+
+  Cfg->CsmFullHeightScale = 1u;  // Default ON for aspect-preserving full-height CSM display scaling
+  Cfg->Version            = AURORA_BIOS_CONFIG_VERSION;
+  Cfg->Crc32              = 0u;
+  Cfg->Crc32              = CrcFn (Cfg, AURORA_OFFSET_OF (AURORA_BIOS_CONFIG, Crc32));
+  return TRUE;
+}
 
 // Live Boot Option entry populated from EfiBootManagerGetLoadOptions + SimpleFS/USB/PXE discovery
 typedef struct {
@@ -279,6 +352,14 @@ typedef struct {
   BOOLEAN CsmTsoActive;
   BOOLEAN CsmHwMmuSupported;
   UINT32  CsmMaxVcpus;
+  // Thunderbolt / PCIe eGPU & Resizable BAR telemetry
+  UINT32  TbtPortCount;
+  UINT64  TbtMmio64MiB;
+  BOOLEAN ExternalGpuFound;
+  BOOLEAN ExternalGpuRebarSupported;
+  BOOLEAN ExternalGpuRebarActive;
+  UINT32  ExternalGpuRebarMiB;
+  char    ExternalGpuName[48];  // e.g. "AMD Radeon (1002:744C)" or "None Connected"
 } AURORA_BIOS_TELEMETRY;
 
 // Interactive hit-testable UI control rectangle (in logical canvas coordinates)
@@ -370,10 +451,15 @@ typedef struct {
 } AURORA_BIOS_STATE;
 
 // Map KbdBacklightLevel (0..4) -> PWM brightness (0..255)
-UINT32
+static inline UINT32
 AuroraBiosKblLevelToPwm (
   UINT8  Level
-  );
+  )
+{
+  static const UINT32  Table[5] = { 0u, 64u, 128u, 192u, 255u };
+
+  return (Level < 5u) ? Table[Level] : 192u;
+}
 
 // Config helpers
 UINT32
@@ -465,7 +551,23 @@ AuroraBiosRenderDynamicOnly (
   AURORA_DIRTY_RECT        OutRects[3]
   );
 
+// Active theme helpers for host blitter & status colors
+UINT32
+AuroraBiosGetThemeAccentHi (
+  const AURORA_BIOS_STATE  *State
+  );
+
 // Draw crisp pointer sprite on top of BackBuffer (or single scanline overlay)
+VOID
+AuroraBiosDrawCursorThemed (
+  UINT32  *BackBuffer,
+  INT32   Width,
+  INT32   Height,
+  INT32   MouseX,
+  INT32   MouseY,
+  UINT32  AccentHi
+  );
+
 VOID
 AuroraBiosDrawCursor (
   UINT32  *BackBuffer,

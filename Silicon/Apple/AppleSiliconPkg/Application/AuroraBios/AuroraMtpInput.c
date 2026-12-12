@@ -30,6 +30,7 @@
 #include <Library/PcdLib.h>
 #include <Library/TimerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <Protocol/AppleMtpConsoleControl.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/SimpleFileSystem.h>
 #define MTP_ZERO(P, S)    ZeroMem ((P), (S))
@@ -782,8 +783,10 @@ AuroraMtpDecodeTrackpadReport (
 }
 
 // ---------------------------------------------------------------------------
-// Portable Apple FPWM Keyboard Backlight Cycle Formula
+// Portable Apple FPWM Keyboard Backlight Cycle Formula (host tests; UEFI uses
+// shared AppleSiliconPkg/Library/AuroraKblHwLib)
 // ---------------------------------------------------------------------------
+#ifdef AURORA_BIOS_HOST_TEST
 VOID
 AuroraKblComputeCycles (
   UINT32  Brightness,
@@ -809,6 +812,7 @@ AuroraKblComputeCycles (
     *OffCycles = (UINT32)(AURORA_KBL_TOTAL_CYCLES - On);
   }
 }
+#endif
 
 // ---------------------------------------------------------------------------
 // UEFI -> Windows AppleMtpHid.sys Preboot Handoff Builder & Validator
@@ -2040,6 +2044,99 @@ M6InHwPoll (
   BiosState->Info.MtpTpReports = Ctx->TpReports;
 }
 
+static VOID
+MtpConsoleControlSuspend (
+  VOID
+  )
+{
+  APPLE_MTP_CONSOLE_CONTROL_PROTOCOL  *Ctrl = NULL;
+
+  if (!EFI_ERROR (gBS->LocateProtocol (&gAppleMtpConsoleControlProtocolGuid, NULL, (VOID **)&Ctrl)) &&
+      Ctrl != NULL && Ctrl->Suspend != NULL) {
+    (VOID)Ctrl->Suspend (Ctrl);
+  }
+}
+
+static VOID
+MtpConsoleControlResume (
+  VOID
+  )
+{
+  APPLE_MTP_CONSOLE_CONTROL_PROTOCOL  *Ctrl = NULL;
+
+  if (!EFI_ERROR (gBS->LocateProtocol (&gAppleMtpConsoleControlProtocolGuid, NULL, (VOID **)&Ctrl)) &&
+      Ctrl != NULL && Ctrl->Resume != NULL) {
+    (VOID)Ctrl->Resume (Ctrl);
+  }
+}
+
+static BOOLEAN
+MtpTryAdoptPrebootHandoff (
+  IN OUT AURORA_MTP_CONTEXT  *Ctx
+  )
+{
+  AURORA_MTP_PREBOOT_HANDOFF  *Src;
+  AURORA_MTP_PREBOOT_HANDOFF  *Copy;
+  UINT32                      Idx;
+  BOOLEAN                     Adopted = FALSE;
+
+  if (Ctx == NULL || Ctx->StagingVa == 0ULL ||
+      Ctx->StagingSize < AURORA_MTP_HANDOFF_OFFSET + sizeof (AURORA_MTP_PREBOOT_HANDOFF)) {
+    return FALSE;
+  }
+
+  Src  = (AURORA_MTP_PREBOOT_HANDOFF *)(UINTN)(Ctx->StagingVa + AURORA_MTP_HANDOFF_OFFSET);
+  Copy = AllocatePool (sizeof (*Copy));
+  if (Copy == NULL) {
+    return FALSE;
+  }
+
+  InvalidateDataCacheRange ((VOID *)Src, sizeof (*Src));
+  CopyMem (Copy, Src, sizeof (*Copy));
+  if (AuroraMtpValidatePrebootHandoff (Copy)) {
+    MTP_COPY (Ctx->TxSeq, Copy->TxSeq, sizeof (Ctx->TxSeq));
+    AuroraMtpStreamConsume (&Ctx->Stream);
+    for (Idx = 0u; Idx < Copy->InitStreamLen; Idx++) {
+      AURORA_MTP_PACKET  Pkt;
+      BOOLEAN            Ready = FALSE;
+      if (AuroraMtpStreamPushByte (&Ctx->Stream, Copy->InitStream[Idx], &Pkt, &Ready) && Ready) {
+        HandleDecodedPacket (Ctx, &Pkt, 0u, NULL);
+        AuroraMtpStreamConsume (&Ctx->Stream);
+      }
+    }
+    AuroraMtpStreamConsume (&Ctx->Stream);
+
+    if (Ctx->Stm.Present && (Copy->Flags & AURORA_MTP_HANDOFF_FLAG_STM_READY) != 0u) {
+      Ctx->Stm.Enabled = TRUE;
+      Ctx->Stm.Ready   = TRUE;
+    }
+    if (Ctx->Keyboard.Present && (Copy->Flags & AURORA_MTP_HANDOFF_FLAG_KB_READY) != 0u) {
+      Ctx->Keyboard.Enabled = TRUE;
+      Ctx->Keyboard.Ready   = TRUE;
+    }
+    if (Ctx->MultiTouch.Present && (Copy->Flags & AURORA_MTP_HANDOFF_FLAG_MT_READY) != 0u) {
+      Ctx->MultiTouch.Enabled = TRUE;
+      Ctx->MultiTouch.Ready   = TRUE;
+    }
+
+    Adopted = (Ctx->Stm.Present || Ctx->Keyboard.Present || Ctx->MultiTouch.Present);
+    if (Adopted) {
+      DEBUG ((
+        DEBUG_ERROR,
+        "[AURORA MTP] Adopted preboot 'MTPH' handoff (flags=0x%x initBytes=%u stm=%u kb=%u mt=%u)\r\n",
+        Copy->Flags,
+        Copy->InitStreamLen,
+        Ctx->Stm.Ready ? 1u : 0u,
+        Ctx->Keyboard.Ready ? 1u : 0u,
+        Ctx->MultiTouch.Ready ? 1u : 0u
+        ));
+    }
+  }
+
+  FreePool (Copy);
+  return Adopted;
+}
+
 BOOLEAN
 AuroraMtpHwInit (
   OUT AURORA_MTP_CONTEXT  *Ctx
@@ -2108,6 +2205,9 @@ AuroraMtpHwInit (
   Ctx->StagingDva  = PcdGet64 (PcdAppleMtpStagingDva);
   Ctx->StagingSize = PcdGet32 (PcdAppleMtpStagingSize);
 
+  // Suspend AppleMtpHidDxe (if active) before taking exclusive DockChannel ownership
+  MtpConsoleControlSuspend ();
+
   // Mask channel-1 IRQ while UEFI polls DockChannel directly
   {
     UINT32  Mask = MmioRead32 ((UINTN)(Ctx->IrqBase + AURORA_DC_IRQ_MASK));
@@ -2125,24 +2225,27 @@ AuroraMtpHwInit (
     MmioRead32 ((UINTN)(Ctx->DataBase + AURORA_DC_DATA_RX_COUNT))
     ));
 
-  // Step 1: Drain initial INIT (0xF0) packets emitted by prebooted MTP RTKit
-  StartMs      = UefiNowMs ();
-  LastPacketMs = StartMs;
-  LastCount    = 0;
-  while ((UefiNowMs () - StartMs) < 900u) {
-    MtpDrainRx (Ctx, UefiNowMs (), NULL);
-    if (Ctx->PacketsRx != LastCount) {
-      LastCount    = Ctx->PacketsRx;
-      LastPacketMs = UefiNowMs ();
+  // Step 1: Adopt existing 'MTPH' handoff (published by AppleMtpHidDxe) or drain
+  // initial 0xF0 INIT packets emitted by prebooted MTP RTKit.
+  if (!MtpTryAdoptPrebootHandoff (Ctx)) {
+    StartMs      = UefiNowMs ();
+    LastPacketMs = StartMs;
+    LastCount    = 0;
+    while ((UefiNowMs () - StartMs) < 900u) {
+      MtpDrainRx (Ctx, UefiNowMs (), NULL);
+      if (Ctx->PacketsRx != LastCount) {
+        LastCount    = Ctx->PacketsRx;
+        LastPacketMs = UefiNowMs ();
+      }
+      if (Ctx->Stm.InitComplete && Ctx->Keyboard.InitComplete && Ctx->MultiTouch.InitComplete) {
+        break;
+      }
+      if ((Ctx->Stm.InitComplete || Ctx->Keyboard.InitComplete) &&
+          (UefiNowMs () - LastPacketMs) >= 250u) {
+        break;
+      }
+      MicroSecondDelay (2000);
     }
-    if (Ctx->Stm.InitComplete && Ctx->Keyboard.InitComplete && Ctx->MultiTouch.InitComplete) {
-      break;
-    }
-    if ((Ctx->Stm.InitComplete || Ctx->Keyboard.InitComplete) &&
-        (UefiNowMs () - LastPacketMs) >= 250u) {
-      break;
-    }
-    MicroSecondDelay (2000);
   }
 
   if (!Ctx->Stm.Present && !Ctx->Keyboard.Present && !Ctx->MultiTouch.Present) {
@@ -2154,7 +2257,7 @@ AuroraMtpHwInit (
   Ctx->Available = TRUE;
 
   // Step 2: Enable STM first (required ordering barrier on Apple MTP firmware)
-  if (Ctx->Stm.Present) {
+  if (Ctx->Stm.Present && !Ctx->Stm.Ready) {
     if (MtpSendEnableInterface (Ctx, Ctx->Stm.Interface)) {
       Ctx->Stm.Enabled = TRUE;
       StartMs = UefiNowMs ();
@@ -2170,7 +2273,7 @@ AuroraMtpHwInit (
   }
 
   // Step 3: Enable built-in Keyboard (requires ZERO firmware!)
-  if (Ctx->Keyboard.Present) {
+  if (Ctx->Keyboard.Present && !Ctx->Keyboard.Ready) {
     if (MtpSendEnableInterface (Ctx, Ctx->Keyboard.Interface)) {
       Ctx->Keyboard.Enabled = TRUE;
       Ctx->Keyboard.Ready   = TRUE;
@@ -2181,7 +2284,11 @@ AuroraMtpHwInit (
   }
 
   // Step 4: Load tpmtfw.bin (ESP or Windows NTFS) & bootstrap MultiTouch Trackpad!
-  if (Ctx->MultiTouch.Present && Ctx->StagingVa != 0ULL && Ctx->StagingSize >= 0x10000u) {
+  if (Ctx->MultiTouch.Present && Ctx->MultiTouch.Ready && !Ctx->FwLoaded) {
+    Ctx->FwLoaded = TRUE;
+    AsciiStrCpyS (Ctx->FwSource, sizeof (Ctx->FwSource), "MTPH");
+  }
+  if (Ctx->MultiTouch.Present && !Ctx->MultiTouch.Ready && Ctx->StagingVa != 0ULL && Ctx->StagingSize >= 0x10000u) {
     UINT8  *FwContainer = AllocatePool (AURORA_MTP_FW_MAX_CONTAINER);
     UINTN  FwLen        = 0;
 
@@ -2194,13 +2301,16 @@ AuroraMtpHwInit (
           sizeof (Ctx->FwSource)
           )) {
       UINTN  PayloadLen = 0;
+      UINTN  SafeCap    = (Ctx->StagingSize < AURORA_MTP_HANDOFF_OFFSET)
+                          ? (UINTN)Ctx->StagingSize
+                          : (UINTN)AURORA_MTP_HANDOFF_OFFSET;
 
       if (AuroraMtpPrepareFirmware (
             FwContainer,
             FwLen,
             Ctx->MultiTouch.Interface,
             (UINT8 *)(UINTN)Ctx->StagingVa,
-            Ctx->StagingSize,
+            SafeCap,
             &PayloadLen
             )) {
         WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)Ctx->StagingVa, PayloadLen);
@@ -2355,6 +2465,17 @@ AuroraMtpHwPublishHandoff (
 }
 
 VOID
+AuroraMtpHwYieldToConIn (
+  IN OUT AURORA_MTP_CONTEXT  *Ctx
+  )
+{
+  AuroraMtpHwPublishHandoff (Ctx);
+  if (Ctx != NULL && !Ctx->UseCarrierMailbox) {
+    MtpConsoleControlResume ();
+  }
+}
+
+VOID
 AuroraMtpHwResume (
   IN OUT AURORA_MTP_CONTEXT  *Ctx
   )
@@ -2364,6 +2485,35 @@ AuroraMtpHwResume (
   }
   if (Ctx->UseCarrierMailbox && Ctx->MailboxBase != 0ULL) {
     MmioWrite32 ((UINTN)(Ctx->MailboxBase + AURORA_M6IN_REG_CTRL), AURORA_M6IN_CTRL_ENABLE | AURORA_M6IN_CTRL_RESET);
+    return;
+  }
+
+  // Re-acquire exclusive DockChannel ownership from AppleMtpHidDxe and
+  // re-sync TxSeq / MultiTouch readiness from 'MTPH' in case DXE sent commands.
+  MtpConsoleControlSuspend ();
+  if ((Ctx->StagingVa != 0ULL) &&
+      (Ctx->StagingSize >= (AURORA_MTP_HANDOFF_OFFSET + sizeof (AURORA_MTP_PREBOOT_HANDOFF))))
+  {
+    AURORA_MTP_PREBOOT_HANDOFF  *Src  = (AURORA_MTP_PREBOOT_HANDOFF *)(UINTN)(Ctx->StagingVa + AURORA_MTP_HANDOFF_OFFSET);
+    AURORA_MTP_PREBOOT_HANDOFF  *Copy = AllocatePool (sizeof (*Copy));
+    if (Copy != NULL) {
+      InvalidateDataCacheRange ((VOID *)Src, sizeof (*Src));
+      CopyMem (Copy, Src, sizeof (*Copy));
+      if (AuroraMtpValidatePrebootHandoff (Copy)) {
+        CopyMem (Ctx->TxSeq, Copy->TxSeq, sizeof (Ctx->TxSeq));
+        if ((Copy->Flags & AURORA_MTP_HANDOFF_FLAG_MT_READY) != 0u) {
+          Ctx->MultiTouch.Ready = TRUE;
+        }
+      }
+      FreePool (Copy);
+    }
+  }
+  AuroraMtpStreamConsume (&Ctx->Stream);
+  if (Ctx->IrqBase != 0ULL && Ctx->CfgBase != 0ULL) {
+    UINT32  Mask = MmioRead32 ((UINTN)(Ctx->IrqBase + AURORA_DC_IRQ_MASK));
+    MmioWrite32 ((UINTN)(Ctx->IrqBase + AURORA_DC_IRQ_MASK), Mask & ~0x0Cu);
+    MmioWrite32 ((UINTN)(Ctx->IrqBase + AURORA_DC_IRQ_FLAG), 0x0Cu);
+    MmioWrite32 ((UINTN)(Ctx->CfgBase + AURORA_DC_CFG_RX_THRESH), 1u);
   }
 }
 
@@ -2433,238 +2583,6 @@ AuroraMtpHwPollRaw (
   MtpDrainRx (Ctx, NowMs, Events);
   AuroraMtpTickKeyboardRepeat (&Ctx->KbState, NowMs, Events);
   return (Events->KeyCount > 0u || Events->HasPointerEvent || Events->TapPulse);
-}
-
-// ---------------------------------------------------------------------------
-// Apple Silicon FPWM Keyboard Backlight Controller (J813 /arm-io/fpwm0)
-// ---------------------------------------------------------------------------
-#define PMGR_AUTO_ENABLE  (1u << 28)
-#define PMGR_PARENT_OFF   (1u << 11)
-#define PMGR_DEV_DISABLE  (1u << 10)
-#define PMGR_WAS_CLKGATED (1u << 9)
-#define PMGR_WAS_PWRGATED (1u << 8)
-#define PMGR_PS_ACTUAL(v) (((v) >> 4) & 0xFu)
-#define PMGR_PS_TARGET(v) ((v) & 0xFu)
-#define PMGR_PS_ACTIVE    0xFu
-
-static BOOLEAN
-PmgrEnablePsReg (
-  IN UINT64  PsAddr
-  )
-{
-  UINT32  Val;
-  UINT32  Iter;
-
-  if (PsAddr == 0ULL) {
-    return FALSE;
-  }
-  Val = MmioRead32 ((UINTN)PsAddr);
-  if ((Val & PMGR_DEV_DISABLE) != 0u) {
-    return FALSE;
-  }
-  if (PMGR_PS_ACTUAL (Val) == PMGR_PS_ACTIVE && PMGR_PS_TARGET (Val) == PMGR_PS_ACTIVE) {
-    return TRUE;
-  }
-
-  Val &= ~(PMGR_AUTO_ENABLE | PMGR_WAS_CLKGATED | PMGR_WAS_PWRGATED | 0xFu);
-  Val |= PMGR_PS_ACTIVE;
-  MmioWrite32 ((UINTN)PsAddr, Val);
-
-  for (Iter = 0; Iter < 2000u; Iter++) {
-    Val = MmioRead32 ((UINTN)PsAddr);
-    if (PMGR_PS_ACTUAL (Val) == PMGR_PS_ACTIVE) {
-      return TRUE;
-    }
-    if ((Val & PMGR_PARENT_OFF) != 0u) {
-      return FALSE;
-    }
-    MicroSecondDelay (10);
-  }
-  return FALSE;
-}
-
-// Resolve a PMGR device ID (from clock-gates) to its physical PS register address
-// using /arm-io/pmgr's ps-groups (T8142/M5) or ps-regs (older Apple Silicon).
-static BOOLEAN
-ResolvePmgrPsRegFromAdt (
-  IN  UINT16   DevId,
-  OUT UINT64   *PsAddrOut,
-  OUT UINT16   *ParentIdOut,
-  OUT BOOLEAN  *IsVirtualOut
-  )
-{
-  dt_node_t    *PmgrNode;
-  CONST UINT8  *Devs;
-  UINTN        DevsLen = 0;
-  CONST UINT8  *Groups;
-  UINTN        GroupsLen = 0;
-  BOOLEAN      UseGroups = FALSE;
-  UINTN        Off;
-
-  *PsAddrOut    = 0ULL;
-  *ParentIdOut  = 0u;
-  *IsVirtualOut = FALSE;
-
-  PmgrNode = dt_get ("/arm-io/pmgr");
-  if (PmgrNode == NULL) {
-    return FALSE;
-  }
-  Devs = dt_node_prop (PmgrNode, "devices", &DevsLen);
-  if (Devs == NULL || DevsLen < 48u) {
-    return FALSE;
-  }
-
-  Groups = dt_node_prop (PmgrNode, "ps-groups", &GroupsLen);
-  if (Groups != NULL && GroupsLen >= 12u) {
-    UseGroups = TRUE;
-  } else {
-    Groups = dt_node_prop (PmgrNode, "ps-regs", &GroupsLen);
-    if (Groups == NULL || GroupsLen < 12u) {
-      return FALSE;
-    }
-  }
-
-  for (Off = 0; Off + 48u <= DevsLen; Off += 48u) {
-    const UINT8  *Ent = Devs + Off;
-    UINT16       Id2  = MtpRdLe16 (Ent + 26u);
-    if (Id2 != DevId) {
-      continue;
-    }
-    *IsVirtualOut = ((Ent[0] & 0x10u) != 0u);
-    *ParentIdOut  = MtpRdLe16 (Ent + 4u);
-
-    {
-      UINT32  GrpIdx;
-      UINT32  RegOff;
-      UINT32  BaseRegIdx;
-      UINT32  BaseRegOff;
-      UINT64  PmgrBase = 0;
-
-      if (UseGroups) {
-        UINT32  Go = MtpRdLe32 (Ent + 16u);
-        RegOff = Go & 0x00FFFFFFu;
-        GrpIdx = (Go >> 24) & 0xFFu;
-      } else {
-        RegOff = ((UINT32)Ent[10]) << 3;
-        GrpIdx = Ent[11];
-      }
-
-      if (((UINTN)GrpIdx + 1u) * 12u > GroupsLen) {
-        return FALSE;
-      }
-      BaseRegIdx = MtpRdLe32 (Groups + (UINTN)GrpIdx * 12u);
-      BaseRegOff = MtpRdLe32 (Groups + (UINTN)GrpIdx * 12u + 4u);
-      if (dt_node_reg (PmgrNode, BaseRegIdx, &PmgrBase, NULL) != 0) {
-        return FALSE;
-      }
-      *PsAddrOut = PmgrBase + (UINT64)BaseRegOff + (UINT64)RegOff;
-      return TRUE;
-    }
-  }
-  return FALSE;
-}
-
-BOOLEAN
-AuroraKblHwInit (
-  OUT AURORA_KBL_CONTEXT  *Kbl,
-  IN  UINT32              InitialBrightness
-  )
-{
-  dt_node_t    *PwmNode;
-  CONST UINT8  *Gates;
-  UINTN        GatesLen = 0;
-  UINT64       PwmBase  = 0;
-  UINT64       PwmSize  = 0;
-  UINT16       GateId;
-  UINT64       LeafPs   = 0;
-  UINT16       ParentId = 0;
-  BOOLEAN      LeafVirt = FALSE;
-
-  ZeroMem (Kbl, sizeof (*Kbl));
-
-  // On J804 (T8152) under the Windows carrier (EL1 or FEAT_NV2 Virtual EL2),
-  // stage-2 is a strict allowlist that denies /arm-io/pmgr and does not admit
-  // /arm-io/fpwm0. Return FALSE gracefully so backlight controls remain a safe no-op.
-  if (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x8152u && AuroraIsCarrierHosted (NULL)) {
-    DEBUG ((DEBUG_ERROR, "[AURORA KBL] J804 carrier stage-2 allowlist: FPWM0 backlight skipped (safe no-op)\r\n"));
-    return FALSE;
-  }
-
-  PwmNode = dt_get ("/arm-io/fpwm0");
-  if (PwmNode == NULL) {
-    PwmNode = dt_get ("/arm-io/pwm0");
-  }
-  if (PwmNode == NULL) {
-    DEBUG ((DEBUG_ERROR, "[AURORA KBL] No /arm-io/fpwm0 node in ADT\r\n"));
-    return FALSE;
-  }
-  if (dt_node_reg (PwmNode, 0, &PwmBase, &PwmSize) != 0 || PwmBase == 0ULL || PwmSize < 0x20u) {
-    DEBUG ((DEBUG_ERROR, "[AURORA KBL] /arm-io/fpwm0 reg[0] invalid\r\n"));
-    return FALSE;
-  }
-
-  Gates = dt_node_prop (PwmNode, "clock-gates", &GatesLen);
-  if (Gates != NULL && GatesLen >= 4u) {
-    GateId = (UINT16)MtpRdLe32 (Gates);
-    if (ResolvePmgrPsRegFromAdt (GateId, &LeafPs, &ParentId, &LeafVirt)) {
-      // Enable non-virtual parent first if needed
-      if (ParentId != 0u) {
-        UINT64   ParentPs   = 0;
-        UINT16   GrandId    = 0;
-        BOOLEAN  ParentVirt = FALSE;
-        if (ResolvePmgrPsRegFromAdt (ParentId, &ParentPs, &GrandId, &ParentVirt) &&
-            !ParentVirt && ParentPs != 0ULL) {
-          Kbl->ParentPsAddr = ParentPs;
-          (VOID)PmgrEnablePsReg (ParentPs);
-        }
-      }
-      Kbl->LeafPsAddr = LeafPs;
-      if (!LeafVirt && !PmgrEnablePsReg (LeafPs)) {
-        DEBUG ((DEBUG_ERROR, "[AURORA KBL] PMGR PS 0x%Lx enable failed\r\n", LeafPs));
-        return FALSE;
-      }
-    }
-  }
-
-  Kbl->PwmBase   = PwmBase;
-  Kbl->Available = TRUE;
-  AuroraKblHwSetBrightness (Kbl, InitialBrightness);
-  DEBUG ((
-    DEBUG_ERROR,
-    "[AURORA KBL] Keyboard Backlight LIVE at fpwm=0x%Lx ps=0x%Lx brightness=%u/255\r\n",
-    Kbl->PwmBase,
-    Kbl->LeafPsAddr,
-    Kbl->CurrentBrightness
-    ));
-  return TRUE;
-}
-
-VOID
-AuroraKblHwSetBrightness (
-  IN OUT AURORA_KBL_CONTEXT  *Kbl,
-  IN     UINT32              Brightness
-  )
-{
-  UINT32  OnCycles  = 0;
-  UINT32  OffCycles = 0;
-
-  if (Kbl == NULL || !Kbl->Available || Kbl->PwmBase == 0ULL) {
-    return;
-  }
-  if (Brightness > 255u) {
-    Brightness = 255u;
-  }
-
-  if (Brightness == 0u) {
-    MmioWrite32 ((UINTN)(Kbl->PwmBase + AURORA_KBL_FPWM_CTRL), AURORA_KBL_FPWM_CTRL_STOP);
-  } else {
-    AuroraKblComputeCycles (Brightness, &OnCycles, &OffCycles);
-    // Apple FPWM hardware order: ON_CYCLES -> OFF_CYCLES -> CTRL (with UPDATE)
-    MmioWrite32 ((UINTN)(Kbl->PwmBase + AURORA_KBL_FPWM_ON_CYCLES), OnCycles);
-    MmioWrite32 ((UINTN)(Kbl->PwmBase + AURORA_KBL_FPWM_OFF_CYCLES), OffCycles);
-    MmioWrite32 ((UINTN)(Kbl->PwmBase + AURORA_KBL_FPWM_CTRL), AURORA_KBL_FPWM_CTRL_RUN);
-  }
-  Kbl->CurrentBrightness = Brightness;
 }
 
 #endif  // !AURORA_BIOS_HOST_TEST

@@ -17,19 +17,23 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Guid/EventGroup.h>
 #include <Guid/GlobalVariable.h>
 #include <Guid/MsBootMenuGuid.h>
-#include <Guid/DfciPacketHeader.h>
 
 #include <IndustryStandard/Acpi.h>
+#include <IndustryStandard/AuraJ813GpuPool.h>
+#include <IndustryStandard/Pci.h>
 #include <Protocol/AcpiSystemDescriptionTable.h>
 #include <Protocol/AcpiTable.h>
+#include <Protocol/AppleEspNvram.h>
+#include <Protocol/AppleMtpConsoleControl.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/FirmwareVolume2.h>
 #include <Protocol/GraphicsOutput.h>
-#include <Protocol/OnScreenKeyboard.h>
+#include <Protocol/PciIo.h>
 #include <Protocol/PxeBaseCode.h>
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/SimpleNetwork.h>
 #include <Protocol/TpmPpProtocol.h>
+#include <Protocol/AuroraUsb4Policy.h>
 #include <AuroraCsmPostScreen.h>
 #include "../../Application/AuroraBios/AuroraBiosConfig.h"
 #include "../../Application/AuroraBios/AuroraMtpInput.h"
@@ -37,9 +41,11 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <AuroraCarrier.h>
 #include <Library/AppleDTLib.h>
 #include <Library/ArmHvcLib.h>
+#include <Library/AuroraKblHwLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/ConsoleMsgLib.h>
 #include <Library/DebugLib.h>
+#include <Library/DebugPrintErrorLevelLib.h>
 #include <Library/DeviceBootManagerLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/DxeServicesTableLib.h>
@@ -67,7 +73,6 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Library/MsNVBootReasonLib.h>
 #include <Library/MuTelemetryHelperLib.h>
 #include <Library/VariablePolicyHelperLib.h>
-#include <Library/UpdateFacsHardwareSignatureLib.h>
 
 #include <Settings/BootMenuSettings.h>
 #include <Settings/DfciSettings.h>
@@ -77,10 +82,30 @@ static EFI_EVENT  mPostReadyToBootEvent;
 STATIC EFI_GUID   mAuroraBiosConfigGuid = AURORA_BIOS_CONFIG_GUID_INIT;
 STATIC EFI_GUID   mAuroraCsmFileGuid    = AURORA_CSM_FILE_GUID_INIT;
 STATIC BOOLEAN    mAuroraCsmRequested   = FALSE;
+STATIC BOOLEAN    mAuroraShellRequested = FALSE;
+STATIC EFI_PHYSICAL_ADDRESS  mDynamicJ813GpuPoolBase = 0;
 
 STATIC
 VOID
 AuroraApplyVirtualizationPolicy (
+  VOID
+  );
+
+STATIC
+VOID
+AuroraApplyHardwareAndAcpiPolicies (
+  VOID
+  );
+
+STATIC
+BOOLEAN
+AuroraLoadBiosConfig (
+  OUT AURORA_BIOS_CONFIG  *Cfg
+  );
+
+STATIC
+VOID
+AuroraConnectUsbHostControllers (
   VOID
   );
 
@@ -412,87 +437,6 @@ BdsBootLockBootVariables (
 }
 
 /**
- * Enable the On Screen Keyboard
- *
- *
- * @return VOID
- */
-static
-VOID
-EnableOSK (
-  VOID
-  )
-{
-  EFI_STATUS                         Status;
-  MS_ONSCREEN_KEYBOARD_PROTOCOL      *OSKProtocol;
-  MS_SIMPLE_WINDOW_MANAGER_PROTOCOL  *SWMProtocol;
-
-  //
-  // Enable on-screen keyboard icon auto-display mode.  This will cause the keyboard
-  // icon to be presented when an application (launched by BDS) waits on the keyboards
-  // Simple Text In (or Extended) event.
-  //
-
-  // Locate the on-screen keyboard (OSK) protocol
-  //
-  Status = gBS->LocateProtocol (
-                  &gMsOSKProtocolGuid,
-                  NULL,
-                  (VOID **)&OSKProtocol
-                  );
-
-  if (EFI_ERROR (Status)) {
-    OSKProtocol = NULL;
-    DEBUG ((DEBUG_WARN, "WARN: Failed to find the on-screen keyboard protocol (%r).\r\n", Status));
-  } else {
-    // Configure the OSK size, position, and state (75% of screen width, bottom right
-    // position, docked) - this is most compatible with the Windows 10 English-localized
-    // Bitlocker PIN screen.  The keyboard is not displayed by default.
-    //
-    OSKProtocol->ShowKeyboard (OSKProtocol, FALSE);
-    OSKProtocol->SetKeyboardSize (OSKProtocol, 75);
-    OSKProtocol->SetKeyboardPosition (OSKProtocol, BottomRight, Docked);
-    OSKProtocol->ShowDockAndCloseButtons (OSKProtocol, TRUE);
-
-    // Configure the OSK icon position (used to launch on-screen keyboard).  The keyboard
-    // icon is not displayed by default.
-    //
-    OSKProtocol->ShowKeyboardIcon (OSKProtocol, FALSE);
-    OSKProtocol->SetKeyboardIconPosition (OSKProtocol, BottomRight);
-
-    // Configure the OSK icon for auto-enable and self-refresh modes.
-    //
-    OSKProtocol->SetKeyboardMode (OSKProtocol, (OSK_MODE_AUTOENABLEICON | OSK_MODE_SELF_REFRESH));
-  }
-
-  //
-  // Disable the mouse pointer.  This allows a 3rd party application to render the pointer themselves
-  // if they wish.  If the on-screen keyboard auto activates or if we launch our own application that
-  // requires mouse pointer (ex: FrontPage), they will re-enable our mouse pointer.
-  //
-
-  // Locate the Simple Window Manager (SWM) protocol
-  //
-  Status = gBS->LocateProtocol (
-                  &gMsSWMProtocolGuid,
-                  NULL,
-                  (VOID **)&SWMProtocol
-                  );
-
-  if (EFI_ERROR (Status)) {
-    SWMProtocol = NULL;
-    DEBUG ((DEBUG_WARN, "WARN: Failed to find the Simple Window Manager protocol (%r).\r\n", Status));
-  } else {
-    // Disable the mouse pointer.
-    //
-    SWMProtocol->EnableMousePointer (
-                   SWMProtocol,
-                   FALSE
-                   );
-  }
-}
-
-/**
  * Print Memory Map
  *
  * @return VOID
@@ -631,6 +575,71 @@ BootCurrentIsInternalShell (
   return Result;
 }
 
+STATIC
+BOOLEAN
+BootCurrentIsAuroraBios (
+  VOID
+  )
+{
+  UINTN                     VarSize;
+  UINT16                    BootCurrent;
+  CHAR16                    BootOptionName[16];
+  UINT8                     *BootOption;
+  UINT8                     *Ptr;
+  BOOLEAN                   Result;
+  EFI_STATUS                Status;
+  EFI_DEVICE_PATH_PROTOCOL  *TempDevicePath;
+  EFI_DEVICE_PATH_PROTOCOL  *LastDeviceNode;
+  EFI_GUID                  *GuidPoint;
+  CONST EFI_GUID            *MenuGuid;
+
+  BootOption = NULL;
+  Result     = FALSE;
+  MenuGuid   = (CONST EFI_GUID *)PcdGetPtr (PcdBootManagerMenuFile);
+  if (MenuGuid == NULL) {
+    return FALSE;
+  }
+
+  VarSize = sizeof (UINT16);
+  Status  = gRT->GetVariable (
+                   L"BootCurrent",
+                   &gEfiGlobalVariableGuid,
+                   NULL,
+                   &VarSize,
+                   &BootCurrent
+                   );
+  if (EFI_ERROR (Status)) {
+    return FALSE;
+  }
+
+  UnicodeSPrint (BootOptionName, sizeof (BootOptionName), L"Boot%04x", BootCurrent);
+  GetEfiGlobalVariable2 (BootOptionName, (VOID **)&BootOption, &VarSize);
+  if ((BootOption == NULL) || (VarSize == 0)) {
+    return FALSE;
+  }
+
+  Ptr            = BootOption;
+  Ptr           += sizeof (UINT32);
+  Ptr           += sizeof (UINT16);
+  Ptr           += StrSize ((CHAR16 *)Ptr);
+  TempDevicePath = (EFI_DEVICE_PATH_PROTOCOL *)Ptr;
+  LastDeviceNode = TempDevicePath;
+  while (!IsDevicePathEnd (TempDevicePath)) {
+    LastDeviceNode = TempDevicePath;
+    TempDevicePath = NextDevicePathNode (TempDevicePath);
+  }
+
+  GuidPoint = EfiGetNameGuidFromFwVolDevicePathNode (
+                (MEDIA_FW_VOL_FILEPATH_DEVICE_PATH *)LastDeviceNode
+                );
+  if ((GuidPoint != NULL) && CompareGuid (GuidPoint, MenuGuid)) {
+    Result = TRUE;
+  }
+
+  FreePool (BootOption);
+  return Result;
+}
+
 /**
 Pre ready to boot callback to lock bds variables.
 
@@ -647,7 +656,6 @@ PreReadyToBoot (
   )
 {
   BdsBootLockBootVariables ();
-  EnableOSK ();
 
   gBS->CloseEvent (Event);
   return;
@@ -725,11 +733,11 @@ PostReadyToBoot (
     }
 
     PrintMemoryMap ();
-    Status = UpdateFacsHardwareSignature (DefaultFacsHwSigAlgorithm);
   }
 
-  if (!BootCurrentIsInternalShell ()) {
+  if (!BootCurrentIsInternalShell () && !BootCurrentIsAuroraBios ()) {
     AuroraApplyVirtualizationPolicy ();
+    AuroraApplyHardwareAndAcpiPolicies ();
   }
 
   return;
@@ -800,11 +808,6 @@ DeviceBootManagerBdsEntry (
   )
 {
   EfiEventGroupSignal (&gMsStartOfBdsNotifyGuid);
-
-  //
-  // Also signal the DFCI version of this event.
-  //
-  EfiEventGroupSignal (&gDfciStartOfBdsNotifyGuid);
 
   UpdateRebootReason ();
 }
@@ -973,6 +976,96 @@ DumpConsoleVariable (
   Returns value from GetPlatformPreffered Console, which will be the handle and device path
   of the device console
 **/
+STATIC
+VOID
+AddAppleMtpKeyboardToConIn (
+  VOID
+  )
+{
+  APPLE_MTP_CONSOLE_CONTROL_PROTOCOL  *MtpCtrl = NULL;
+  EFI_STATUS                          Status;
+  #pragma pack(1)
+  struct {
+    VENDOR_DEVICE_PATH        Vendor;
+    EFI_DEVICE_PATH_PROTOCOL  End;
+  } MtpDevPath;
+  #pragma pack()
+
+  Status = gBS->LocateProtocol (&gAppleMtpConsoleControlProtocolGuid, NULL, (VOID **)&MtpCtrl);
+  if (EFI_ERROR (Status) || (MtpCtrl == NULL)) {
+    return;
+  }
+
+  MtpDevPath.Vendor.Header.Type      = HARDWARE_DEVICE_PATH;
+  MtpDevPath.Vendor.Header.SubType   = HW_VENDOR_DP;
+  MtpDevPath.Vendor.Header.Length[0] = (UINT8)(sizeof (VENDOR_DEVICE_PATH) & 0xFFu);
+  MtpDevPath.Vendor.Header.Length[1] = (UINT8)((sizeof (VENDOR_DEVICE_PATH) >> 8) & 0xFFu);
+  CopyGuid (&MtpDevPath.Vendor.Guid, &gAppleMtpConsoleDevicePathGuid);
+  MtpDevPath.End.Type      = END_DEVICE_PATH_TYPE;
+  MtpDevPath.End.SubType   = END_ENTIRE_DEVICE_PATH_SUBTYPE;
+  MtpDevPath.End.Length[0] = END_DEVICE_PATH_LENGTH;
+  MtpDevPath.End.Length[1] = 0u;
+
+  Status = EfiBootManagerUpdateConsoleVariable (
+             ConIn,
+             (EFI_DEVICE_PATH_PROTOCOL *)&MtpDevPath,
+             NULL
+             );
+  DEBUG ((
+    DEBUG_INFO,
+    "%a: registered Apple MTP keyboard in ConIn - %r\n",
+    __FUNCTION__,
+    Status
+    ));
+}
+
+STATIC
+VOID
+AuroraConnectBlockIoForEsp (
+  VOID
+  );
+
+STATIC
+VOID
+AuroraLoadPersistentNvramFromEsp (
+  VOID
+  )
+{
+  APPLE_ESP_NVRAM_PROTOCOL  *EspNvram = NULL;
+  UINTN                     Restored  = 0;
+  EFI_STATUS                Status;
+
+  AuroraConnectBlockIoForEsp ();
+  Status = gBS->LocateProtocol (&gAppleEspNvramProtocolGuid, NULL, (VOID **)&EspNvram);
+  if (!EFI_ERROR (Status) && (EspNvram != NULL) && (EspNvram->Load != NULL)) {
+    Status = EspNvram->Load (EspNvram, &Restored);
+    DEBUG ((
+      DEBUG_INFO,
+      "%a: ESP NVRAM load status=%r restored=%u\n",
+      __FUNCTION__,
+      Status,
+      (UINT32)Restored
+      ));
+  }
+}
+
+STATIC
+VOID
+AuroraFlushPersistentNvramToEsp (
+  VOID
+  )
+{
+  APPLE_ESP_NVRAM_PROTOCOL  *EspNvram = NULL;
+  BOOLEAN                   Wrote     = FALSE;
+
+  if (!EFI_ERROR (gBS->LocateProtocol (&gAppleEspNvramProtocolGuid, NULL, (VOID **)&EspNvram)) &&
+      (EspNvram != NULL) &&
+      (EspNvram->Flush != NULL))
+  {
+    (VOID)EspNvram->Flush (EspNvram, &Wrote);
+  }
+}
+
 EFI_HANDLE
 EFIAPI
 DeviceBootManagerBeforeConsole (
@@ -980,8 +1073,71 @@ DeviceBootManagerBeforeConsole (
   BDS_CONSOLE_CONNECT_ENTRY  **PlatformConsoles
   )
 {
-  if (!PcdGetBool (PcdAppleConnectUsbKeyboardConsole)) {
+  EFI_TIME            RtcNow;
+  AURORA_BIOS_CONFIG  BiosCfg;
+  BOOLEAN             HaveBiosCfg;
+  AURORA_KBL_CONTEXT  KblCtx;
+
+  AuroraLoadPersistentNvramFromEsp ();
+  HaveBiosCfg = AuroraLoadBiosConfig (&BiosCfg);
+  if (HaveBiosCfg) {
+    SetDebugPrintErrorLevel (AuroraBiosDebugLevelToMask (BiosCfg.SerialDebugLevel));
+    (VOID)PcdSetBoolS (PcdPcieResizableBarSupport, BiosCfg.PcieResizableBar != 0u);
+    (VOID)AuroraKblHwInit (&KblCtx, AuroraBiosKblLevelToPwm (BiosCfg.KbdBacklightLevel));
+    DEBUG ((
+      DEBUG_INIT,
+      "%a: AuroraBios v%u policy applied (ReBAR=%u TbtIommu=%u Dbg=%u)\n",
+      __FUNCTION__,
+      BiosCfg.Version,
+      BiosCfg.PcieResizableBar,
+      BiosCfg.TbtIommuMode,
+      BiosCfg.SerialDebugLevel
+      ));
+  } else {
+    (VOID)PcdSetBoolS (PcdPcieResizableBarSupport, TRUE);
+  }
+
+  if ((gRT != NULL) && !EFI_ERROR (gRT->GetTime (&RtcNow, NULL))) {
+    DEBUG ((
+      DEBUG_INIT,
+      "%a: RTC %04u-%02u-%02u %02u:%02u:%02u.%03u (tz=%d dl=%u)\n",
+      __FUNCTION__,
+      RtcNow.Year,
+      RtcNow.Month,
+      RtcNow.Day,
+      RtcNow.Hour,
+      RtcNow.Minute,
+      RtcNow.Second,
+      RtcNow.Nanosecond / 1000000u,
+      (INTN)RtcNow.TimeZone,
+      (UINTN)RtcNow.Daylight
+      ));
+  }
+
+  if (HaveBiosCfg) {
+    if (BiosCfg.UsbHidAutoConnect == 0u) {
+      RemoveUsbKeyboardFromConIn ();
+    } else if (FixedPcdGet32 (PcdAppleSocIdentifier) != 0x8152u) {
+      AuroraConnectUsbHostControllers ();
+    }
+  } else if (!PcdGetBool (PcdAppleConnectUsbKeyboardConsole)) {
     RemoveUsbKeyboardFromConIn ();
+  }
+
+  AddAppleMtpKeyboardToConIn ();
+
+  // Bootstrap built-in MTP trackpad for UEFI SimplePointer once NVMe partitions
+  // are connected (skipped when FastBoot=1 to minimize boot latency; AuroraBios
+  // still activates trackpad on demand if entered).
+  if (!HaveBiosCfg || (BiosCfg.FastBoot == 0u)) {
+    APPLE_MTP_CONSOLE_CONTROL_PROTOCOL  *MtpCtl = NULL;
+    if (!EFI_ERROR (gBS->LocateProtocol (&gAppleMtpConsoleControlProtocolGuid, NULL, (VOID **)&MtpCtl)) &&
+        (MtpCtl != NULL) &&
+        (MtpCtl->Revision >= 0x00010001u) &&
+        (MtpCtl->BootstrapTrackpad != NULL))
+    {
+      (VOID)MtpCtl->BootstrapTrackpad (MtpCtl);
+    }
   }
 
   MsBootOptionsLibRegisterDefaultBootOptions ();
@@ -1001,26 +1157,39 @@ DeviceBootManagerAfterConsole (
   VOID
   )
 {
-  EFI_BOOT_MODE    BootMode;
-  TPM_PP_PROTOCOL  *TpmPp = NULL;
-  EFI_STATUS       Status;
+  EFI_BOOT_MODE       BootMode;
+  TPM_PP_PROTOCOL     *TpmPp = NULL;
+  EFI_STATUS          Status;
+  AURORA_BIOS_CONFIG  BiosCfg;
+  BOOLEAN             HaveBiosCfg;
+  BOOLEAN             ShowSplash = TRUE;
+  BOOLEAN             FastBoot   = FALSE;
+
+  HaveBiosCfg = AuroraLoadBiosConfig (&BiosCfg);
+  if (HaveBiosCfg) {
+    ShowSplash = (BiosCfg.BootSplashLogo != 0u);
+    FastBoot   = (BiosCfg.FastBoot != 0u);
+  }
 
   //
-  // Attempt 33 diagnostic. Runs after gPlatformConsoles has been merged into the
-  // console variables (BdsPlatform.c:237-256) and after BdsEntry has connected
-  // ConOut/ErrOut, so what it prints is the state that actually decided whether
-  // the VUART became a console.
+  // Attempt 33 diagnostic. Skip redundant console variable walks when FastBoot=1.
   //
-  DumpConsoleVariable (ConIn, L"ConIn");
-  DumpConsoleVariable (ConOut, L"ConOut");
+  if (!FastBoot) {
+    DumpConsoleVariable (ConIn, L"ConIn");
+    DumpConsoleVariable (ConOut, L"ConOut");
+  }
 
   MsPreBootChecks ();
 
   PlatformPowerLevelCheck ();
 
-  Status = DisplayBootGraphic (BG_SYSTEM_LOGO);
-  if (EFI_ERROR (Status) != FALSE) {
-    DEBUG ((DEBUG_ERROR, "%a Unabled to set graphics - %r\n", __FUNCTION__, Status));
+  if (ShowSplash) {
+    Status = DisplayBootGraphic (BG_SYSTEM_LOGO);
+    if (EFI_ERROR (Status) != FALSE) {
+      DEBUG ((DEBUG_ERROR, "%a Unabled to set graphics - %r\n", __FUNCTION__, Status));
+    }
+  } else if (gST->ConOut != NULL) {
+    gST->ConOut->ClearScreen (gST->ConOut);
   }
 
   ConsoleMsgLibDisplaySystemInfoOnConsole ();
@@ -1058,6 +1227,8 @@ RebootToFrontPage (
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "Unable to set OsIndications\n"));
   }
+
+  AuroraFlushPersistentNvramToEsp ();
 
   DEBUG ((DEBUG_INFO, "%a Resetting system.\n", __FUNCTION__));
   gRT->ResetSystem (EfiResetWarm, EFI_SUCCESS, 0, NULL);
@@ -1125,6 +1296,16 @@ DeviceBootManagerProcessBootCompletion (
 
   SetRebootReason (BootOption->Status);
   Status = SetGraphicsConsoleMode (GCM_NATIVE_RES);
+  if ((Status == EFI_UNSUPPORTED) && (gST->ConOut != NULL) && (gST->ConOut->Mode != NULL) &&
+      (gST->ConOut->Mode->MaxMode > 0))
+  {
+    UINTN  TargetMode = (UINTN)(gST->ConOut->Mode->MaxMode - 1);
+    if ((UINTN)gST->ConOut->Mode->Mode == TargetMode) {
+      Status = EFI_SUCCESS;
+    } else {
+      Status = gST->ConOut->SetMode (gST->ConOut, TargetMode);
+    }
+  }
   if (EFI_ERROR (Status) != FALSE) {
     DEBUG ((DEBUG_ERROR, "%a Unabled to set console mode - %r\n", __FUNCTION__, Status));
   }
@@ -1328,7 +1509,7 @@ AuroraLoadNvramBiosConfig (
                          &Sz,
                          &Tmp
                          )) &&
-      Sz == sizeof (Tmp) &&
+      ((Sz == sizeof (Tmp)) || AuroraBiosConfigMigrateV8InPlace (&Tmp, Sz, AuroraBdsCrc32)) &&
       Tmp.Magic == AURORA_BIOS_CONFIG_MAGIC &&
       Tmp.Version == AURORA_BIOS_CONFIG_VERSION &&
       Tmp.Crc32 == AuroraBdsCrc32 (&Tmp, OFFSET_OF (AURORA_BIOS_CONFIG, Crc32))) {
@@ -1336,6 +1517,42 @@ AuroraLoadNvramBiosConfig (
     return TRUE;
   }
   return FALSE;
+}
+
+STATIC
+VOID
+AuroraConnectUsbHostControllers (
+  VOID
+  )
+{
+  EFI_HANDLE           *Handles = NULL;
+  UINTN                Count    = 0;
+  UINTN                I;
+  EFI_PCI_IO_PROTOCOL  *PciIo;
+  UINT8                ClassCode[3];
+
+  if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiPciIoProtocolGuid, NULL, &Count, &Handles)) &&
+      (Handles != NULL))
+  {
+    for (I = 0; I < Count; I++) {
+      if (EFI_ERROR (gBS->HandleProtocol (Handles[I], &gEfiPciIoProtocolGuid, (VOID **)&PciIo)) ||
+          (PciIo == NULL))
+      {
+        continue;
+      }
+
+      if (EFI_ERROR (PciIo->Pci.Read (PciIo, EfiPciIoWidthUint8, PCI_CLASSCODE_OFFSET, sizeof (ClassCode), ClassCode))) {
+        continue;
+      }
+
+      // Connect USB host controllers (Base=0x0C Serial Bus, Sub=0x03 USB, PI=0x30 xHCI / 0x20 EHCI / 0x10 OHCI / 0x00 UHCI).
+      if ((ClassCode[2] == PCI_CLASS_SERIAL) && (ClassCode[1] == PCI_CLASS_SERIAL_USB)) {
+        gBS->ConnectController (Handles[I], NULL, NULL, TRUE);
+      }
+    }
+
+    FreePool (Handles);
+  }
 }
 
 STATIC
@@ -1387,7 +1604,7 @@ AuroraScanSimpleFsForBiosConfig (
     if (!EFI_ERROR (Root->Open (Root, &File, AURORA_BIOS_CONFIG_ESP_PATH, EFI_FILE_MODE_READ, 0)) && File != NULL) {
       ZeroMem (&Tmp, sizeof (Tmp));
       if (!EFI_ERROR (File->Read (File, &Sz, &Tmp)) &&
-          Sz == sizeof (Tmp) &&
+          ((Sz == sizeof (Tmp)) || AuroraBiosConfigMigrateV8InPlace (&Tmp, Sz, AuroraBdsCrc32)) &&
           Tmp.Magic == AURORA_BIOS_CONFIG_MAGIC &&
           Tmp.Version == AURORA_BIOS_CONFIG_VERSION &&
           Tmp.Crc32 == AuroraBdsCrc32 (&Tmp, OFFSET_OF (AURORA_BIOS_CONFIG, Crc32))) {
@@ -1436,6 +1653,12 @@ AuroraLoadBiosConfig (
   UINTN               VarSize = sizeof (Tmp);
   EFI_STATUS          Status;
 
+  // Unify precedence with AuroraBios.c and AuroraCsmUefiHost.c: ESP bios.cfg
+  // first, then UEFI NVRAM variable.
+  if (AuroraLoadEspBiosConfig (Cfg)) {
+    return TRUE;
+  }
+
   ZeroMem (&Tmp, sizeof (Tmp));
   Status = gRT->GetVariable (
                   AURORA_BIOS_CONFIG_VAR_NAME,
@@ -1445,7 +1668,7 @@ AuroraLoadBiosConfig (
                   &Tmp
                   );
   if (!EFI_ERROR (Status) &&
-      VarSize == sizeof (Tmp) &&
+      ((VarSize == sizeof (Tmp)) || AuroraBiosConfigMigrateV8InPlace (&Tmp, VarSize, AuroraBdsCrc32)) &&
       Tmp.Magic == AURORA_BIOS_CONFIG_MAGIC &&
       Tmp.Version == AURORA_BIOS_CONFIG_VERSION &&
       Tmp.Crc32 == AuroraBdsCrc32 (&Tmp, OFFSET_OF (AURORA_BIOS_CONFIG, Crc32))) {
@@ -1453,7 +1676,7 @@ AuroraLoadBiosConfig (
     return TRUE;
   }
 
-  return AuroraLoadEspBiosConfig (Cfg);
+  return FALSE;
 }
 
 STATIC
@@ -1729,6 +1952,555 @@ AuroraApplyVirtualizationPolicy (
   AuroraSyncAcpiCsrt (!Nv2Armed);
 }
 
+#define AURORA_G17_PLACEHOLDER(n)  (0xA170000000000000ULL | ((UINT64)(n) << 36))
+#define AURORA_G17_DRAM_BASE       0x10000000000ULL
+#define AURORA_G17_PHYS_LIMIT      (1ULL << 42)
+#define AURORA_G17_SGX_COUNT       6u
+
+STATIC
+BOOLEAN
+AuroraExtractG17SgxRegions (
+  IN  CONST UINT8  *Table,
+  IN  UINTN        Length,
+  OUT UINT64       Bases[AURORA_G17_SGX_COUNT],
+  OUT UINT64       Lengths[AURORA_G17_SGX_COUNT]
+  )
+{
+  UINTN   Off;
+  UINT32  DescIdx = 0;
+
+  if ((Table == NULL) || (Length < 36u)) {
+    return FALSE;
+  }
+
+  for (Off = 36u; Off + 46u <= Length; ) {
+    if ((Table[Off] == 0x8Au) && (Table[Off + 1u] == 0x2Bu) &&
+        (Table[Off + 2u] == 0x00u) && (Table[Off + 3u] == 0x00u))
+    {
+      UINT64  MinVal;
+      UINT64  LenVal;
+
+      CopyMem (&MinVal, Table + Off + 14u, sizeof (MinVal));
+      CopyMem (&LenVal, Table + Off + 38u, sizeof (LenVal));
+      if ((DescIdx >= 3u) && (DescIdx < 3u + AURORA_G17_SGX_COUNT)) {
+        if ((LenVal == 0ULL) || ((MinVal & 0xFFF0000000000000ULL) == 0xA170000000000000ULL)) {
+          return FALSE;
+        }
+        Bases[DescIdx - 3u]   = MinVal;
+        Lengths[DescIdx - 3u] = LenVal;
+      }
+      DescIdx++;
+      Off += 46u;
+    } else {
+      Off++;
+    }
+  }
+
+  return (DescIdx >= (3u + AURORA_G17_SGX_COUNT));
+}
+
+STATIC
+BOOLEAN
+AuroraPatchG17QwordPlaceholder (
+  IN OUT UINT8   *Table,
+  IN     UINTN   Length,
+  IN     UINT64  Placeholder,
+  IN     UINT64  Base,
+  IN     UINT64  Size
+  )
+{
+  UINTN   Off;
+  UINT32  Hits = 0;
+  UINT64  MaxVal;
+
+  if ((Table == NULL) || (Length < 36u) || (Size == 0ULL)) {
+    return FALSE;
+  }
+
+  MaxVal = Base + Size - 1ULL;
+  for (Off = 36u; Off + 46u <= Length; ) {
+    if ((Table[Off] == 0x8Au) && (Table[Off + 1u] == 0x2Bu) &&
+        (Table[Off + 2u] == 0x00u) && (Table[Off + 3u] == 0x00u))
+    {
+      UINT64  MinVal;
+      CopyMem (&MinVal, Table + Off + 14u, sizeof (MinVal));
+      if (MinVal == Placeholder) {
+        CopyMem (Table + Off + 14u, &Base, sizeof (Base));
+        CopyMem (Table + Off + 22u, &MaxVal, sizeof (MaxVal));
+        CopyMem (Table + Off + 38u, &Size, sizeof (Size));
+        Hits++;
+      }
+      Off += 46u;
+    } else {
+      Off++;
+    }
+  }
+
+  return (Hits == 1u);
+}
+
+STATIC
+BOOLEAN
+AuroraLoadDeviceAcpiTableByOemId (
+  IN  CONST CHAR8  OemId[8],
+  OUT VOID         **OutBuf,
+  OUT UINTN        *OutLen
+  )
+{
+  CONST EFI_GUID  *AcpiFileGuid;
+  EFI_HANDLE      *FvHandles = NULL;
+  UINTN           FvCount    = 0;
+  UINTN           I;
+
+  *OutBuf = NULL;
+  *OutLen = 0;
+  AcpiFileGuid = (CONST EFI_GUID *)PcdGetPtr (PcdDeviceAcpiTableStorageFile);
+  if (AcpiFileGuid == NULL) {
+    return FALSE;
+  }
+
+  if (EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiFirmwareVolume2ProtocolGuid, NULL, &FvCount, &FvHandles)) ||
+      (FvHandles == NULL))
+  {
+    return FALSE;
+  }
+
+  for (I = 0; I < FvCount; I++) {
+    EFI_FIRMWARE_VOLUME2_PROTOCOL  *Fv = NULL;
+    UINTN                          Instance;
+
+    if (EFI_ERROR (gBS->HandleProtocol (FvHandles[I], &gEfiFirmwareVolume2ProtocolGuid, (VOID **)&Fv)) || (Fv == NULL)) {
+      continue;
+    }
+
+    for (Instance = 0; ; Instance++) {
+      VOID        *Buffer = NULL;
+      UINTN       Size    = 0;
+      UINT32      Auth    = 0;
+      EFI_STATUS  St;
+
+      St = Fv->ReadSection (Fv, AcpiFileGuid, EFI_SECTION_RAW, Instance, &Buffer, &Size, &Auth);
+      if (EFI_ERROR (St)) {
+        break;
+      }
+
+      if ((Buffer != NULL) && (Size >= sizeof (EFI_ACPI_DESCRIPTION_HEADER))) {
+        EFI_ACPI_DESCRIPTION_HEADER  *Hdr = (EFI_ACPI_DESCRIPTION_HEADER *)Buffer;
+        if ((Hdr->Signature == EFI_ACPI_6_3_SECONDARY_SYSTEM_DESCRIPTION_TABLE_SIGNATURE) &&
+            (CompareMem (&Hdr->OemTableId, OemId, 8) == 0) &&
+            (Hdr->Length <= Size))
+        {
+          *OutBuf = Buffer;
+          *OutLen = Hdr->Length;
+          FreePool (FvHandles);
+          return TRUE;
+        }
+      }
+
+      if (Buffer != NULL) {
+        FreePool (Buffer);
+      }
+    }
+  }
+
+  FreePool (FvHandles);
+  return FALSE;
+}
+
+STATIC
+BOOLEAN
+AuroraAllocateJ813GpuPool (
+  IN  CONST UINT64  SgxBases[AURORA_G17_SGX_COUNT],
+  IN  CONST UINT64  SgxLengths[AURORA_G17_SGX_COUNT],
+  OUT UINT64        *OutPoolBase
+  )
+{
+  UINTN                  MapSize = 0;
+  UINTN                  MapKey  = 0;
+  UINTN                  DescSize = 0;
+  UINT32                 DescVer  = 0;
+  EFI_MEMORY_DESCRIPTOR  *Map     = NULL;
+  EFI_STATUS             Status;
+  UINTN                  Off;
+  UINT64                 BestBase = 0;
+
+  if (mDynamicJ813GpuPoolBase != 0ULL) {
+    *OutPoolBase = mDynamicJ813GpuPoolBase;
+    return TRUE;
+  }
+
+  Status = gBS->GetMemoryMap (&MapSize, NULL, &MapKey, &DescSize, &DescVer);
+  if ((Status != EFI_BUFFER_TOO_SMALL) || (DescSize == 0)) {
+    return FALSE;
+  }
+
+  MapSize += DescSize * 4;
+  Map = AllocatePool (MapSize);
+  if (Map == NULL) {
+    return FALSE;
+  }
+
+  Status = gBS->GetMemoryMap (&MapSize, Map, &MapKey, &DescSize, &DescVer);
+  if (EFI_ERROR (Status)) {
+    FreePool (Map);
+    return FALSE;
+  }
+
+  for (Off = 0; Off + DescSize <= MapSize; Off += DescSize) {
+    EFI_MEMORY_DESCRIPTOR  *Desc = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)Map + Off);
+    UINT64                 Start;
+    UINT64                 End;
+    UINT64                 Cand;
+    UINT32                 S;
+    BOOLEAN                Overlap;
+
+    if (Desc->Type != EfiConventionalMemory) {
+      continue;
+    }
+
+    Start = Desc->PhysicalStart;
+    End   = Start + (Desc->NumberOfPages << EFI_PAGE_SHIFT);
+    if (End > AURORA_G17_PHYS_LIMIT) {
+      End = AURORA_G17_PHYS_LIMIT;
+    }
+    if ((Start < AURORA_G17_DRAM_BASE) && (End > AURORA_G17_DRAM_BASE)) {
+      Start = AURORA_G17_DRAM_BASE;
+    }
+    if ((End <= Start) || ((End - Start) < AURA_J813_GPU_POOL_SIZE)) {
+      continue;
+    }
+
+    Cand = (End - AURA_J813_GPU_POOL_SIZE) & ~((UINT64)AURA_J813_GPU_POOL_ALIGNMENT - 1ULL);
+    if ((Cand < Start) || (Cand < AURORA_G17_DRAM_BASE)) {
+      continue;
+    }
+
+    Overlap = FALSE;
+    for (S = 0; S < AURORA_G17_SGX_COUNT; S++) {
+      if ((Cand < SgxBases[S] + SgxLengths[S]) && (SgxBases[S] < Cand + AURA_J813_GPU_POOL_SIZE)) {
+        Overlap = TRUE;
+        break;
+      }
+    }
+    if (!Overlap && (Cand > BestBase)) {
+      BestBase = Cand;
+    }
+  }
+
+  FreePool (Map);
+
+  if (BestBase == 0ULL) {
+    return FALSE;
+  }
+
+  {
+    EFI_PHYSICAL_ADDRESS  AllocAddr = BestBase;
+    Status = gBS->AllocatePages (
+                    AllocateAddress,
+                    EfiReservedMemoryType,
+                    EFI_SIZE_TO_PAGES (AURA_J813_GPU_POOL_SIZE),
+                    &AllocAddr
+                    );
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_ERROR, "[Bds] AuroraBios GPU Local Pool dynamic alloc at 0x%lx failed: %r\n", BestBase, Status));
+      return FALSE;
+    }
+    mDynamicJ813GpuPoolBase = AllocAddr;
+    *OutPoolBase            = AllocAddr;
+    return TRUE;
+  }
+}
+
+STATIC
+VOID
+AuroraSyncJ813GpuAndDisplayAcpi (
+  IN CONST AURORA_BIOS_CONFIG  *Cfg,
+  IN EFI_ACPI_TABLE_PROTOCOL   *AcpiTable,
+  IN EFI_ACPI_SDT_PROTOCOL     *AcpiSdt
+  )
+{
+  EFI_ACPI_SDT_HEADER     *TableHdr = NULL;
+  EFI_ACPI_TABLE_VERSION  Version;
+  UINTN                   TableKey  = 0;
+  UINTN                   Index;
+  CHAR8                   CurrentOemId[8];
+  BOOLEAN                 Found = FALSE;
+  UINT64                  SgxBases[AURORA_G17_SGX_COUNT];
+  UINT64                  SgxLengths[AURORA_G17_SGX_COUNT];
+  CONST CHAR8             *TargetOemId;
+  VOID                    *NewTable = NULL;
+  UINTN                   NewLen    = 0;
+  UINT64                  PoolBase  = 0;
+  UINT32                  S;
+  UINTN                   NewKey    = 0;
+  EFI_STATUS              Status;
+
+  if (FixedPcdGet32 (PcdAppleSocIdentifier) != 0x8142u) {
+    return;
+  }
+
+  for (Index = 0; ; Index++) {
+    TableHdr = NULL;
+    TableKey = 0;
+    if (EFI_ERROR (AcpiSdt->GetAcpiTable (Index, &TableHdr, &Version, &TableKey))) {
+      break;
+    }
+    if ((TableHdr != NULL) &&
+        (TableHdr->Signature == EFI_ACPI_6_3_SECONDARY_SYSTEM_DESCRIPTION_TABLE_SIGNATURE) &&
+        ((CompareMem (TableHdr->OemTableId, "AURA817F", 8) == 0) ||
+         (CompareMem (TableHdr->OemTableId, "AURA817P", 8) == 0) ||
+         (CompareMem (TableHdr->OemTableId, "AURA817G", 8) == 0)))
+    {
+      CopyMem (CurrentOemId, TableHdr->OemTableId, 8);
+      Found = TRUE;
+      break;
+    }
+  }
+
+  if (!Found) {
+    return;
+  }
+
+  if (Cfg->DirectScanout == 0u) {
+    TargetOemId = "AURA817G";
+  } else if (Cfg->GpuLocalPoolEnable != 0u) {
+    TargetOemId = "AURA817P";
+  } else {
+    TargetOemId = "AURA817F";
+  }
+
+  if (CompareMem (CurrentOemId, TargetOemId, 8) == 0) {
+    return;
+  }
+
+  if (!AuroraExtractG17SgxRegions ((CONST UINT8 *)TableHdr, TableHdr->Length, SgxBases, SgxLengths)) {
+    DEBUG ((DEBUG_ERROR, "[Bds] AuroraBios GPU/Display sync: could not extract 6 SGX descriptors\n"));
+    return;
+  }
+
+  if (CompareMem (TargetOemId, "AURA817P", 8) == 0) {
+    if (!AuroraAllocateJ813GpuPool (SgxBases, SgxLengths, &PoolBase)) {
+      DEBUG ((DEBUG_ERROR, "[Bds] AuroraBios GPU Local Pool=Enabled: dynamic 1 GiB reservation unavailable; keeping %.8a\n", CurrentOemId));
+      return;
+    }
+  }
+
+  if (!AuroraLoadDeviceAcpiTableByOemId (TargetOemId, &NewTable, &NewLen)) {
+    DEBUG ((DEBUG_ERROR, "[Bds] AuroraBios GPU/Display sync: FV template %.8a not found\n", TargetOemId));
+    return;
+  }
+
+  for (S = 0; S < AURORA_G17_SGX_COUNT; S++) {
+    if (!AuroraPatchG17QwordPlaceholder ((UINT8 *)NewTable, NewLen, AURORA_G17_PLACEHOLDER (S), SgxBases[S], SgxLengths[S])) {
+      DEBUG ((DEBUG_ERROR, "[Bds] AuroraBios GPU/Display sync: SGX placeholder %u missing in %.8a\n", S, TargetOemId));
+      FreePool (NewTable);
+      return;
+    }
+  }
+
+  if (CompareMem (TargetOemId, "AURA817P", 8) == 0) {
+    if (!AuroraPatchG17QwordPlaceholder ((UINT8 *)NewTable, NewLen, AURORA_G17_PLACEHOLDER (AURORA_G17_SGX_COUNT), PoolBase, AURA_J813_GPU_POOL_SIZE)) {
+      DEBUG ((DEBUG_ERROR, "[Bds] AuroraBios GPU/Display sync: pool placeholder missing in AURA817P\n"));
+      FreePool (NewTable);
+      return;
+    }
+  }
+
+  Status = AcpiTable->UninstallAcpiTable (AcpiTable, TableKey);
+  if (!EFI_ERROR (Status)) {
+    Status = AcpiTable->InstallAcpiTable (AcpiTable, NewTable, NewLen, &NewKey);
+  }
+  FreePool (NewTable);
+
+  DEBUG ((
+    DEBUG_ERROR,
+    "[Bds] AuroraBios GPU/Display policy: swapped %.8a -> %.8a (DirectScanout=%u GpuPool=%u pool=0x%lx, %r)\n",
+    CurrentOemId,
+    TargetOemId,
+    Cfg->DirectScanout,
+    Cfg->GpuLocalPoolEnable,
+    PoolBase,
+    Status
+    ));
+}
+
+STATIC
+VOID
+AuroraApplyPerformanceProfileAcpi (
+  IN UINT8                    Profile,
+  IN EFI_ACPI_TABLE_PROTOCOL  *AcpiTable,
+  IN EFI_ACPI_SDT_PROTOCOL    *AcpiSdt
+  )
+{
+  EFI_ACPI_SDT_HEADER     *TableHdr = NULL;
+  EFI_ACPI_TABLE_VERSION  Version;
+  UINTN                   TableKey  = 0;
+  UINTN                   Index;
+  UINT16                  TargetPsv;
+  UINT16                  TargetEMhz;
+  UINT16                  TargetPMhz;
+
+  if (Profile == AURORA_PROFILE_PERFORMANCE) {
+    TargetPsv  = 3682u;  // 95 C
+    TargetEMhz = 2940u;
+    TargetPMhz = 4788u;
+  } else if (Profile == AURORA_PROFILE_QUIET) {
+    TargetPsv  = 3482u;  // 75 C
+    TargetEMhz = 1968u;
+    TargetPMhz = 2800u;
+  } else {
+    TargetPsv  = 3582u;  // 85 C (Balanced)
+    TargetEMhz = 2940u;
+    TargetPMhz = 4000u;
+  }
+
+  for (Index = 0; ;) {
+    UINT8    *Copy;
+    UINTN    Off;
+    UINT32   OrigLen;
+    CHAR8    OrigOemId[8];
+    UINT32   PsvPatched  = 0;
+    UINT32   CppcPatched = 0;
+    BOOLEAN  IsDsdt;
+    BOOLEAN  IsSens;
+    BOOLEAN  Reinstalled = FALSE;
+
+    TableHdr = NULL;
+    TableKey = 0;
+    if (EFI_ERROR (AcpiSdt->GetAcpiTable (Index, &TableHdr, &Version, &TableKey))) {
+      break;
+    }
+    if ((TableHdr == NULL) || (TableHdr->Length < 44u)) {
+      Index++;
+      continue;
+    }
+
+    IsDsdt = (TableHdr->Signature == EFI_ACPI_6_3_DIFFERENTIATED_SYSTEM_DESCRIPTION_TABLE_SIGNATURE);
+    IsSens = ((TableHdr->Signature == EFI_ACPI_6_3_SECONDARY_SYSTEM_DESCRIPTION_TABLE_SIGNATURE) &&
+              (CompareMem (TableHdr->OemTableId, "J813SENS", 8) == 0));
+    if (!IsDsdt && !IsSens) {
+      Index++;
+      continue;
+    }
+
+    OrigLen = TableHdr->Length;
+    CopyMem (OrigOemId, TableHdr->OemTableId, sizeof (OrigOemId));
+
+    Copy = AllocateCopyPool (OrigLen, TableHdr);
+    if (Copy == NULL) {
+      Index++;
+      continue;
+    }
+
+    for (Off = 36u; Off + 8u <= OrigLen; Off++) {
+      if ((Copy[Off] == 0x08u) &&
+          (Copy[Off + 1u] == '_') && (Copy[Off + 2u] == 'P') &&
+          (Copy[Off + 3u] == 'S') && (Copy[Off + 4u] == 'V') &&
+          (Copy[Off + 5u] == 0x0Bu))
+      {
+        UINT16  Cur = (UINT16)((UINT16)Copy[Off + 6u] | ((UINT16)Copy[Off + 7u] << 8));
+        if ((Cur >= 3300u) && (Cur <= 3800u) && (Cur != TargetPsv)) {
+          Copy[Off + 6u] = (UINT8)(TargetPsv & 0xFFu);
+          Copy[Off + 7u] = (UINT8)((TargetPsv >> 8) & 0xFFu);
+          PsvPatched++;
+        }
+      }
+    }
+
+    if (IsDsdt && (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x8152u)) {
+      for (Off = 36u; Off + 20u <= OrigLen; Off++) {
+        if ((Copy[Off] == '_') && (Copy[Off + 1u] == 'C') &&
+            (Copy[Off + 2u] == 'P') && (Copy[Off + 3u] == 'C'))
+        {
+          UINTN  ScanEnd = MIN ((UINTN)OrigLen - 10u, Off + 16u);
+          UINTN  K;
+          for (K = Off + 4u; K < ScanEnd; K++) {
+            if ((Copy[K] == 0x0Au) && (Copy[K + 1u] == 0x17u) &&
+                (Copy[K + 2u] == 0x0Au) && (Copy[K + 3u] == 0x03u) &&
+                (Copy[K + 4u] == 0x0Bu) && (Copy[K + 7u] == 0x0Bu))
+            {
+              UINT16  Highest = (UINT16)((UINT16)Copy[K + 5u] | ((UINT16)Copy[K + 6u] << 8));
+              UINT16  NewMax  = (Highest <= 3200u) ? TargetEMhz : TargetPMhz;
+              if (Highest != NewMax) {
+                Copy[K + 5u] = (UINT8)(NewMax & 0xFFu);
+                Copy[K + 6u] = (UINT8)((NewMax >> 8) & 0xFFu);
+                Copy[K + 8u] = (UINT8)(NewMax & 0xFFu);
+                Copy[K + 9u] = (UINT8)((NewMax >> 8) & 0xFFu);
+                CppcPatched++;
+              }
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    if ((PsvPatched > 0u) || (CppcPatched > 0u)) {
+      UINTN       NewKey = 0;
+      EFI_STATUS  St     = AcpiTable->UninstallAcpiTable (AcpiTable, TableKey);
+      if (!EFI_ERROR (St)) {
+        Reinstalled = TRUE;
+        St          = AcpiTable->InstallAcpiTable (AcpiTable, Copy, OrigLen, &NewKey);
+      }
+      DEBUG ((
+        DEBUG_ERROR,
+        "[Bds] AuroraBios PerformanceProfile=%u -> patched _PSV=%u (%u zones) _CPC (%u cores) in %.8a (%r)\n",
+        Profile,
+        TargetPsv,
+        PsvPatched,
+        CppcPatched,
+        OrigOemId,
+        St
+        ));
+    }
+
+    FreePool (Copy);
+    if (!Reinstalled) {
+      Index++;
+    }
+  }
+}
+
+STATIC
+VOID
+AuroraApplyHardwareAndAcpiPolicies (
+  VOID
+  )
+{
+  AURORA_BIOS_CONFIG       Cfg;
+  EFI_ACPI_TABLE_PROTOCOL  *AcpiTable = NULL;
+  EFI_ACPI_SDT_PROTOCOL    *AcpiSdt   = NULL;
+
+  if (!AuroraLoadBiosConfig (&Cfg)) {
+    return;
+  }
+
+  if (EFI_ERROR (gBS->LocateProtocol (&gEfiAcpiTableProtocolGuid, NULL, (VOID **)&AcpiTable)) ||
+      (AcpiTable == NULL))
+  {
+    return;
+  }
+
+  if (EFI_ERROR (gBS->LocateProtocol (&gEfiAcpiSdtProtocolGuid, NULL, (VOID **)&AcpiSdt)) ||
+      (AcpiSdt == NULL))
+  {
+    return;
+  }
+
+  AuroraSyncJ813GpuAndDisplayAcpi (&Cfg, AcpiTable, AcpiSdt);
+  AuroraApplyPerformanceProfileAcpi (Cfg.PerformanceProfile, AcpiTable, AcpiSdt);
+  (VOID)PcdSetBoolS (PcdPcieResizableBarSupport, Cfg.PcieResizableBar != 0u);
+  {
+    AURORA_USB4_POLICY_PROTOCOL  *Usb4Policy = NULL;
+    if (!EFI_ERROR (gBS->LocateProtocol (&gAuroraUsb4PolicyProtocolGuid, NULL, (VOID **)&Usb4Policy)) &&
+        (Usb4Policy != NULL) &&
+        (Usb4Policy->UpdatePolicy != NULL))
+    {
+      (VOID)Usb4Policy->UpdatePolicy (Usb4Policy, Cfg.TbtIommuMode, Cfg.PcieResizableBar);
+    }
+  }
+}
+
 // Compact 5x7 ASCII font (0x20..0x7E) for the platform-agnostic GOP bottom-left boot prompt.
 // Drawn directly via Gop->Blt so it never triggers GraphicsConsoleDxe's centered 80x25 box
 // and stays anchored cleanly to the bottom-left corner on every Mac panel (notch-safe, HiDPI-aware).
@@ -1843,6 +2615,7 @@ STATIC
 VOID
 AuroraDrawBootCornerBanner (
   IN  BOOLEAN                  CsmEnabled,
+  IN  UINT8                    UiTheme,
   OUT AURORA_BOOT_BANNER_RECT  *OutRect
   )
 {
@@ -1917,14 +2690,33 @@ AuroraDrawBootCornerBanner (
     for (Px = 0; Px < Bw; Px++) {
       EFI_GRAPHICS_OUTPUT_BLT_PIXEL  *P = &Buf[Py * Bw + Px];
       if (Px < AccentW) {
-        // Aurora molten-orange left accent bar (#F26522)
-        P->Red = 0xF2; P->Green = 0x65; P->Blue = 0x22;
+        if (UiTheme == AURORA_THEME_ORANGE) {
+          // Classic Orange left accent bar (#F26522)
+          P->Red = 0xF2; P->Green = 0x65; P->Blue = 0x22;
+        } else {
+          // Aurora logo vertical sunrise-gold (#F5AF72) -> cobalt sapphire (#4764D1) accent bar
+          UINTN  T = (Bh > 1u) ? ((Py * 255u) / (Bh - 1u)) : 0u;
+          UINTN  Inv = 255u - T;
+          P->Red   = (UINT8)((0xF5u * Inv + 0x47u * T) / 255u);
+          P->Green = (UINT8)((0xAFu * Inv + 0x64u * T) / 255u);
+          P->Blue  = (UINT8)((0x72u * Inv + 0xD1u * T) / 255u);
+        }
       } else if (Py == 0 || Py + 1 == Bh || Px + 1 == Bw) {
-        // Subtle metallic hairline border (#38383E)
-        P->Red = 0x38; P->Green = 0x38; P->Blue = 0x3E;
+        if (UiTheme == AURORA_THEME_ORANGE) {
+          // Subtle metallic hairline border (#38383E)
+          P->Red = 0x38; P->Green = 0x38; P->Blue = 0x3E;
+        } else {
+          // Sapphire metallic hairline border (#2B4070)
+          P->Red = 0x2B; P->Green = 0x40; P->Blue = 0x70;
+        }
       } else {
-        // Obsidian card fill (#121216)
-        P->Red = 0x12; P->Green = 0x12; P->Blue = 0x16;
+        if (UiTheme == AURORA_THEME_ORANGE) {
+          // Obsidian card fill (#121216)
+          P->Red = 0x12; P->Green = 0x12; P->Blue = 0x16;
+        } else {
+          // Midnight obsidian-sapphire fill (#090F1E)
+          P->Red = 0x09; P->Green = 0x0F; P->Blue = 0x1E;
+        }
       }
     }
   }
@@ -2130,7 +2922,7 @@ AuroraDrawCsmPostScreen (
 
   Buf = AllocatePool (GopW * GopH * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
   if (Buf == NULL) {
-    AuroraDrawBootCornerBanner (TRUE, OutRect);
+    AuroraDrawBootCornerBanner (TRUE, (Cfg != NULL) ? Cfg->UiTheme : AURORA_THEME_AURORA, OutRect);
     return;
   }
 
@@ -2221,33 +3013,58 @@ AuroraCheckBiosBootRequest (
       mAuroraCsmRequested = TRUE;
       return FALSE;
     }
-    if (Cfg.BootTimeoutSec > 0 && Cfg.BootTimeoutSec <= 10) {
+    if (Cfg.DefaultBootTarget == AURORA_BOOT_TARGET_SHELL) {
+      DEBUG ((DEBUG_ERROR, "[Bds] Aurora UEFI Shell requested by persistent config/NVRAM\n"));
+      mAuroraShellRequested = TRUE;
+    }
+    if (Cfg.FastBoot != 0u) {
+      // FastBoot bypasses the multi-second countdown and banner while keeping a
+      // brief 150ms anti-lockout held-key check (PcdConInConnectOnDemand=TRUE).
+      TimeoutMs = 150u;
+    } else if (Cfg.BootTimeoutSec > 0 && Cfg.BootTimeoutSec <= 10) {
       TimeoutMs = Cfg.BootTimeoutSec * 1000u;
     }
   }
 
-  // Brief 800ms window after ConIn connects so F2/F12/DEL/B (Setup) or C (CSM) can
-  // reliably enter even when BootTimeoutSec=0 or on a fresh config.
+  // Give a comfortable hotkey window after ConIn connects so F2/F12/DEL/B (Setup)
+  // or C (CSM) can reliably be pressed on a fresh config (4s) or when BootTimeoutSec=0 (2s).
+  // Pressing Enter or Space skips the wait immediately.
   if (TimeoutMs == 0) {
-    TimeoutMs = 800u;
+    TimeoutMs = HaveCfg ? 2000u : 4000u;
   }
 
   if (TimeoutMs > 0 && gST->ConIn != NULL) {
-    DEBUG ((DEBUG_ERROR, "[Bds] Aurora hotkey window (%u ms): F2/F12/DEL/B=Setup%a\n",
-            TimeoutMs, CsmEnabled ? ", C=CSM" : ""));
-    if (CsmEnabled) {
-      AuroraDrawCsmPostScreen (HaveCfg ? &Cfg : NULL, &Banner);
-    } else {
-      AuroraDrawBootCornerBanner (FALSE, &Banner);
+    BOOLEAN  FastMode   = (HaveCfg && Cfg.FastBoot != 0u);
+    BOOLEAN  ShowSplash = (!HaveCfg || Cfg.BootSplashLogo != 0u);
+
+    DEBUG ((DEBUG_ERROR, "[Bds] Aurora hotkey window (%u ms%a): F2/F12/DEL/B=Setup%a\n",
+            TimeoutMs, FastMode ? ", FastBoot" : "", CsmEnabled ? ", C=CSM" : ""));
+    if (!FastMode) {
+      if (ShowSplash) {
+        if (CsmEnabled) {
+          AuroraDrawCsmPostScreen (HaveCfg ? &Cfg : NULL, &Banner);
+        } else {
+          AuroraDrawBootCornerBanner (FALSE, HaveCfg ? Cfg.UiTheme : AURORA_THEME_AURORA, &Banner);
+        }
+      } else if (gST->ConOut != NULL) {
+        gST->ConOut->OutputString (
+                       gST->ConOut,
+                       CsmEnabled
+                         ? L"Press F2/DEL for Aurora Setup, C for CSM...\r\n"
+                         : L"Press F2/DEL for Aurora Setup...\r\n"
+                       );
+      }
     }
     while (ElapsedMs < TimeoutMs) {
       if (!EFI_ERROR (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key))) {
         if (CsmEnabled && (Key.UnicodeChar == L'c' || Key.UnicodeChar == L'C')) {
           DEBUG ((DEBUG_ERROR, "[Bds] Aurora CSM hotkey 'C' detected -> launching AuroraCsm\n"));
-          mAuroraCsmRequested = TRUE;
+          mAuroraShellRequested = FALSE;
+          mAuroraCsmRequested   = TRUE;
           return FALSE;
         }
         if (AuroraKeyRequestsBios (&Key)) {
+          mAuroraShellRequested = FALSE;
           AuroraClearBootCornerBanner (&Banner);
           return TRUE;
         }
@@ -2256,6 +3073,7 @@ AuroraCheckBiosBootRequest (
         }
       }
       if (AuroraCheckJ804MailboxHotkey ()) {
+        mAuroraShellRequested = FALSE;
         AuroraClearBootCornerBanner (&Banner);
         return TRUE;
       }
@@ -2263,9 +3081,78 @@ AuroraCheckBiosBootRequest (
       ElapsedMs += 50;
     }
     AuroraClearBootCornerBanner (&Banner);
+    // When CSM POST screen was rendered full-screen and cleared on timeout,
+    // restore the centered BGRT boot logo so Windows keeps it during boot.
+    if (!FastMode && ShowSplash && CsmEnabled) {
+      (VOID)DisplayBootGraphic (BG_SYSTEM_LOGO);
+    }
   }
 
   return FALSE;
+}
+
+STATIC
+EFI_STATUS
+AuroraBuildShellBootOption (
+  OUT EFI_BOOT_MANAGER_LOAD_OPTION  *BootOption
+  )
+{
+  CONST EFI_GUID                     *ShellGuid;
+  EFI_HANDLE                         *FvHandles = NULL;
+  UINTN                              FvCount    = 0;
+  UINTN                              I;
+  EFI_STATUS                         Status     = EFI_NOT_FOUND;
+
+  ShellGuid = (CONST EFI_GUID *)PcdGetPtr (PcdShellFile);
+  if (ShellGuid == NULL) {
+    ShellGuid = &gUefiShellFileGuid;
+  }
+
+  Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiFirmwareVolume2ProtocolGuid, NULL, &FvCount, &FvHandles);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  for (I = 0; I < FvCount; I++) {
+    EFI_FIRMWARE_VOLUME2_PROTOCOL      *Fv   = NULL;
+    VOID                               *Buf  = NULL;
+    UINTN                              Sz    = 0;
+    EFI_FV_FILETYPE                    Type;
+    EFI_FV_FILE_ATTRIBUTES             Attr;
+    UINT32                             Auth  = 0;
+    MEDIA_FW_VOL_FILEPATH_DEVICE_PATH  FileNode;
+    EFI_DEVICE_PATH_PROTOCOL           *DevPath;
+
+    if (EFI_ERROR (gBS->HandleProtocol (FvHandles[I], &gEfiFirmwareVolume2ProtocolGuid, (VOID **)&Fv)) || Fv == NULL) {
+      continue;
+    }
+    Status = Fv->ReadFile (Fv, ShellGuid, &Buf, &Sz, &Type, &Attr, &Auth);
+    if (Buf != NULL) {
+      FreePool (Buf);
+    }
+    if (!EFI_ERROR (Status)) {
+      EfiInitializeFwVolDevicepathNode (&FileNode, ShellGuid);
+      DevPath = AppendDevicePathNode (DevicePathFromHandle (FvHandles[I]), (EFI_DEVICE_PATH_PROTOCOL *)&FileNode);
+      if (DevPath != NULL) {
+        Status = EfiBootManagerInitializeLoadOption (
+                   BootOption,
+                   LoadOptionNumberUnassigned,
+                   LoadOptionTypeBoot,
+                   LOAD_OPTION_ACTIVE,
+                   L"UEFI Internal Shell",
+                   DevPath,
+                   NULL,
+                   0
+                   );
+        FreePool (DevPath);
+        FreePool (FvHandles);
+        return Status;
+      }
+    }
+  }
+
+  FreePool (FvHandles);
+  return EFI_NOT_FOUND;
 }
 
 /**
@@ -2525,6 +3412,12 @@ AuroraProbeFsVolumesForLoader (
     if (FilterRemovable && (IsRem != WantRemovable)) {
       continue;
     }
+    if (!WantRemovable && IsRem) {
+      AURORA_BIOS_CONFIG  UsbCfg;
+      if (AuroraLoadBiosConfig (&UsbCfg) && (UsbCfg.ExternalUsbBoot == 0u)) {
+        continue;
+      }
+    }
 
     if (PreferredPath16 != NULL && PreferredPath16[0] != L'\0') {
       Status = AuroraBootFsLoaderPath (Handles[I], PreferredPath16);
@@ -2644,7 +3537,16 @@ AuroraTryPreferredArmBoot (
   AuroraConnectBlockIoForEsp ();
 
   if (Cfg->ArmBootDeviceOrder == AURORA_ARM_BOOT_USB_FIRST) {
+    if (Cfg->ExternalUsbBoot == 0u) {
+      DEBUG ((DEBUG_ERROR, "[Bds] Aurora ARM64 Boot Order = External USB First skipped (ExternalUsbBoot=Disabled)\n"));
+      if (HasPref) {
+        return AuroraProbeFsVolumesForLoader (FALSE, TRUE, PrefPath16, FALSE);
+      }
+      return EFI_NOT_FOUND;
+    }
     DEBUG ((DEBUG_ERROR, "[Bds] Aurora ARM64 Boot Order = External USB First\n"));
+    AuroraConnectUsbHostControllers ();
+    AuroraConnectBlockIoForEsp ();
     Status = AuroraProbeFsVolumesForLoader (TRUE, TRUE, HasPref ? PrefPath16 : NULL, TRUE);
     if (!EFI_ERROR (Status)) {
       return EFI_SUCCESS;
@@ -2686,15 +3588,26 @@ DeviceBootManagerPriorityBoot (
   BOOLEAN     AltDeviceBoot;
   EFI_STATUS  Status = EFI_SUCCESS;
 
-  mAuroraCsmRequested = FALSE;
+  mAuroraCsmRequested   = FALSE;
+  mAuroraShellRequested = FALSE;
   FrontPageBoot = MsBootPolicyLibIsSettingsBoot () || AuroraCheckBiosBootRequest ();
   UFPBoot = FALSE;
   AltDeviceBoot = MsBootPolicyLibIsAltBoot ();
   MsBootPolicyLibClearBootRequests ();
 
   if (mAuroraCsmRequested) {
+    mAuroraCsmRequested = FALSE;
     DEBUG ((DEBUG_ERROR, "[Bds] Building Aurora CSM FV priority boot option\n"));
     Status = AuroraBuildCsmBootOption (BootOption);
+    if (!EFI_ERROR (Status)) {
+      return Status;
+    }
+  }
+
+  if (mAuroraShellRequested) {
+    mAuroraShellRequested = FALSE;
+    DEBUG ((DEBUG_ERROR, "[Bds] Building UEFI Internal Shell priority boot option\n"));
+    Status = AuroraBuildShellBootOption (BootOption);
     if (!EFI_ERROR (Status)) {
       return Status;
     }

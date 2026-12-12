@@ -3263,6 +3263,7 @@ DiscoverHardware (
   UINTN      PropertySize;
   UINT32     *VersionProperty;
   BOOLEAN    Legacy;
+  BOOLEAN    T8103;
   BOOLEAN    T603x;
   BOOLEAN    T8142;
   BOOLEAN    T604x;
@@ -3302,6 +3303,13 @@ DiscoverHardware (
   }
 
   Legacy = PropertyContains (AnsNode, "compatible", "t8015");
+#if defined (SILICON_PLATFORM) && (SILICON_PLATFORM == 8103)
+  T8103 = TRUE;
+#else
+  T8103 = ((ArmIoNode != NULL) &&
+           PropertyContains (ArmIoNode, "compatible", "t8103")) ||
+          PropertyContains (AnsNode, "compatible", "t8103");
+#endif
 #if defined (SILICON_PLATFORM) && \
     ((SILICON_PLATFORM == 6030) || (SILICON_PLATFORM == 6031) || \
      (SILICON_PLATFORM == 6032) || (SILICON_PLATFORM == 6034) || \
@@ -3434,7 +3442,7 @@ DiscoverHardware (
   Device->NvmeHw      = Legacy ? &ntasi_ans_hw_t8015 :
                         (T604x ? &ntasi_ans_hw_t604x :
                          (T8142 ? &ntasi_ans_hw_t8142 :
-                          (T603x ? &ntasi_ans_hw_t603x : &ntasi_ans_hw_t8103)));
+                          ((T603x || T8103) ? &ntasi_ans_hw_t603x : &ntasi_ans_hw_t8103)));
   *AscHw              = Legacy ? &ntasi_asc_hw_t8015 : &ntasi_asc_hw_v4;
 
   ANS_DEBUG ((

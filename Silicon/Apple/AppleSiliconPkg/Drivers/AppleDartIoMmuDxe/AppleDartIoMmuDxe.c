@@ -361,6 +361,8 @@ STATIC UINT64 AppleDartEncodePte(IN UINT64 PhysAddr) {
 // hand, waste the head, and never call FreePages at all.
 //
 STATIC UINT64 mDartTablePool = 0;
+STATIC UINT64 mDartTablePoolBase = 0;
+STATIC UINTN  mDartTablePoolBytes = 0;
 STATIC UINTN  mDartTablePoolRemaining = 0;
 
 STATIC EFI_STATUS AppleDartReserveTablePool(IN UINT64 DramSize) {
@@ -404,6 +406,8 @@ STATIC EFI_STATUS AppleDartReserveTablePool(IN UINT64 DramSize) {
     }
 
     mDartTablePool = ALIGN_VALUE((UINT64)Memory, (UINT64)DART_TABLE_SIZE);
+    mDartTablePoolBase = mDartTablePool;
+    mDartTablePoolBytes = PoolBytes;
     mDartTablePoolRemaining = PoolBytes;
 
     DEBUG((DEBUG_INFO, "%a: reserved %lu tables at 0x%llx (%lu pages from 0x%llx)\n",
@@ -514,6 +518,14 @@ STATIC UINT64 AppleDartBuildIdentityMap(IN UINT64 DramBase, IN UINT64 DramSize) 
             Level2[Index2] = AppleDartEncodePte(Va) | APPLE_DART_PTE_SUBPAGE_ALL;
         }
     }
+
+    //
+    // Clean CPU D-cache over the entire reserved DART table pool before the
+    // DART hardware walker is pointed at TopTable via TTBR/TCR. On Apple
+    // Silicon, DART page table walks may not snoop dirty CPU L1/L2 lines.
+    //
+    WriteBackDataCacheRange((VOID *)(UINTN)mDartTablePoolBase, mDartTablePoolBytes);
+    MemoryFence();
 
     DEBUG((DEBUG_INFO, "%a: identity mapped 0x%llx..0x%llx using %lu leaf tables\n",
            __FUNCTION__, DramBase, VaEnd, (unsigned long)LeafTables));

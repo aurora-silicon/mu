@@ -2,6 +2,7 @@
   *_*_*_CC_FLAGS = -D DISABLE_NEW_DEPRECATED_INTERFACES -D HAS_MEMCPY_INTRINSICS
 
 [PcdsFixedAtBuild.common]
+  gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor|2
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemFamily|"MacBook Pro"
   #will be changed later on, default values
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferWidth|3456
@@ -10,14 +11,13 @@
 
 [PcdsDynamicDefault.common]
   #borrowed from SurfaceDuoPkg
-  gEfiMdeModulePkgTokenSpaceGuid.PcdVideoHorizontalResolution|3456
-  gEfiMdeModulePkgTokenSpaceGuid.PcdVideoVerticalResolution|2234
-  gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoHorizontalResolution|3456
-  gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoVerticalResolution|2234
-  gEfiMdeModulePkgTokenSpaceGuid.PcdSetupConOutRow|300
-  gEfiMdeModulePkgTokenSpaceGuid.PcdSetupConOutColumn|50
-  gEfiMdeModulePkgTokenSpaceGuid.PcdConOutRow|300 
-  gEfiMdeModulePkgTokenSpaceGuid.PcdConOutColumn|50
-
+  gEfiMdeModulePkgTokenSpaceGuid.PcdVideoHorizontalResolution|0
+gEfiMdeModulePkgTokenSpaceGuid.PcdVideoVerticalResolution|0
+gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoHorizontalResolution|0
+gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoVerticalResolution|0
+gEfiMdeModulePkgTokenSpaceGuid.PcdSetupConOutRow|0
+gEfiMdeModulePkgTokenSpaceGuid.PcdSetupConOutColumn|0
+gEfiMdeModulePkgTokenSpaceGuid.PcdConOutRow|0
+gEfiMdeModulePkgTokenSpaceGuid.PcdConOutColumn|0
 [Components.common]
   MacBookProFamilyPkg/AcpiTables/DeviceFamilyAcpiTables.inf

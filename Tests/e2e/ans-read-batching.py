@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
 """Compile real Mu data path, preserve baseline failure and verify fault artifacts."""
 from pathlib import Path
-import argparse,hashlib,json,subprocess
+import argparse,hashlib,json,shutil,subprocess
 ROOT=Path(__file__).resolve().parents[2]
 REL='Silicon/Apple/AppleSiliconPkg/Drivers/AppleNANDStorageDxe/Shared'
-BASE='f60538a3cf327e0c08d04e438d188f102a5d4525'
+BASE='88a406bb25d28699701c13b3353f643525456ce8'
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+def find_clang():
+    hb=Path('/opt/homebrew/opt/llvm/bin/clang')
+    if hb.is_file():return hb.resolve()
+    found=shutil.which('clang')
+    if not found:raise RuntimeError('clang not found in PATH or /opt/homebrew/opt/llvm/bin')
+    return Path(found).resolve()
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('out',type=Path);a=ap.parse_args();out=a.out.resolve();out.mkdir(parents=True)
-    cc=Path('/opt/homebrew/opt/llvm/bin/clang').resolve();shared=ROOT/REL;source=ROOT/'Tests/e2e/ans-read-batching.c'
+    cc=find_clang();shared=ROOT/REL;source=ROOT/'Tests/e2e/ans-read-batching.c'
     inputs=[cc,source,Path(__file__),ROOT/'Docs/j813-storage-read-batching.md',shared.parent/'AppleNANDStorageDxe.c']+list(shared.glob('*.c'))+list(shared.glob('*.h'))
     pins={str(p):sha(p) for p in inputs};rows=[]
     def run(name,directory,baseline=False,want=None):

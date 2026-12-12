@@ -182,10 +182,10 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPerformDxeBringUp|$(NTASI_ANS_DXE_BRINGUP)
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPublishBlockIo|$(NTASI_ANS_PUBLISH_BLOCK_IO)
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPreserveForOs|$(NTASI_ANS_PRESERVE_FOR_OS)
-  # Keep USB keyboard / ConnectAll out of ConIn and ReadyToBoot so XHCI does
-  # not stall before BDS boots Windows / WinPE from internal storage.
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectUsbKeyboardConsole|FALSE
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectAllForInternalShell|FALSE
+  # UsbBusDxe override provides bounded Stall-backed UsbRootHubInit and
+  # ExitBootServices xHCI HCRST quiesce, so UEFI USB console/Shell connect is safe.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectUsbKeyboardConsole|TRUE
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectAllForInternalShell|TRUE
   # Aura traps uart0 (0x391200000) and forwards it to the secondary USB CDC
   # serial endpoint, so DebugLib and SerialDxe can use Apple UART MMIO safely.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUartMmioEnabled|TRUE
@@ -204,4 +204,4 @@
 !include AppleSiliconPkg/FrontpageDsc.inc
 
 [PcdsFixedAtBuild.common]
-  gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor|1
+  gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor|2

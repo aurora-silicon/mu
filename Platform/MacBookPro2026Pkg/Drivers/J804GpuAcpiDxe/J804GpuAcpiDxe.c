@@ -43,6 +43,7 @@
 #include <J804Windows.h>
 #include <J804AhciHandshake.h>
 #include <J804GpuHandoff.h>
+#include <AuroraBiosConfigRead.h>
 #ifdef J804_GPU_SCANOUT
   #include <J804ScanoutHandshake.h>
 #endif
@@ -86,6 +87,11 @@ STATIC CONST CHAR8  *CONST  mJ804GpuStatusText[] = {
 };
 
 STATIC J804_GPU_HANDOFF  mHandoff;
+STATIC UINTN             mInstalledTableKey = 0;
+STATIC BOOLEAN           mTableInstalled    = FALSE;
+STATIC BOOLEAN           mScanoutCapable    = FALSE;
+STATIC BOOLEAN           mUsingScanout      = FALSE;
+STATIC EFI_EVENT         mReadyToBootEvent  = NULL;
 
 STATIC
 BOOLEAN
@@ -362,8 +368,71 @@ J804GpuInstallSsdt (
 
   TableKey = 0;
   Status   = AcpiTable->InstallAcpiTable (AcpiTable, Table, Table->Length, &TableKey);
+  if (!EFI_ERROR (Status)) {
+    mInstalledTableKey = TableKey;
+    mTableInstalled    = TRUE;
+#ifdef J804_GPU_SCANOUT
+    mUsingScanout      = (mJ804Gpu0Template == &mJ804Gpu0ScnSsdt);
+#else
+    mUsingScanout      = FALSE;
+#endif
+  }
   FreePool (Table);
   return Status;
+}
+
+STATIC
+VOID
+EFIAPI
+J804GpuOnReadyToBoot (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  AURORA_BIOS_CONFIG       BiosCfg;
+  EFI_ACPI_TABLE_PROTOCOL  *AcpiTable;
+  BOOLEAN                  WantScanout;
+
+  if (!AuroraReadBiosConfigFromNvram (&BiosCfg)) {
+    return;
+  }
+
+  if (EFI_ERROR (gBS->LocateProtocol (&gEfiAcpiTableProtocolGuid, NULL, (VOID **)&AcpiTable)) ||
+      (AcpiTable == NULL))
+  {
+    return;
+  }
+
+  if (BiosCfg.GpuLocalPoolEnable == 0u) {
+    if (mTableInstalled) {
+      if (!EFI_ERROR (AcpiTable->UninstallAcpiTable (AcpiTable, mInstalledTableKey))) {
+        mTableInstalled    = FALSE;
+        mInstalledTableKey = 0;
+        DEBUG ((DEBUG_INFO, "J804_WINDOWS_GPU: withheld GPU0 SSDT (AuroraBios GpuLocalPoolEnable=Disabled)\n"));
+      }
+    }
+    return;
+  }
+
+  WantScanout = (mScanoutCapable && (BiosCfg.DirectScanout != 0u));
+  if (!mTableInstalled || (WantScanout != mUsingScanout)) {
+    if (mTableInstalled) {
+      (VOID)AcpiTable->UninstallAcpiTable (AcpiTable, mInstalledTableKey);
+      mTableInstalled    = FALSE;
+      mInstalledTableKey = 0;
+    }
+#ifdef J804_GPU_SCANOUT
+    mJ804Gpu0Template = WantScanout ? &mJ804Gpu0ScnSsdt : &mJ804Gpu0Ssdt;
+#endif
+    if (!EFI_ERROR (J804GpuInstallSsdt (&mHandoff))) {
+      DEBUG ((
+        DEBUG_INFO,
+        "J804_WINDOWS_GPU: synchronized GPU0 SSDT for AuroraBios (Pool=1, DirectScanout=%u -> %a)\n",
+        BiosCfg.DirectScanout,
+        mUsingScanout ? "scanout+SPI992" : "shadow-FB"
+        ));
+    }
+  }
 }
 
 EFI_STATUS
@@ -452,11 +521,22 @@ J804GpuAcpiEntry (
 
 #ifdef J804_GPU_SCANOUT
   if (J804GpuScanoutUsable (Chosen)) {
+    mScanoutCapable   = TRUE;
     mJ804Gpu0Template = &mJ804Gpu0ScnSsdt;
   }
 
 #endif
   Status = J804GpuInstallSsdt (&mHandoff);
+  if (!EFI_ERROR (Status)) {
+    (VOID)gBS->CreateEventEx (
+                 EVT_NOTIFY_SIGNAL,
+                 TPL_CALLBACK,
+                 J804GpuOnReadyToBoot,
+                 NULL,
+                 &gEfiEventReadyToBootGuid,
+                 &mReadyToBootEvent
+                 );
+  }
   DEBUG ((
     DEBUG_INFO,
     "J804_WINDOWS_GPU: GPU0 published: sgx 0x%lx+0x%lx mailbox 0x%lx pool 0x%lx+0x%lx handoff 0x%lx state 0x%x %a, " J804_GPU0_IRQ_TEXT ": %r\n",

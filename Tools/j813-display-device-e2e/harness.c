@@ -120,8 +120,13 @@ int main(int argc, char **argv)
     rewind(f);
     aml = malloc(aml_size);
     copy = malloc(aml_size);
-    if (fread(aml, 1, aml_size, f) != aml_size)
+    if (aml == NULL || copy == NULL || fread(aml, 1, aml_size, f) != aml_size)
+    {
+        fclose(f);
+        free(copy);
+        free(aml);
         return 2;
+    }
     fclose(f);
     memcpy(saved, props, sizeof(props));
 
@@ -163,5 +168,7 @@ int main(int argc, char **argv)
           "PcdAppleJ813DisplayDevice FALSE: withheld and untouched");
 #endif
     printf("RESULT %s %d\n", failures ? "FAIL" : "PASS", checks);
+    free(copy);
+    free(aml);
     return failures != 0;
 }

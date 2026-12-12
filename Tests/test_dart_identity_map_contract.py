@@ -229,6 +229,22 @@ class DartIdentityMapContract(unittest.TestCase):
         encode = function_body(self.driver, "AppleDartEncodePte")
         self.assertNotIn("APPLE_DART_PTE_SUBPAGE_ALL", encode)
 
+    def test_tables_are_cache_cleaned_before_use(self) -> None:
+        # The identity-map pool lives in WB-cacheable EfiReservedMemoryType
+        # DRAM. Dirty CPU cache lines must be cleaned to PoC before TTBR/TCR
+        # enables the DART hardware page-table walker.
+        build = function_body(self.driver, "AppleDartBuildIdentityMap")
+        self.assertIn("WriteBackDataCacheRange", build)
+        self.assertIn("MemoryFence", build)
+        self.assertLess(
+            build.index("APPLE_DART_PTE_SUBPAGE_ALL"),
+            build.index("WriteBackDataCacheRange"),
+        )
+        self.assertLess(
+            build.index("WriteBackDataCacheRange"),
+            build.index("MemoryFence"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

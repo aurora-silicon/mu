@@ -6,6 +6,70 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
 #include "MsBootPolicy.h"
+#include <AuroraBiosConfigRead.h>
+
+STATIC
+EFI_STATUS
+SetNativeOrMaxConsoleMode (
+  OUT BOOLEAN  *ModeChanged OPTIONAL
+  )
+{
+  EFI_STATUS  Status;
+  INT32       PrevMode;
+
+  if (ModeChanged != NULL) {
+    *ModeChanged = FALSE;
+  }
+
+  PrevMode = (gST->ConOut != NULL && gST->ConOut->Mode != NULL) ? gST->ConOut->Mode->Mode : -1;
+
+  Status = SetGraphicsConsoleMode (GCM_NATIVE_RES);
+  if ((Status == EFI_UNSUPPORTED) && (gST->ConOut != NULL) && (gST->ConOut->Mode != NULL) &&
+      (gST->ConOut->Mode->MaxMode > 0))
+  {
+    // On 2x HiDPI GraphicsConsoleDxe, the highest mode has scaled columns/rows
+    // (e.g. 160x43 instead of 320x87), so GCM_NATIVE_RES returns EFI_UNSUPPORTED.
+    // If the console is already in that highest mode, avoid a redundant SetMode()
+    // call because UEFI SimpleTextOut.SetMode() unconditionally clears the screen
+    // and would erase the BGRT boot logo before Windows bootmgfw.efi starts.
+    UINTN  TargetMode = (UINTN)(gST->ConOut->Mode->MaxMode - 1);
+    if ((UINTN)gST->ConOut->Mode->Mode == TargetMode) {
+      Status = EFI_SUCCESS;
+    } else {
+      Status = gST->ConOut->SetMode (gST->ConOut, TargetMode);
+    }
+  }
+
+  if (!EFI_ERROR (Status) && (ModeChanged != NULL) &&
+      (gST->ConOut != NULL) && (gST->ConOut->Mode != NULL) &&
+      (gST->ConOut->Mode->Mode != PrevMode))
+  {
+    *ModeChanged = TRUE;
+  }
+
+  return Status;
+}
+
+STATIC
+VOID
+RestoreBootLogoIfEnabled (
+  VOID
+  )
+{
+  AURORA_BIOS_CONFIG  BiosCfg;
+  BOOLEAN             ShowLogo = TRUE;
+
+  if (AuroraReadBiosConfigFromNvram (&BiosCfg) && (BiosCfg.BootSplashLogo == 0u)) {
+    ShowLogo = FALSE;
+  }
+
+  if (ShowLogo) {
+    EFI_STATUS  LogoStatus = DisplayBootGraphic (BG_SYSTEM_LOGO);
+    if (EFI_ERROR (LogoStatus) != FALSE) {
+      DEBUG ((DEBUG_ERROR, "%a Unable to restore boot logo - %r\n", __FUNCTION__, LogoStatus));
+    }
+  }
+}
 
 #define USB_DRIVE_SECOND_CHANCE_DELAY_S  6
 
@@ -454,6 +518,23 @@ SelectAndBootDevice (
         ForcedFileSeen = TRUE;
         DEBUG ((DEBUG_INFO, "%a: forced loader boot: %s on the device above\n", __FUNCTION__, OnlyBootFile));
       }
+#ifdef J313_UNIFIED_LOADER_PROBE
+      else if (CompareGuid (ByGuid, &gEfiSimpleFileSystemProtocolGuid)) {
+        CONST CHAR16  *Candidate = NULL;
+        if (FileExistsOnFileSystem (Handles[Index], L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi")) {
+          Candidate = L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi";
+        } else if (FileExistsOnFileSystem (Handles[Index], L"\\EFI\\BOOT\\BOOTAA64.EFI")) {
+          Candidate = L"\\EFI\\BOOT\\BOOTAA64.EFI";
+        } else if (FileExistsOnFileSystem (Handles[Index], L"\\bootmgfw.efi")) {
+          Candidate = L"\\bootmgfw.efi";
+        }
+        if (Candidate == NULL) {
+          FreePool (TmpStr);
+          continue;
+        }
+        ForcedFilePath = FileDevicePath (Handles[Index], Candidate);
+      }
+#endif
 
       EfiBootManagerInitializeLoadOption (
         &BootOption,
@@ -782,9 +863,14 @@ MsBootPolicyEntry (
 
         break;
       case MsBootHDD:
-        GraphicStatus = SetGraphicsConsoleMode (GCM_NATIVE_RES);
-        if (EFI_ERROR (GraphicStatus) != FALSE) {
-          DEBUG ((DEBUG_ERROR, "%a Unable to set console mode - %r\n", __FUNCTION__, GraphicStatus));
+        {
+          BOOLEAN  ModeChanged = FALSE;
+          GraphicStatus = SetNativeOrMaxConsoleMode (&ModeChanged);
+          if (EFI_ERROR (GraphicStatus) != FALSE) {
+            DEBUG ((DEBUG_ERROR, "%a Unable to set console mode - %r\n", __FUNCTION__, GraphicStatus));
+          } else if (ModeChanged) {
+            RestoreBootLogoIfEnabled ();
+          }
         }
 
         if (ForcedLoaderPath != NULL) {
@@ -802,9 +888,22 @@ MsBootPolicyEntry (
         }
         break;
       case MsBootUSB:
-        GraphicStatus = SetGraphicsConsoleMode (GCM_NATIVE_RES);
-        if (EFI_ERROR (GraphicStatus) != FALSE) {
-          DEBUG ((DEBUG_ERROR, "%a Unable to set console mode - %r\n", __FUNCTION__, GraphicStatus));
+        {
+          AURORA_BIOS_CONFIG  BiosCfg;
+          if (AuroraReadBiosConfigFromNvram (&BiosCfg) && (BiosCfg.ExternalUsbBoot == 0u)) {
+            DEBUG ((DEBUG_INFO, "%a: skipping MsBootUSB (AuroraBios ExternalUsbBoot=Disabled)\n", __FUNCTION__));
+            Status = EFI_ACCESS_DENIED;
+            break;
+          }
+        }
+        {
+          BOOLEAN  ModeChanged = FALSE;
+          GraphicStatus = SetNativeOrMaxConsoleMode (&ModeChanged);
+          if (EFI_ERROR (GraphicStatus) != FALSE) {
+            DEBUG ((DEBUG_ERROR, "%a Unable to set console mode - %r\n", __FUNCTION__, GraphicStatus));
+          } else if (ModeChanged) {
+            RestoreBootLogoIfEnabled ();
+          }
         }
 
         Status = SelectAndBootDevice (&gEfiSimpleFileSystemProtocolGuid, FilterOnlyUSB, NULL);
@@ -836,15 +935,26 @@ MsBootPolicyEntry (
   }
 
   // Need to populate GraphicStatus here, otherwise logo function return value will override boot result
-  GraphicStatus = SetGraphicsConsoleMode (GCM_NATIVE_RES);
+  GraphicStatus = SetNativeOrMaxConsoleMode (NULL);
   if (EFI_ERROR (GraphicStatus) != FALSE) {
     DEBUG ((DEBUG_ERROR, "%a Unable to set console mode - %r\n", __FUNCTION__, GraphicStatus));
     goto Done;
   }
 
-  GraphicStatus = DisplayBootGraphic (BG_SYSTEM_LOGO);
-  if (EFI_ERROR (GraphicStatus) != FALSE) {
-    DEBUG ((DEBUG_ERROR, "%a Unable to set graphics - %r\n", __FUNCTION__, GraphicStatus));
+  {
+    AURORA_BIOS_CONFIG  BiosCfg;
+    BOOLEAN             ShowLogo = TRUE;
+    if (AuroraReadBiosConfigFromNvram (&BiosCfg) && (BiosCfg.BootSplashLogo == 0u)) {
+      ShowLogo = FALSE;
+    }
+    if (ShowLogo) {
+      GraphicStatus = DisplayBootGraphic (BG_SYSTEM_LOGO);
+      if (EFI_ERROR (GraphicStatus) != FALSE) {
+        DEBUG ((DEBUG_ERROR, "%a Unable to set graphics - %r\n", __FUNCTION__, GraphicStatus));
+      }
+    } else if (gST->ConOut != NULL) {
+      gST->ConOut->ClearScreen (gST->ConOut);
+    }
   }
 
 Done:

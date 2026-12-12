@@ -1,5 +1,5 @@
 /** @file
-  J813 (Mac17,3 / T8142 / M5) internal keyboard backlight (FPWM0) ACPI device.
+  J815 (Mac17,4 / T8142 / M5) internal keyboard backlight (FPWM0) ACPI device.
 
   The keyboard backlight on the MacBook Air M5 (J813) is channel 0 of SoC
   fixed-PWM block fpwm0 (/arm-io/fpwm0, child kbd-backlight).  AppleKbdBacklight

@@ -18,7 +18,7 @@ struct EFI_ACPI_TABLE_PROTOCOL {
   EFI_STATUS (*InstallAcpiTable)(EFI_ACPI_TABLE_PROTOCOL *, void *, UINTN, UINTN *);
 };
 static dt_node_t Ans = {1}, Sart = {2}, Root = {3};
-static bool Published, Missing;
+static bool Published, Missing = (SILICON_PLATFORM != 8142);
 static unsigned CtrlReads, MemoryCount, PropertyCount;
 static UINT64 Memory[4][2], CtrlBase = 0x4c5cc0000ULL, CtrlSize = 0x10000;
 static UINT32 SartVersion = 3, InterruptIndex = 4, Interrupts[5] = {0, 0, 0, 0, 1155};
@@ -59,16 +59,27 @@ static void *dt_node_prop(dt_node_t *Node, const char *Name, UINTN *Size) {
 static bool AppleAnsPropertyContains(dt_node_t *Node, const char *Property, const char *Needle) {
   (void)Node; (void)Property; (void)Needle; return false;
 }
-static EFI_STATUS AppleAnsPmgrResolveDomain(const char *Tag, const char *Name, UINT64 *Base) {
+static __attribute__((unused)) EFI_STATUS AppleAnsPmgrResolveDomain(const char *Tag, const char *Name, UINT64 *Base) {
   (void)Tag;
   *Base = !strcmp(Name, "APCIE_ST") ? PcdAppleAnsPmgrApcieStBase : 0;
   return *Base ? EFI_SUCCESS : EFI_NOT_FOUND;
 }
-static EFI_STATUS AppleAnsPmgrSelectDomain(const char *Tag, const char *First,
+static __attribute__((unused)) EFI_STATUS AppleAnsPmgrSelectDomain(const char *Tag, const char *First,
   const char *Second, const char **Selected, UINT64 *Base) {
   (void)Tag; (void)Second; *Selected = First;
-  *Base = !strcmp(First, "ANS2") ? PcdAppleAnsPmgrResetBase : PcdAppleAnsPmgrApcieStSysBase;
+  if (!strcmp(First, "ANS2")) {
+    *Base = PcdAppleAnsPmgrResetBase;
+  } else if (!strcmp(First, "APCIE_ST")) {
+    *Base = PcdAppleAnsPmgrApcieStBase;
+  } else {
+    *Base = PcdAppleAnsPmgrApcieStSysBase;
+  }
   return EFI_SUCCESS;
+}
+static __attribute__((unused)) EFI_STATUS AppleAnsPmgrSelectDomain3(const char *Tag, const char *First,
+  const char *Second, const char *Third, const char **Selected, UINT64 *Base) {
+  (void)Third;
+  return AppleAnsPmgrSelectDomain(Tag, First, Second, Selected, Base);
 }
 static EFI_STATUS AmlCodeGenDefinitionBlock(const char *Sig, const char *Oem,
   const char *Id, UINT32 Rev, void **Out) { (void)Sig; (void)Oem; (void)Id; (void)Rev; *Out = &Root; return 0; }
@@ -115,8 +126,9 @@ static EFI_STATUS Install(EFI_ACPI_TABLE_PROTOCOL *This, void *Table, UINTN Size
 int main(int argc, char **argv) {
   assert(argc == 2);
   if (!strcmp(argv[1], "missing")) Missing = true;
+  if (!strcmp(argv[1], "present")) Missing = false;
   if (!strcmp(argv[1], "zero")) CtrlBase = 0;
-  if (!strcmp(argv[1], "short")) CtrlSize = 0xf000;
+  if (!strcmp(argv[1], "short")) { Missing = false; CtrlSize = 0xf000; }
   if (!strcmp(argv[1], "unaligned-base")) CtrlBase++;
   if (!strcmp(argv[1], "unaligned-size")) CtrlSize++;
   if (!strcmp(argv[1], "wrap")) CtrlBase = UINT64_MAX - 0xfff;

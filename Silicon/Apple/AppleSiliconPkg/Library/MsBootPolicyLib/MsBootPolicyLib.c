@@ -9,11 +9,8 @@
 
 #include <Uefi.h>                                     // UEFI base types
 
-#include <DfciSystemSettingTypes.h>
-#include <Protocol/ButtonServices.h>
 #include <Protocol/LoadFile.h>
 #include <Protocol/SimpleFileSystem.h>
-#include <Protocol/DfciAuthentication.h>
 #include <Library/UefiBootServicesTableLib.h>         // gBS
 #include <Library/UefiRuntimeServicesTableLib.h>      // gRT
 #include <Library/DebugLib.h>                         // DEBUG tracing
@@ -21,13 +18,9 @@
 #include <Library/DevicePathLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/MsBootPolicyLib.h>                  // Current runtime mode.
-#include <Library/DevicePathLib.h>
-#include <Protocol/DfciSettingAccess.h>
 #include <Library/DeviceBootManagerLib.h>
 #include <Library/MsPlatformDevicesLib.h>
-
-#include <Settings/BootMenuSettings.h>
-#include <Settings/DfciSettings.h>
+#include <AuroraBiosConfigRead.h>
 
 static BOOT_SEQUENCE  BootSequenceUPH[] = {
   MsBootUSB,
@@ -46,30 +39,7 @@ static BOOT_SEQUENCE  BootSequenceHUP[] = {
   MsBootDone
 };
 
-static MS_BUTTON_SERVICES_PROTOCOL  *gButtonService = NULL;
-static EFI_IMAGE_LOAD               gSystemLoadImage;
-
-/**
- * GetButtonServiceProtocol
- *
- * @param
- *
- * @return VOID - sets gButtonService
- */
-VOID
-GetButtonServiceProtocol (
-  VOID
-  )
-{
-  EFI_STATUS  Status;
-
-  if (gButtonService == NULL) {
-    Status = gBS->LocateProtocol (&gMsButtonServicesProtocolGuid, NULL, (VOID **)&gButtonService);
-    if (EFI_ERROR (Status)) {
-      gButtonService = NULL;
-    }
-  }
-}
+static EFI_IMAGE_LOAD  gSystemLoadImage;
 
 EFI_STATUS
 EFIAPI
@@ -167,25 +137,9 @@ MsBootPolicyLibIsSettingsBoot (
   VOID
   )
 {
-  BOOLEAN     BootToSetup = FALSE;
-  EFI_STATUS  Status      = EFI_SUCCESS;
-
-  // Locate the Button Services protocol
-  GetButtonServiceProtocol ();
-  if (gButtonService == NULL) {
-    DEBUG ((DEBUG_WARN, "%a failed to locate ButtonServices protocol, assuming no presses.\n", __FUNCTION__));
-  } else {
-    // Check if volume down was pressed before the power button when the system powered on
-    Status = gButtonService->PreBootVolumeUpButtonThenPowerButtonCheck (gButtonService, &BootToSetup);
-
-    if (EFI_ERROR (Status)) {
-      DEBUG ((DEBUG_WARN, "%a failed to get volume down state on power on. %r\n", __FUNCTION__, Status));
-
-      BootToSetup = FALSE;          // not sure of its state after the Bsp call failure
-    }
-  }
-
-  return BootToSetup;
+  // Apple Silicon uses keyboard hotkeys / AuroraBios config rather than Surface
+  // hardware volume buttons (gMsButtonServicesProtocolGuid is not present).
+  return FALSE;
 }
 
 /**
@@ -200,48 +154,7 @@ MsBootPolicyLibIsAltBoot (
   VOID
   )
 {
-  EFI_STATUS                    Status;
-  BOOLEAN                       AltBoot       = FALSE;
-  BOOLEAN                       EnableAltBoot = TRUE;
-  DFCI_SETTING_ACCESS_PROTOCOL  *SettingsAccess;
-  UINTN                         ValueSize;
-
-  Status = gBS->LocateProtocol (
-                  &gDfciSettingAccessProtocolGuid,
-                  NULL,
-                  (VOID **)&SettingsAccess
-                  );
-  if (!EFI_ERROR (Status)) {
-    ValueSize = sizeof (EnableAltBoot);
-    Status    = SettingsAccess->Get (
-                                  SettingsAccess,
-                                  DFCI_SETTING_ID__ALT_BOOT,
-                                  NULL,    // Auth token.
-                                  DFCI_SETTING_TYPE_ENABLE,
-                                  &ValueSize,
-                                  &EnableAltBoot,
-                                  NULL     // Flags
-                                  );
-  }
-
-  if (!EFI_ERROR (Status) && !EnableAltBoot) {
-    DEBUG ((DEBUG_WARN, "%a EnableAltBoot is disabled.\n", __FUNCTION__));
-    return FALSE;
-  }
-
-  GetButtonServiceProtocol ();
-  if (gButtonService == NULL) {
-    DEBUG ((DEBUG_WARN, "%a failed to locate ButtonServices protocol, assuming no presses.\n", __FUNCTION__));
-  } else {
-    // Check if volume down was pressed before the power button when the system powered on
-    Status = gButtonService->PreBootVolumeDownButtonThenPowerButtonCheck (gButtonService, &AltBoot);
-
-    if (EFI_ERROR (Status)) {
-      DEBUG ((DEBUG_WARN, "%a failed to get volume down state on power on. %r\n", __FUNCTION__, Status));
-    }
-  }
-
-  return AltBoot;
+  return FALSE;
 }
 
 EFI_STATUS
@@ -250,16 +163,7 @@ MsBootPolicyLibClearBootRequests (
   VOID
   )
 {
-  EFI_STATUS  Status;
-
-  GetButtonServiceProtocol ();
-  if (gButtonService == NULL) {
-    Status = EFI_DEVICE_ERROR;
-  } else {
-    Status = gButtonService->PreBootClearVolumeButtonState (gButtonService);
-  }
-
-  return Status;
+  return EFI_SUCCESS;
 }
 
 /**
@@ -291,15 +195,10 @@ MsBootPolicyLibIsDevicePathBootable (
   EFI_DEVICE_PATH_PROTOCOL  *DevicePath
   )
 {
-  EFI_STATUS                    Status;
-  BOOLEAN                       rc = TRUE;
-  EFI_DEVICE_PATH_PROTOCOL      *SdCardDevicePath;
-  EFI_DEVICE_PATH_PROTOCOL      *Node;
-  UINTN                         Size;
-  UINTN                         SdSize;
-  BOOLEAN                       EnableUsbBoot = TRUE;
-  DFCI_SETTING_ACCESS_PROTOCOL  *SettingsAccess;
-  UINTN                         ValueSize;
+  BOOLEAN                   rc = TRUE;
+  EFI_DEVICE_PATH_PROTOCOL  *SdCardDevicePath;
+  UINTN                     Size;
+  UINTN                     SdSize;
 
   // There are two tests.
   // 1. The device is not an SdCard - SdCards are not bootable if the platform
@@ -345,43 +244,19 @@ MsBootPolicyLibIsDevicePathBootable (
   }
 
   if (rc) {
-    EnableUsbBoot = TRUE;
-    Status        = gBS->LocateProtocol (
-                           &gDfciSettingAccessProtocolGuid,
-                           NULL,
-                           (VOID **)&SettingsAccess
-                           );
-    if (!EFI_ERROR (Status)) {
-      ValueSize = sizeof (EnableUsbBoot);
-      Status    = SettingsAccess->Get (
-                                    SettingsAccess,
-                                    DFCI_SETTING_ID__ENABLE_USB_BOOT,
-                                    NULL,      // Auth token.
-                                    DFCI_SETTING_TYPE_ENABLE,
-                                    &ValueSize,
-                                    &EnableUsbBoot,
-                                    NULL       // Flags
-                                    );
-      if (EFI_ERROR (Status)) {
-        DEBUG ((DEBUG_ERROR, "Unable to get access to ENABLE_USB_BOOT. Code=%r\n", Status));
-      }
-    }
-
-    if (!EnableUsbBoot) {
-      // Boot from USB is disabled
-      Node = DevicePath;
+    AURORA_BIOS_CONFIG  BiosCfg;
+    if (AuroraReadBiosConfigFromNvram (&BiosCfg) && (BiosCfg.ExternalUsbBoot == 0u)) {
+      EFI_DEVICE_PATH_PROTOCOL  *Node = DevicePath;
       while (!IsDevicePathEnd (Node)) {
-        if (MESSAGING_DEVICE_PATH == Node->Type) {
-          // If any type of USB device
-          if ((MSG_USB_DP       == Node->SubType) ||             // don't allow booting
-              (MSG_USB_WWID_DP  == Node->SubType) ||
-              (MSG_USB_CLASS_DP == Node->SubType))
-          {
-            rc = FALSE;
-            break;
-          }
+        if ((Node->Type == MESSAGING_DEVICE_PATH) &&
+            ((Node->SubType == MSG_USB_DP) ||
+             (Node->SubType == MSG_USB_WWID_DP) ||
+             (Node->SubType == MSG_USB_CLASS_DP)))
+        {
+          DEBUG ((DEBUG_INFO, "Boot from USB device prevented by AuroraBios ExternalUsbBoot=Disabled\n"));
+          rc = FALSE;
+          break;
         }
-
         Node = NextDevicePathNode (Node);
       }
     }

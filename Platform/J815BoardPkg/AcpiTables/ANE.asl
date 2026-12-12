@@ -1,5 +1,5 @@
 /** @file
-  J813 (Mac17,3 / T8142 / M5) Apple Neural Engine (H17) ACPI device.
+  J815 (Mac17,4 / T8142 / M5) Apple Neural Engine (H17) ACPI device.
 
   Exposes the T8142 H17 Neural Engine MMIO aperture, PWGATE register block,
   three DART v2.4 translation instances, and exact non-overlapping PMGR
