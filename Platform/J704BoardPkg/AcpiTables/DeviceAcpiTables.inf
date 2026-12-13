@@ -20,7 +20,9 @@
 [Sources]
   DBG2.aslc
   DSDT.asl
-  FADT.aslc
+  KBL.asl
+  MTP.asl
+  SMCG.asl
 
 [Packages]
   ArmPkg/ArmPkg.dec
@@ -29,6 +31,7 @@
   MdePkg/MdePkg.dec
   MdeModulePkg/MdeModulePkg.dec
   AppleSiliconPkg/AppleSiliconPkg.dec
+  J813BoardPkg/J813BoardPkg.dec
 
 [FixedPcd]
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultCreatorId          ## CONSUMES
