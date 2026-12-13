@@ -66,6 +66,7 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPreserveForOs     ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsAllowEspWrite     ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsKeepIbootSart     ## CONSUMES
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsFat32DataWriteVolumeLabel ## CONSUMES
 
 [Depex]
   TRUE

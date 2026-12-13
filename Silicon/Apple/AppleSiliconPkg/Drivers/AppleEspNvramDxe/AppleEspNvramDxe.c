@@ -537,6 +537,15 @@ RestoreOneEntryCb (
   CopyMem (NameBuf, Entry->NameUtf16Le, Entry->NameBytes);
   NameBuf[Entry->NameBytes / sizeof (CHAR16)] = L'\0';
 
+  // Never restore stale one-shot BootNext or the volatile appended RAMDisk
+  // boot option (Boot00FE), whose physical VirtualDisk address changes per boot.
+  if (CompareGuid (&VendorGuid, &gEfiGlobalVariableGuid) &&
+      ((StrCmp (NameBuf, L"Boot00FE") == 0) || (StrCmp (NameBuf, L"BootNext") == 0)))
+  {
+    Restore->Skipped++;
+    return TRUE;
+  }
+
   Status = gRT->SetVariable (
                   NameBuf,
                   &VendorGuid,
@@ -793,6 +802,11 @@ CollectNonVolatileVariables (
     }
 
     CopyMem (GuidBytes, &VendorGuid, 16u);
+    if (CompareGuid (&VendorGuid, &gEfiGlobalVariableGuid) &&
+        ((StrCmp (NameBuf, L"Boot00FE") == 0) || (StrCmp (NameBuf, L"BootNext") == 0)))
+    {
+      continue;
+    }
     if (!AppleEspNvramShouldPersist (GuidBytes, (CONST UINT8 *)NameBuf, ActualNameBytes, Attr)) {
       continue;
     }

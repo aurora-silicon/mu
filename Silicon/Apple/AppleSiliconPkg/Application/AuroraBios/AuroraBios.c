@@ -192,7 +192,7 @@ LoadConfigFromEsp (
       ReadSize = sizeof (Tmp);
       ZeroMem (&Tmp, sizeof (Tmp));
       if (!EFI_ERROR (File->Read (File, &ReadSize, &Tmp)) &&
-          ReadSize == sizeof (Tmp) &&
+          ((ReadSize == sizeof (Tmp)) || AuroraBiosConfigMigrateV8InPlace (&Tmp, ReadSize, AuroraBiosCrc32)) &&
           AuroraBiosConfigValidate (&Tmp)) {
         CopyMem (Cfg, &Tmp, sizeof (Tmp));
         Status = EFI_SUCCESS;
@@ -316,7 +316,9 @@ LoadBiosConfig (
                     &VarSize,
                     &Loaded
                     );
-    if (!EFI_ERROR (Status) && VarSize == sizeof (Loaded) && AuroraBiosConfigValidate (&Loaded)) {
+    if (!EFI_ERROR (Status) &&
+        ((VarSize == sizeof (Loaded)) || AuroraBiosConfigMigrateV8InPlace (&Loaded, VarSize, AuroraBiosCrc32)) &&
+        AuroraBiosConfigValidate (&Loaded)) {
       CopyMem (&Host->State.Config, &Loaded, sizeof (Loaded));
       Host->ConfigPersistedFound = TRUE;
     }
@@ -1347,6 +1349,12 @@ PopulateTelemetryAndBootOptions (
     AsciiStrCpyS (Host->State.Info.GpuName, sizeof (Host->State.Info.GpuName), "Apple G15C (M3 Max)");
     AsciiStrCpyS (Host->State.Info.StorageName, sizeof (Host->State.Info.StorageName), "Apple ANS2");
     AsciiStrCpyS (Host->State.Info.DisplayPanelName, sizeof (Host->State.Info.DisplayPanelName), "DCP Retina 120Hz");
+    Host->State.Info.GpuPoolActive = PcdGetBool (PcdAppleJ813GpuLocalPool);
+    Host->State.Info.GpuPoolMiB    = Host->State.Info.GpuPoolActive ? 512u : 0u;
+  } else if (SocId == 0x8103u) {
+    AsciiStrCpyS (Host->State.Info.GpuName, sizeof (Host->State.Info.GpuName), "Apple G13G (M1)");
+    AsciiStrCpyS (Host->State.Info.StorageName, sizeof (Host->State.Info.StorageName), "Apple ANS2");
+    AsciiStrCpyS (Host->State.Info.DisplayPanelName, sizeof (Host->State.Info.DisplayPanelName), "DCP Retina 60Hz");
     Host->State.Info.GpuPoolActive = PcdGetBool (PcdAppleJ813GpuLocalPool);
     Host->State.Info.GpuPoolMiB    = Host->State.Info.GpuPoolActive ? 512u : 0u;
   } else {

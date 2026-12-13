@@ -47,7 +47,8 @@ typedef bool      BOOLEAN;
 #define AURORA_BIOS_CONFIG_VAR_NAME  L"AuroraBiosConfig"
 #define AURORA_BIOS_CONFIG_ESP_PATH  L"\\EFI\\Aurora\\bios.cfg"
 #define AURORA_BIOS_CONFIG_MAGIC     0x41555242u  // 'AURB'
-#define AURORA_BIOS_CONFIG_VERSION   8u
+#define AURORA_BIOS_CONFIG_VERSION   9u
+#define AURORA_BIOS_CONFIG_V8_VERSION 8u
 
 // Aurora CSM UEFI Application FILE_GUID {9B4D7E21-5C3A-4F8B-A2D6-1E9F8C4A02C5}
 #define AURORA_CSM_FILE_GUID_INIT \
@@ -245,9 +246,47 @@ typedef struct {
   // Thunderbolt / PCIe eGPU policies (v8)
   UINT8   PcieResizableBar;     // 0=Disabled (256 MiB BAR), 1=Enabled (Up to 8+ GiB ReBAR)
   UINT8   TbtIommuMode;         // 0=DART Identity, 1=Strict, 2=Bypass, 3=Disabled
+  // CSM Display Scaling preference (v9): 1=Aspect-Preserving Full-Height (default), 0=Centered 1x/2x
+  UINT8   CsmFullHeightScale;
   UINT32  Crc32;
 } AURORA_BIOS_CONFIG;
 #pragma pack(pop)
+
+#define AURORA_BIOS_CONFIG_V8_CRC_OFFSET  AURORA_OFFSET_OF (AURORA_BIOS_CONFIG, CsmFullHeightScale)
+#define AURORA_BIOS_CONFIG_V8_SIZE        (AURORA_BIOS_CONFIG_V8_CRC_OFFSET + sizeof (UINT32))
+
+static inline BOOLEAN
+AuroraBiosConfigMigrateV8InPlace (
+  AURORA_BIOS_CONFIG  *Cfg,
+  UINTN               ReadSize,
+  UINT32              (*CrcFn)(const VOID *, UINTN)
+  )
+{
+  const UINT8  *Raw;
+  UINT32       StoredCrc;
+
+  if ((Cfg == NULL) || (CrcFn == NULL) || (ReadSize != AURORA_BIOS_CONFIG_V8_SIZE)) {
+    return FALSE;
+  }
+  if ((Cfg->Magic != AURORA_BIOS_CONFIG_MAGIC) || (Cfg->Version != AURORA_BIOS_CONFIG_V8_VERSION)) {
+    return FALSE;
+  }
+
+  Raw       = (const UINT8 *)Cfg + AURORA_BIOS_CONFIG_V8_CRC_OFFSET;
+  StoredCrc = ((UINT32)Raw[0]) |
+              ((UINT32)Raw[1] << 8) |
+              ((UINT32)Raw[2] << 16) |
+              ((UINT32)Raw[3] << 24);
+  if (StoredCrc != CrcFn (Cfg, AURORA_BIOS_CONFIG_V8_CRC_OFFSET)) {
+    return FALSE;
+  }
+
+  Cfg->CsmFullHeightScale = 1u;  // Default ON for aspect-preserving full-height CSM display scaling
+  Cfg->Version            = AURORA_BIOS_CONFIG_VERSION;
+  Cfg->Crc32              = 0u;
+  Cfg->Crc32              = CrcFn (Cfg, AURORA_OFFSET_OF (AURORA_BIOS_CONFIG, Crc32));
+  return TRUE;
+}
 
 // Live Boot Option entry populated from EfiBootManagerGetLoadOptions + SimpleFS/USB/PXE discovery
 typedef struct {

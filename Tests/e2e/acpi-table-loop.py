@@ -54,7 +54,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 SOURCE = pathlib.Path('Silicon/Apple/AppleSiliconPkg/Drivers/AcpiPlatformDxe/AcpiPlatform.c')
 DXE = SOURCE.parent
 UNITS = {'g17': 'AuraG17GpuDevice.c', 'disp': 'AuraJ813DisplayDevice.c',
-         'unified': 'AuraJ813UnifiedDisplay.c', 'j516c': 'AuraJ516cGpuDevice.c'}
+         'unified': 'AuraJ813UnifiedDisplay.c', 'j516c': 'AuraJ516cGpuDevice.c',
+         'j313': 'AuraJ313GpuDevice.c'}
 ASL = pathlib.Path('Platform/J813BoardPkg/AcpiTables')
 HOST = pathlib.Path('Tests/e2e/acpi-table-loop-host.c')
 HOST_H = pathlib.Path('Tests/e2e/acpi-table-loop-host.h')

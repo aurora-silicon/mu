@@ -429,6 +429,51 @@ STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
     .ApciecTunableCount   = ARRAY_SIZE (mApciecV1Tunables),
     .DartTunableRegSize   = 0x04000U,
   },
+  {
+    /* J514s (Mac15,6 / T6030 / M3 Pro 14") */
+    .ChipId               = 0x6030U,
+    .BoardId              = 0x04U,
+    .BoardName            = "J514s",
+    /* Aura (proxyclient j514s-v1 and the untethered ESP path) writes this once the port 2
+     * axi2af stage-2 alias below exists: no USB-C tables against an older Aura. */
+    .PolicyChosenProp     = "aura,windows-usb-j514s-v1",
+    .MaxPorts             = 3U,
+    .MaxSections          = 128U,
+    .TypecOemTableId      = "J514TYPC",
+    .TypecHid             = "AURA6038",
+    .Usb4OemTableId       = NULL,
+    .Usb4Hid              = NULL,
+    .AtcPortBase          = 0x0000000700000000ULL,
+    .AtcPortStride        = 0x0000000400000000ULL,
+    /* Stage-2 alias set up by Aura hv.c so Port 2 axi2af avoids vGIC GICD @ 0xF00000000. */
+    .Axi2afAliasPort      = 2U,
+    .Axi2afAliasIpa       = 0x0000000F00100000ULL,
+    .TypecPreHandoffMmio  = {
+      { 0x0000000364908000ULL, 0x00004000ULL }, /* NUB_SPMI_A0 */
+      { 0x0000000364280070ULL, 0x000000F0ULL }, /* PMGR_NUB_USBC */
+      { 0x00000003507004E0ULL, 0x00000018ULL }, /* PMGR_ATC_COMMON */
+    },
+    .TypecPostHandoffMmio = { 0x0000000364A08000ULL, 0x00004000ULL }, /* NUB_SPMI_A1 */
+    .TypecPortWindows     = mJ516cTypecPortWindows,
+    .TypecPortWindowCount = ARRAY_SIZE (mJ516cTypecPortWindows),
+    .TypecIrqs            = { 509U, 511U },
+    .TypecIrqCount        = 2U,
+    .Usb4PreHandoffMmio   = { { 0ULL, 0ULL }, { 0ULL, 0ULL }, { 0ULL, 0ULL } },
+    .Usb4PostHandoffMmio  = { 0ULL, 0ULL },
+    .Usb4PortWindows      = NULL,
+    .Usb4PortWindowCount  = 0U,
+    .EcamBase             = 0ULL,
+    .EcamStride           = 0ULL,
+    .EcamMapSize          = 0ULL,
+    .Usb4PortIrqs         = { { 0U }, { 0U }, { 0U }, { 0U } },
+    .Apciec0MsiGsivBase   = 0U,
+    .HasLioaTunable       = FALSE,
+    .AcioTunables         = NULL,
+    .AcioTunableCount     = 0U,
+    .ApciecTunables       = NULL,
+    .ApciecTunableCount   = 0U,
+    .DartTunableRegSize   = 0x04000U,
+  },
 };
 
 typedef struct {
@@ -715,21 +760,23 @@ VOID
 BuilderFinalize (
   IN OUT HANDOFF_BUILDER            *B,
   IN     CONST AURA_USB_BOARD_DESC  *Board,
-  IN     UINT32                     GuestPortMask
+  IN     UINT32                     GuestPortMask,
+  IN     UINT32                     ProxyUsb4PortMask
   )
 {
   AURA_USBC_HANDOFF_HEADER  Hdr;
 
   ZeroMem (&Hdr, sizeof (Hdr));
-  Hdr.Magic         = AURA_USBC_HANDOFF_MAGIC;
-  Hdr.Version       = AURA_USBC_HANDOFF_VERSION;
-  Hdr.TotalSize     = B->Capacity;
-  Hdr.UsedBytes     = B->PayloadCursor;
-  Hdr.ChipId        = Board->ChipId;
-  Hdr.BoardId       = Board->BoardId;
-  Hdr.GuestPortMask = GuestPortMask;
-  Hdr.SectionCount  = B->SectionCount;
-  Hdr.Crc32         = 0;
+  Hdr.Magic             = AURA_USBC_HANDOFF_MAGIC;
+  Hdr.Version           = AURA_USBC_HANDOFF_VERSION;
+  Hdr.TotalSize         = B->Capacity;
+  Hdr.UsedBytes         = B->PayloadCursor;
+  Hdr.ChipId            = Board->ChipId;
+  Hdr.BoardId           = Board->BoardId;
+  Hdr.GuestPortMask     = GuestPortMask;
+  Hdr.SectionCount      = B->SectionCount;
+  Hdr.Crc32             = 0;
+  Hdr.ProxyUsb4PortMask = ProxyUsb4PortMask;
 
   CopyMem (B->Buffer, &Hdr, sizeof (Hdr));
   CopyMem (
@@ -1170,6 +1217,8 @@ AuraInstallUsbTables (
   UINT32                     BoardId = 0;
   CONST AURA_USB_BOARD_DESC  *Board;
   UINT32                     GuestMask = 0;
+  UINT32                     ProxyUsb4Mask = 0;
+  UINT32                     RequestedProxyUsb4Mask = 0;
   UINT32                     p;
   HANDOFF_BUILDER            TypecBuilder;
   HANDOFF_BUILDER            Usb4Builder;
@@ -1216,13 +1265,26 @@ AuraInstallUsbTables (
     }
   }
 
+  /* Optional same-port proxy USB2 + guest USB4/CIO mask published by Aura. */
+  Prop = dt_get_prop ("/chosen", "aura,proxy-usb4-port-mask", &Len);
+  if ((Prop != NULL) && (Len == sizeof (RequestedProxyUsb4Mask))) {
+    CopyMem (&RequestedProxyUsb4Mask, Prop, sizeof (RequestedProxyUsb4Mask));
+  }
+
   for (p = 0; p < Board->MaxPorts; p++) {
     CHAR8  DrdName[16];
     CHAR8  PhyName[16];
+    CHAR8  AcioName[16];
     AsciiSPrint (DrdName, sizeof (DrdName), "usb-drd%u", p);
     AsciiSPrint (PhyName, sizeof (PhyName), "atc-phy%u", p);
+    AsciiSPrint (AcioName, sizeof (AcioName), "acio%u", p);
     if ((dt_get (DrdName) != NULL) && (dt_get (PhyName) != NULL)) {
       GuestMask |= (1U << p);
+    } else if (((RequestedProxyUsb4Mask & (1U << p)) != 0) &&
+               (dt_get (PhyName) != NULL) && (dt_get (AcioName) != NULL))
+    {
+      GuestMask     |= (1U << p);
+      ProxyUsb4Mask |= (1U << p);
     }
   }
 
@@ -1231,8 +1293,12 @@ AuraInstallUsbTables (
     return EFI_NOT_FOUND;
   }
 
-  if (!BuilderInit (&TypecBuilder, Board->MaxSections) || !BuilderInit (&Usb4Builder, Board->MaxSections)) {
-    DEBUG ((DEBUG_ERROR, "Aura USB-C/USB4 ACPI (%a): failed to allocate reserved handoff tables\n", Board->BoardName));
+  if (!BuilderInit (&TypecBuilder, Board->MaxSections)) {
+    DEBUG ((DEBUG_ERROR, "Aura USB-C ACPI (%a): failed to allocate reserved handoff table\n", Board->BoardName));
+    return EFI_OUT_OF_RESOURCES;
+  }
+  if ((Board->Usb4OemTableId != NULL) && !BuilderInit (&Usb4Builder, Board->MaxSections)) {
+    DEBUG ((DEBUG_ERROR, "Aura USB4 ACPI (%a): failed to allocate reserved handoff table\n", Board->BoardName));
     return EFI_OUT_OF_RESOURCES;
   }
 
@@ -1262,80 +1328,89 @@ AuraInstallUsbTables (
       AUSPMA_RX_TOP_PMAFSM_RX_CTRL_EQ_CDRLOCK_ON_START, 0U
       );
 
-    /* 2. Extract live ADT usb-drd tunables. */
-    AsciiSPrint (NodeName, sizeof (NodeName), "usb-drd%u", p);
-    Node = dt_get (NodeName);
-    BuilderExtractFromNode (&TypecBuilder, Node, (UINT16)p, mDrdTunables, ARRAY_SIZE (mDrdTunables));
+    /* 2. Extract live ADT usb-drd tunables (skip on proxy-shared USB4-only ports). */
+    if ((ProxyUsb4Mask & (1U << p)) == 0) {
+      AsciiSPrint (NodeName, sizeof (NodeName), "usb-drd%u", p);
+      Node = dt_get (NodeName);
+      BuilderExtractFromNode (&TypecBuilder, Node, (UINT16)p, mDrdTunables, ARRAY_SIZE (mDrdTunables));
+    }
 
     /* 3. Extract live ADT acio + DROM + dart-acio + apciec + dart-apciec tunables. */
-    AsciiSPrint (NodeName, sizeof (NodeName), "acio%u", p);
-    Node = dt_get (NodeName);
-    if (Node != NULL) {
-      CONST VOID  *Drom;
-      UINTN      DromLen = 0;
-      BuilderExtractFromNode (&Usb4Builder, Node, (UINT16)p, Board->AcioTunables, Board->AcioTunableCount);
-      Drom = dt_node_prop (Node, "thunderbolt-drom", &DromLen);
-      if ((Drom != NULL) && (DromLen > 0) && (DromLen <= 1024)) {
-        BuilderAppendRaw (&Usb4Builder, AURA_USBC_SEC_ACIO_DROM, (UINT16)p, Drom, (UINT32)DromLen);
+    if (Board->Usb4OemTableId != NULL) {
+      AsciiSPrint (NodeName, sizeof (NodeName), "acio%u", p);
+      Node = dt_get (NodeName);
+      if (Node != NULL) {
+        CONST VOID  *Drom;
+        UINTN       DromLen = 0;
+        BuilderExtractFromNode (&Usb4Builder, Node, (UINT16)p, Board->AcioTunables, Board->AcioTunableCount);
+        Drom = dt_node_prop (Node, "thunderbolt-drom", &DromLen);
+        if ((Drom != NULL) && (DromLen > 0) && (DromLen <= 1024)) {
+          BuilderAppendRaw (&Usb4Builder, AURA_USBC_SEC_ACIO_DROM, (UINT16)p, Drom, (UINT32)DromLen);
+        }
+      }
+
+      AsciiSPrint (NodeName, sizeof (NodeName), "dart-acio%u", p);
+      Node = dt_get (NodeName);
+      if (Node != NULL) {
+        TUNABLE_SPEC  DartSpec = {
+          "dart-tunables-instance-0", AURA_USBC_SEC_DART_ACIO, 0x00000U, Board->DartTunableRegSize, TRUE
+        };
+        BuilderExtractFromNode (&Usb4Builder, Node, (UINT16)p, &DartSpec, 1);
+      }
+
+      AsciiSPrint (NodeName, sizeof (NodeName), "apciec%u", p);
+      Node = dt_get (NodeName);
+      BuilderExtractFromNode (&Usb4Builder, Node, (UINT16)p, Board->ApciecTunables, Board->ApciecTunableCount);
+
+      AsciiSPrint (NodeName, sizeof (NodeName), "dart-apciec%u", p);
+      Node = dt_get (NodeName);
+      if (Node != NULL) {
+        TUNABLE_SPEC  DartSpec = {
+          "dart-tunables-instance-0", AURA_USBC_SEC_DART_APCIEC, 0x00000U, Board->DartTunableRegSize, TRUE
+        };
+        BuilderExtractFromNode (&Usb4Builder, Node, (UINT16)p, &DartSpec, 1);
+      }
+    }
+  }
+
+  BuilderFinalize (&TypecBuilder, Board, GuestMask, ProxyUsb4Mask);
+
+  if (Board->Usb4OemTableId != NULL) {
+    /* 4. Append Thunderbolt PCIe IOMMU & Resizable BAR policy + live ADT BAR windows. */
+    ZeroMem (&mUsb4PolicyState, sizeof (mUsb4PolicyState));
+    mUsb4PolicyState.Policy.Version            = AURA_USB4_PCIE_POLICY_VERSION;
+    mUsb4PolicyState.Policy.IommuMode          = AURA_USB4_IOMMU_IDENTITY;
+    mUsb4PolicyState.Policy.ResizableBarEnable = 1U;
+    mUsb4PolicyState.Policy.DramBase           = dt_get_u64 ("chosen", "dram-base", 0);
+    mUsb4PolicyState.Policy.DramSize           = dt_get_u64 ("chosen", "dram-size", 0);
+    for (p = 0; (p < Board->MaxPorts) && (p < AURA_USB4_MAX_POLICY_PORTS); p++) {
+      ExtractApciecRanges (p, Board, &mUsb4PolicyState.Policy.Ports[p]);
+    }
+    {
+      UINT32  SecIdxBefore = Usb4Builder.SectionCount;
+      BuilderAppendRaw (
+        &Usb4Builder,
+        AURA_USBC_SEC_PCIE_POLICY,
+        0U,
+        &mUsb4PolicyState.Policy,
+        sizeof (AURA_USB4_PCIE_POLICY)
+        );
+      if (Usb4Builder.SectionCount > SecIdxBefore) {
+        mUsb4PolicyState.PolicyOffset = Usb4Builder.Sections[SecIdxBefore].DataOffset;
       }
     }
 
-    AsciiSPrint (NodeName, sizeof (NodeName), "dart-acio%u", p);
-    Node = dt_get (NodeName);
-    if (Node != NULL) {
-      TUNABLE_SPEC  DartSpec = {
-        "dart-tunables-instance-0", AURA_USBC_SEC_DART_ACIO, 0x00000U, Board->DartTunableRegSize, TRUE
-      };
-      BuilderExtractFromNode (&Usb4Builder, Node, (UINT16)p, &DartSpec, 1);
-    }
-
-    AsciiSPrint (NodeName, sizeof (NodeName), "apciec%u", p);
-    Node = dt_get (NodeName);
-    BuilderExtractFromNode (&Usb4Builder, Node, (UINT16)p, Board->ApciecTunables, Board->ApciecTunableCount);
-
-    AsciiSPrint (NodeName, sizeof (NodeName), "dart-apciec%u", p);
-    Node = dt_get (NodeName);
-    if (Node != NULL) {
-      TUNABLE_SPEC  DartSpec = {
-        "dart-tunables-instance-0", AURA_USBC_SEC_DART_APCIEC, 0x00000U, Board->DartTunableRegSize, TRUE
-      };
-      BuilderExtractFromNode (&Usb4Builder, Node, (UINT16)p, &DartSpec, 1);
-    }
+    BuilderFinalize (&Usb4Builder, Board, GuestMask, ProxyUsb4Mask);
   }
-
-  /* 4. Append Thunderbolt PCIe IOMMU & Resizable BAR policy + live ADT BAR windows. */
-  ZeroMem (&mUsb4PolicyState, sizeof (mUsb4PolicyState));
-  mUsb4PolicyState.Policy.Version            = AURA_USB4_PCIE_POLICY_VERSION;
-  mUsb4PolicyState.Policy.IommuMode          = AURA_USB4_IOMMU_IDENTITY;
-  mUsb4PolicyState.Policy.ResizableBarEnable = 1U;
-  mUsb4PolicyState.Policy.DramBase           = dt_get_u64 ("chosen", "dram-base", 0);
-  mUsb4PolicyState.Policy.DramSize           = dt_get_u64 ("chosen", "dram-size", 0);
-  for (p = 0; (p < Board->MaxPorts) && (p < AURA_USB4_MAX_POLICY_PORTS); p++) {
-    ExtractApciecRanges (p, Board, &mUsb4PolicyState.Policy.Ports[p]);
-  }
-  {
-    UINT32  SecIdxBefore = Usb4Builder.SectionCount;
-    BuilderAppendRaw (
-      &Usb4Builder,
-      AURA_USBC_SEC_PCIE_POLICY,
-      0U,
-      &mUsb4PolicyState.Policy,
-      sizeof (AURA_USB4_PCIE_POLICY)
-      );
-    if (Usb4Builder.SectionCount > SecIdxBefore) {
-      mUsb4PolicyState.PolicyOffset = Usb4Builder.Sections[SecIdxBefore].DataOffset;
-    }
-  }
-
-  BuilderFinalize (&TypecBuilder, Board, GuestMask);
-  BuilderFinalize (&Usb4Builder, Board, GuestMask);
 
   DEBUG ((
     DEBUG_INIT | DEBUG_INFO,
-    "Aura USB-C/USB4 handoff built (%a): TYPC=%u sections (%u B), USB4=%u sections (%u B)\n",
+    "Aura USB-C/USB4 handoff built (%a): guest=0x%x proxy_usb4=0x%x TYPC=%u sections (%u B), USB4=%u sections (%u B)\n",
     Board->BoardName,
+    GuestMask, ProxyUsb4Mask,
     TypecBuilder.SectionCount, TypecBuilder.PayloadCursor,
-    Usb4Builder.SectionCount, Usb4Builder.PayloadCursor
+    (Board->Usb4OemTableId != NULL) ? Usb4Builder.SectionCount : 0U,
+    (Board->Usb4OemTableId != NULL) ? Usb4Builder.PayloadCursor : 0U
     ));
 
   Status = InstallTypecSsdt (AcpiTable, Board, GuestMask, (UINT64)(UINTN)TypecBuilder.Buffer);
@@ -1343,7 +1418,7 @@ AuraInstallUsbTables (
     DEBUG ((DEBUG_ERROR, "Aura USB-C ACPI (%a): TYPC SSDT install failed: %r\n", Board->BoardName, Status));
   }
 
-  {
+  if (Board->Usb4OemTableId != NULL) {
     UINTN       Usb4Handle = 0;
     EFI_HANDLE  ProtHandle = NULL;
     Status = InstallUsb4Ssdt (

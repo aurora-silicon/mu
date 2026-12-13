@@ -109,8 +109,27 @@ TestConfigAndUi (
   AURORA_BIOS_CONFIG Cfg;
 
   AuroraBiosConfigSetDefaults (&Cfg);
-  assert (Cfg.Version == 8u);
+  assert (Cfg.Version == AURORA_BIOS_CONFIG_VERSION);
   assert (AuroraBiosConfigValidate (&Cfg));
+  assert (Cfg.CsmFullHeightScale == 1u);
+  // Verify v8 -> v9 in-place migration defaults CsmFullHeightScale=1 (ON)
+  {
+    AURORA_BIOS_CONFIG  V8 = Cfg;
+    UINT32              V8Crc;
+    UINT8               *Raw;
+    V8.Version            = AURORA_BIOS_CONFIG_V8_VERSION;
+    V8.CsmFullHeightScale = 0u;
+    V8Crc                 = AuroraBiosCrc32 (&V8, AURORA_BIOS_CONFIG_V8_CRC_OFFSET);
+    Raw                   = (UINT8 *)&V8 + AURORA_BIOS_CONFIG_V8_CRC_OFFSET;
+    Raw[0] = (UINT8)(V8Crc & 0xFFu);
+    Raw[1] = (UINT8)((V8Crc >> 8) & 0xFFu);
+    Raw[2] = (UINT8)((V8Crc >> 16) & 0xFFu);
+    Raw[3] = (UINT8)((V8Crc >> 24) & 0xFFu);
+    assert (AuroraBiosConfigMigrateV8InPlace (&V8, AURORA_BIOS_CONFIG_V8_SIZE, AuroraBiosCrc32));
+    assert (V8.Version == AURORA_BIOS_CONFIG_VERSION);
+    assert (V8.CsmFullHeightScale == 1u);
+    assert (AuroraBiosConfigValidate (&V8));
+  }
   assert (Cfg.UiTheme == AURORA_THEME_AURORA);
   assert (Cfg.PcieResizableBar == 1u);
   assert (Cfg.TbtIommuMode == AURORA_TBT_IOMMU_IDENTITY);
@@ -380,6 +399,13 @@ TestConfigAndUi (
   assert (S.Config.CsmUsbEnable == 0u);
   AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.CsmUsbEnable == 1u);
+  // Row 11 = CSM Full-Height Scale (index 13 + 11 = 24), default ON (1) and toggleable OFF/ON
+  assert (S.Config.CsmFullHeightScale == 1u);
+  S.FocusedCtrlIdx = 24;
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmFullHeightScale == 0u);
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmFullHeightScale == 1u);
   S.FocusedCtrlIdx = 18;
   AuroraBiosRender (&S, Fb);
   SavePpm (PreviewDir, "settings_tab.ppm", Fb, S.Width, S.Height);

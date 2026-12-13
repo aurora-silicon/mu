@@ -19,6 +19,7 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuModel
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuIdentifier
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosLiftAdtIdentity
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosDisplayProductName
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModel
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemFamily
