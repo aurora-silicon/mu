@@ -576,6 +576,10 @@ AppleRtcSpmiReadEpoch (
     return APPLE_RTC_ERR_UNINITIALIZED;
   }
 
+  if (EpochSeconds > APPLE_RTC_MAX_HW_EPOCH) {
+    return APPLE_RTC_ERR_RANGE;
+  }
+
   *OutEpochSeconds = EpochSeconds;
   return APPLE_RTC_OK;
 }
