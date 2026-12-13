@@ -416,7 +416,7 @@ TryReadChosenBootEpoch (
   }
 
   CopyMem (&Epoch, EpochProp, sizeof (Epoch));
-  if ((Epoch < APPLE_RTC_MIN_HW_EPOCH) || (Epoch > APPLE_RTC_MAX_EPOCH)) {
+  if ((Epoch < APPLE_RTC_MIN_HW_EPOCH) || (Epoch > APPLE_RTC_MAX_HW_EPOCH)) {
     return FALSE;
   }
 
