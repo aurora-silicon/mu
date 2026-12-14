@@ -1,8 +1,7 @@
 /** @file
   J514s (MacBook Pro 14-inch, M3 Pro, T6030) media device tables: MCA0 audio.
 
-  Addresses and IRQs verified directly against live J514s macOS 27.3 (26C60)
-  IODeviceTree dump (/tmp/j514s-dump/) and DeviceTree/t6030.dtsi.
+  Addresses and IRQs verified against the J514s ADT and DeviceTree/t6030.dtsi.
 
   Copyright (c) Aurora Silicon.
   SPDX-License-Identifier: BSD-2-Clause-Patent
@@ -11,8 +10,11 @@
 #ifndef NTASI_MEDIA_J514S_H_
 #define NTASI_MEDIA_J514S_H_
 
-#if (NTASI_ENABLE_MCA_PUBLICATION || NTASI_ENABLE_AOP_PUBLICATION || \
-     NTASI_ENABLE_ISP_PUBLICATION)
+#if (NTASI_ENABLE_AOP_PUBLICATION || NTASI_ENABLE_ISP_PUBLICATION)
+#error "NtasiMediaJ514s.h defines MCA0 only; AOP and ISP publication are not yet defined for T6030"
+#endif
+
+#if NTASI_ENABLE_MCA_PUBLICATION
 STATIC_ASSERT (
   FixedPcdGet32 (PcdAppleSocIdentifier) == 0x6030,
   "media publication carries J514s (T6030) addresses; see Include/Platform/NtasiMediaJ514s.h"

@@ -528,6 +528,33 @@ Done:
 }
 
 STATIC
+BOOLEAN
+AppleAcpiPpttRemapOffset (
+  IN  CONST UINT32  *OldOffs,
+  IN  CONST UINT32  *NewOffs,
+  IN  UINTN         KeptCount,
+  IN  UINT32        OldOffset,
+  OUT UINT32        *NewOffset
+  )
+{
+  UINTN  Idx;
+
+  if (OldOffset == 0u) {
+    *NewOffset = 0u;
+    return TRUE;
+  }
+
+  for (Idx = 0; Idx < KeptCount; Idx++) {
+    if (OldOffs[Idx] == OldOffset) {
+      *NewOffset = NewOffs[Idx];
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+STATIC
 VOID
 AppleAcpiTrimPpttToUidMask (
   IN OUT EFI_ACPI_DESCRIPTION_HEADER  *Table,
@@ -539,10 +566,12 @@ AppleAcpiTrimPpttToUidMask (
   UINTN   OrigLen;
   UINTN   ReadOff;
   UINTN   WriteOff;
+  UINTN   FinalLen;
   UINT32  OldOffs[128];
   UINT32  NewOffs[128];
   UINTN   KeptCount;
   UINT32  Dropped;
+  UINTN   Idx;
 
   if ((Table == NULL) || (TableSize == NULL) ||
       (*TableSize < sizeof (EFI_ACPI_DESCRIPTION_HEADER)))
@@ -602,56 +631,113 @@ AppleAcpiTrimPpttToUidMask (
     return;
   }
 
-  ReadOff  = sizeof (EFI_ACPI_DESCRIPTION_HEADER);
-  WriteOff = ReadOff;
-  while (ReadOff + sizeof (EFI_ACPI_6_3_PPTT_STRUCTURE_HEADER) <= OrigLen) {
-    UINT8    Type = Bytes[ReadOff];
-    UINT8    Len  = Bytes[ReadOff + 1u];
-    BOOLEAN  Keep = FALSE;
-    UINTN    Idx;
+  FinalLen = WriteOff;
 
-    for (Idx = 0; Idx < KeptCount; Idx++) {
-      if (OldOffs[Idx] == (UINT32)ReadOff) {
-        Keep = TRUE;
-        break;
+  // Validate all internal PPTT offset references before mutating the table so
+  // any unresolvable offset aborts the trim cleanly without corrupting PPTT.
+  for (Idx = 0; Idx < KeptCount; Idx++) {
+    UINTN   Off  = OldOffs[Idx];
+    UINT8   Type = Bytes[Off];
+    UINT8   Len  = Bytes[Off + 1u];
+    UINT32  Mapped;
+
+    if (Type == EFI_ACPI_6_3_PPTT_TYPE_PROCESSOR) {
+      EFI_ACPI_6_3_PPTT_STRUCTURE_PROCESSOR  Proc;
+      UINT32                                 ResIdx;
+
+      if (Len < sizeof (Proc)) {
+        return;
       }
-    }
-
-    if (Keep) {
-      if (WriteOff != ReadOff) {
-        CopyMem (Bytes + WriteOff, Bytes + ReadOff, Len);
+      CopyMem (&Proc, Bytes + Off, sizeof (Proc));
+      if (Proc.NumberOfPrivateResources > (UINT32)((Len - sizeof (Proc)) / sizeof (UINT32))) {
+        return;
       }
-      if ((Type == EFI_ACPI_6_3_PPTT_TYPE_PROCESSOR) &&
-          (Len >= sizeof (EFI_ACPI_6_3_PPTT_STRUCTURE_PROCESSOR)))
-      {
-        EFI_ACPI_6_3_PPTT_STRUCTURE_PROCESSOR  Proc;
-
-        CopyMem (&Proc, Bytes + WriteOff, sizeof (Proc));
-        if (Proc.Parent != 0u) {
-          for (Idx = 0; Idx < KeptCount; Idx++) {
-            if (OldOffs[Idx] == Proc.Parent) {
-              Proc.Parent = NewOffs[Idx];
-              break;
-            }
-          }
-          CopyMem (Bytes + WriteOff, &Proc, sizeof (Proc));
+      if (!AppleAcpiPpttRemapOffset (OldOffs, NewOffs, KeptCount, Proc.Parent, &Mapped)) {
+        return;
+      }
+      for (ResIdx = 0; ResIdx < Proc.NumberOfPrivateResources; ResIdx++) {
+        UINT32  ResOff;
+        CopyMem (&ResOff, Bytes + Off + sizeof (Proc) + (UINTN)ResIdx * sizeof (UINT32), sizeof (ResOff));
+        if (!AppleAcpiPpttRemapOffset (OldOffs, NewOffs, KeptCount, ResOff, &Mapped)) {
+          return;
         }
       }
-      WriteOff += Len;
-    }
+    } else if (Type == EFI_ACPI_6_3_PPTT_TYPE_CACHE) {
+      EFI_ACPI_6_3_PPTT_STRUCTURE_CACHE  Cache;
 
-    ReadOff += Len;
+      if (Len < sizeof (Cache)) {
+        return;
+      }
+      CopyMem (&Cache, Bytes + Off, sizeof (Cache));
+      if (!AppleAcpiPpttRemapOffset (OldOffs, NewOffs, KeptCount, Cache.NextLevelOfCache, &Mapped)) {
+        return;
+      }
+    }
   }
 
-  Table->Length = (UINT32)WriteOff;
-  *TableSize    = WriteOff;
+  for (Idx = 0; Idx < KeptCount; Idx++) {
+    UINT8  Type;
+    UINT8  Len;
+
+    ReadOff  = OldOffs[Idx];
+    WriteOff = NewOffs[Idx];
+    Type     = Bytes[ReadOff];
+    Len      = Bytes[ReadOff + 1u];
+
+    if (WriteOff != ReadOff) {
+      CopyMem (Bytes + WriteOff, Bytes + ReadOff, Len);
+    }
+
+    if (Type == EFI_ACPI_6_3_PPTT_TYPE_PROCESSOR) {
+      EFI_ACPI_6_3_PPTT_STRUCTURE_PROCESSOR  Proc;
+      UINT32                                 ResIdx;
+
+      CopyMem (&Proc, Bytes + WriteOff, sizeof (Proc));
+      if (Proc.Parent != 0u) {
+        UINT32  NewParent;
+        AppleAcpiPpttRemapOffset (OldOffs, NewOffs, KeptCount, Proc.Parent, &NewParent);
+        Proc.Parent = NewParent;
+        CopyMem (Bytes + WriteOff, &Proc, sizeof (Proc));
+      }
+      for (ResIdx = 0; ResIdx < Proc.NumberOfPrivateResources; ResIdx++) {
+        UINTN   ResByteOff = WriteOff + sizeof (Proc) + (UINTN)ResIdx * sizeof (UINT32);
+        UINT32  ResOff;
+        UINT32  NewResOff;
+
+        CopyMem (&ResOff, Bytes + ResByteOff, sizeof (ResOff));
+        if (ResOff != 0u) {
+          AppleAcpiPpttRemapOffset (OldOffs, NewOffs, KeptCount, ResOff, &NewResOff);
+          CopyMem (Bytes + ResByteOff, &NewResOff, sizeof (NewResOff));
+        }
+      }
+    } else if (Type == EFI_ACPI_6_3_PPTT_TYPE_CACHE) {
+      EFI_ACPI_6_3_PPTT_STRUCTURE_CACHE  Cache;
+
+      CopyMem (&Cache, Bytes + WriteOff, sizeof (Cache));
+      if (Cache.NextLevelOfCache != 0u) {
+        UINT32  NewNext;
+        AppleAcpiPpttRemapOffset (
+          OldOffs,
+          NewOffs,
+          KeptCount,
+          Cache.NextLevelOfCache,
+          &NewNext
+          );
+        Cache.NextLevelOfCache = NewNext;
+        CopyMem (Bytes + WriteOff, &Cache, sizeof (Cache));
+      }
+    }
+  }
+
+  Table->Length = (UINT32)FinalLen;
+  *TableSize    = FinalLen;
   DEBUG ((
     DEBUG_ERROR,
     "%a: PPTT trimmed %u absent leaf core(s) (len %u -> %u)\n",
     __FUNCTION__,
     Dropped,
     (UINT32)OrigLen,
-    (UINT32)WriteOff
+    (UINT32)FinalLen
     ));
 }
 
