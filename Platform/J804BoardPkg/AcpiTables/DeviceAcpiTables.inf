@@ -29,6 +29,8 @@
   ISP.asl
   MESA.asl
   ANE.asl
+  GPUF.asl
+  GPU.asl
 
 [Packages]
   ArmPkg/ArmPkg.dec

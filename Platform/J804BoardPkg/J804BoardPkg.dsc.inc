@@ -32,3 +32,4 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleCpuFreqAcpiPolicy|TRUE
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpAcpiPolicy|TRUE
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleN1BusHandoff|TRUE
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ804UnifiedDisplay|TRUE
