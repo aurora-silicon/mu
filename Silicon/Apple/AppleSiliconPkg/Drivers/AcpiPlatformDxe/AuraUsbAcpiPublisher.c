@@ -87,6 +87,7 @@ typedef struct {
 
   UINT64                      AtcPortBase;
   UINT64                      AtcPortStride;
+  UINT64                      PortAtcBase[AURA_USB_MAX_PORTS_CAP]; /* Optional per-port override (0 => Base + p*Stride) */
   UINT32                      Axi2afAliasPort; /* 0xFF if none */
   UINT64                      Axi2afAliasIpa;
 
@@ -227,6 +228,32 @@ STATIC CONST AURA_USB_PORT_WINDOW  mT8142TypecPortWindows[] = {
   { 0x02800000ULL, 0x04000ULL, FALSE }, /* usb2_evt (digital) */
   { 0x02A84000ULL, 0x04000ULL, FALSE }, /* pipehandler */
   { 0x02200000ULL, 0x04000ULL, FALSE }, /* drd_cfg */
+};
+
+STATIC CONST AURA_USB_PORT_WINDOW  mT8152TypecPortWindows[] = {
+  { 0x03000000ULL, 0x58000ULL, FALSE }, /* core + dpxbar + lpdptx */
+  { 0x00000000ULL, 0x08000ULL, TRUE  }, /* axi2af */
+  { 0x00020000ULL, 0x04000ULL, FALSE }, /* lioa */
+  { 0x02418000ULL, 0x04000ULL, FALSE }, /* usb2phy (atc-phy reg[0]) */
+  { 0x02410000ULL, 0x04000ULL, FALSE }, /* usb2_evt (usb-drd reg[5]) */
+  { 0x02448000ULL, 0x04000ULL, FALSE }, /* pipehandler (atc-phy reg[1]) */
+  { 0x02440000ULL, 0x04000ULL, FALSE }, /* drd_cfg (usb-drd reg[1]) */
+};
+
+STATIC CONST AURA_USB_MMIO_WINDOW  mT8152Usb4PortWindows[] = {
+  { 0x01F00000ULL, 0x100000ULL }, /* 0: acio NHI (Type 7) */
+  { 0x01AC0000ULL, 0x00C000ULL }, /* 1: acio RC (top + hbw + lbw) */
+  { 0x01E44000ULL, 0x004000ULL }, /* 2: acio pcie_adapter */
+  { 0x01C80000ULL, 0x004000ULL }, /* 3: acio aux / router_ap_fw */
+  { 0x01100000ULL, 0x004000ULL }, /* 4: acio-cpu cpu */
+  { 0x01178000ULL, 0x004000ULL }, /* 5: acio-cpu mbox (acio-cpu reg[0]) */
+  { 0x01080000ULL, 0x026000ULL }, /* 6: acio SRAM */
+  { 0x01A80000ULL, 0x00C000ULL }, /* 7: dart-acio (Gen3 DART) */
+  { 0x04034000ULL, 0x004000ULL }, /* 8: apciec RC */
+  { 0x04020000ULL, 0x008000ULL }, /* 9: apciec port0 */
+  { 0x04038000ULL, 0x004000ULL }, /* 10: apciec fabric */
+  { 0x0402C000ULL, 0x004000ULL }, /* 11: apciec ltssm */
+  { 0x04000000ULL, 0x00C000ULL }, /* 12: dart-apciec (Gen3 DART) */
 };
 
 STATIC CONST AURA_USB_PORT_WINDOW  mJ516cTypecPortWindows[] = {
@@ -473,6 +500,69 @@ STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
     .ApciecTunables       = NULL,
     .ApciecTunableCount   = 0U,
     .DartTunableRegSize   = 0x04000U,
+  },
+  {
+    /* J804 (Mac18,1 / T8152 / M6 MacBook Pro 14-inch).
+     * Ports present on J804: 0 (proxy), 1 (left-front), 3 (right-side); port 2 is absent.
+     * Opt-in via /chosen/aura,windows-usb-j804-v1 so legacy carrier D4 boots remain unaffected. */
+    .ChipId               = 0x8152U,
+    .BoardId              = 0x22U,
+    .BoardName            = "J804",
+    .PolicyChosenProp     = "aura,windows-usb-j804-v1",
+    .MaxPorts             = 4U,
+    .MaxSections          = 128U,
+    .TypecOemTableId      = "J804TYPC",
+    .TypecHid             = "AURA8158",
+    .Usb4OemTableId       = "J804USB4",
+    .Usb4Hid              = "AURA8159",
+    .AtcPortBase          = 0x0000000400000000ULL,
+    .AtcPortStride        = 0x0000000008000000ULL,
+    /* Live J804 ADT: atc-phy0=0x400..., atc-phy1=0x408..., atc-phy3=0x410... */
+    .PortAtcBase          = {
+      0x0000000400000000ULL,
+      0x0000000408000000ULL,
+      0ULL,
+      0x0000000410000000ULL,
+    },
+    .Axi2afAliasPort      = 0xFFU,
+    .Axi2afAliasIpa       = 0ULL,
+    .TypecPreHandoffMmio  = {
+      { 0x0000000308908000ULL, 0x00004000ULL }, /* NUB_SPMI_A0 */
+      { 0x0000000308290100ULL, 0x00000100ULL }, /* PMGR_NUB_USBC (ATC0..3_USB_AON/USB) */
+      { 0x0000000300700960ULL, 0x00000060ULL }, /* PMGR_ATC_COMMON (ATC0/1/3_COMMON) */
+    },
+    .TypecPostHandoffMmio = { 0x0000000308A08000ULL, 0x00004000ULL }, /* NUB_SPMI_A1 */
+    .TypecPortWindows     = mT8152TypecPortWindows,
+    .TypecPortWindowCount = ARRAY_SIZE (mT8152TypecPortWindows),
+    .TypecIrqs            = { 682U, 684U },
+    .TypecIrqCount        = 2U,
+    .Usb4PreHandoffMmio   = {
+      { 0x0000000300780000ULL, 0x00004000ULL }, /* CIO_RESET */
+      { 0x0000000300700F60ULL, 0x000000C0ULL }, /* PMGR_ATC_CIO (ATC0/1/3_PCIE/CIO) */
+      { 0x0000000300701300ULL, 0x000000C0ULL }, /* PMGR_ATC_CIO_SUB (ATC0/1/3_CIO_PCIE/USB) */
+    },
+    .Usb4PostHandoffMmio  = { 0x0000000310824000ULL, 0x00004000ULL }, /* AOP_GPIO0 */
+    .Usb4PortWindows      = mT8152Usb4PortWindows,
+    .Usb4PortWindowCount  = ARRAY_SIZE (mT8152Usb4PortWindows),
+    .EcamBase             = 0x0000001C50000000ULL,
+    .EcamStride           = 0x0000000010000000ULL,
+    .EcamMapSize          = 0x01000000ULL,
+    /* Matched to T8152J804Topology.h / CSRT.aslc aliases:
+     *   port 1: tx0=987(1712), rx0=986(1700), dart-acio=985(1727), dart-apciec=984(1681)
+     *   port 3: tx0=983(1854), rx0=982(1842), dart-acio=981(1869), dart-apciec=980(1823) */
+    .Usb4PortIrqs         = {
+      { 0U },
+      { 987U, 986U, 985U, 984U, 985U, 987U, 986U },
+      { 0U },
+      { 983U, 982U, 981U, 980U, 981U, 983U, 982U },
+    },
+    .Apciec0MsiGsivBase   = 0U,
+    .HasLioaTunable       = TRUE,
+    .AcioTunables         = mAcioV2Tunables,
+    .AcioTunableCount     = ARRAY_SIZE (mAcioV2Tunables),
+    .ApciecTunables       = mApciecV2Tunables,
+    .ApciecTunableCount   = ARRAY_SIZE (mApciecV2Tunables),
+    .DartTunableRegSize   = 0x0C000U,
   },
 };
 
@@ -856,6 +946,19 @@ ReadHpmUsid (
 }
 
 STATIC
+UINT64
+BoardPortAtcBase (
+  IN CONST AURA_USB_BOARD_DESC  *Board,
+  IN UINT32                     PortIndex
+  )
+{
+  if ((PortIndex < AURA_USB_MAX_PORTS_CAP) && (Board->PortAtcBase[PortIndex] != 0ULL)) {
+    return Board->PortAtcBase[PortIndex];
+  }
+  return Board->AtcPortBase + (UINT64)PortIndex * Board->AtcPortStride;
+}
+
+STATIC
 EFI_STATUS
 InstallTypecSsdt (
   IN EFI_ACPI_TABLE_PROTOCOL    *AcpiTable,
@@ -907,7 +1010,7 @@ InstallTypecSsdt (
 
   /* Per-guest-port resources, in bitmask order. */
   for (p = 0; p < Board->MaxPorts; p++) {
-    UINT64  PortBase = Board->AtcPortBase + (UINT64)p * Board->AtcPortStride;
+    UINT64  PortBase = BoardPortAtcBase (Board, p);
     if ((GuestPortMask & (1U << p)) == 0) {
       continue;
     }
@@ -1022,7 +1125,7 @@ InstallUsb4Ssdt (
 
   /* Per-guest-port resources, in bitmask order (ATC windows + ECAM). */
   for (p = 0; p < Board->MaxPorts; p++) {
-    UINT64  PortBase = Board->AtcPortBase + (UINT64)p * Board->AtcPortStride;
+    UINT64  PortBase = BoardPortAtcBase (Board, p);
     if ((GuestPortMask & (1U << p)) == 0) {
       continue;
     }

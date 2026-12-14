@@ -443,9 +443,11 @@ AppleApplyUsbDisabledPolicy (
     AML_NODE_HANDLE  X0Node = NULL;
     AML_NODE_HANDLE  X1Node = NULL;
     AML_NODE_HANDLE  X2Node = NULL;
+    AML_NODE_HANDLE  X3Node = NULL;
     UINT64           X0En   = (!Disabled && (dt_get ("usb-drd0") != NULL)) ? 1 : 0;
     UINT64           X1En   = (!Disabled && (dt_get ("usb-drd1") != NULL)) ? 1 : 0;
     UINT64           X2En   = (!Disabled && (dt_get ("usb-drd2") != NULL)) ? 1 : 0;
+    UINT64           X3En   = (!Disabled && (dt_get ("usb-drd3") != NULL)) ? 1 : 0;
 
     if (!EFI_ERROR (AmlFindNode (Root, "\\_SB.X0EN", &X0Node)) && (X0Node != NULL)) {
       Status = AmlNameOpUpdateInteger ((AML_OBJECT_NODE_HANDLE)X0Node, X0En);
@@ -465,6 +467,12 @@ AppleApplyUsbDisabledPolicy (
         goto Done;
       }
     }
+    if (!EFI_ERROR (AmlFindNode (Root, "\\_SB.X3EN", &X3Node)) && (X3Node != NULL)) {
+      Status = AmlNameOpUpdateInteger ((AML_OBJECT_NODE_HANDLE)X3Node, X3En);
+      if (EFI_ERROR (Status)) {
+        goto Done;
+      }
+    }
     Status = AmlSerializeDefinitionBlock (Root, &Updated);
     if (!EFI_ERROR (Status)) {
       gBS->FreePool (*Table);
@@ -472,8 +480,8 @@ AppleApplyUsbDisabledPolicy (
       Updated = NULL;
       DEBUG ((
         DEBUG_INIT | DEBUG_INFO,
-        "Aura USB: policy applied (AUSD=%u X0EN=%llu X1EN=%llu X2EN=%llu)\n",
-        Disabled, X0En, X1En, X2En
+        "Aura USB: policy applied (AUSD=%u X0EN=%llu X1EN=%llu X2EN=%llu X3EN=%llu)\n",
+        Disabled, X0En, X1En, X2En, X3En
         ));
     }
   }
@@ -731,6 +739,57 @@ AppleN1TableAdmitted (
   DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura N1: cold ROM and clean SID0 verified; publishing AURA8130\n"));
   return TRUE;
 }
+
+#define J804_MEDIA_CAPS_CALL  0x4A384D4544434150ULL /* "J8MEDCAP" */
+#define J804_MEDIA_CAPS_ACK   0x4A384D45444F4BULL   /* "J8MEDOK\0" */
+#define J804_MEDIA_CAP_AUDIO  (1ULL << 0)
+#define J804_MEDIA_CAP_ISP    (1ULL << 1)
+#define J804_MEDIA_CAP_MESA   (1ULL << 2)
+#define J804_MEDIA_CAP_ANE    (1ULL << 4)
+
+STATIC
+BOOLEAN
+AppleJ804MediaTableAdmitted (
+  IN CONST EFI_ACPI_DESCRIPTION_HEADER  *Table,
+  IN UINTN                              Size
+  )
+{
+  UINT64        RequiredCap = 0;
+  ARM_HVC_ARGS  Call;
+
+  if ((Size < sizeof (*Table)) ||
+      (Table->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')))
+  {
+    return TRUE;
+  }
+
+  if (CompareMem (&Table->OemTableId, "J804AUD0", 8) == 0) {
+    RequiredCap = J804_MEDIA_CAP_AUDIO;
+  } else if (CompareMem (&Table->OemTableId, "J804ISP0", 8) == 0) {
+    RequiredCap = J804_MEDIA_CAP_ISP;
+  } else if (CompareMem (&Table->OemTableId, "J804MES0", 8) == 0) {
+    RequiredCap = J804_MEDIA_CAP_MESA;
+  } else if (CompareMem (&Table->OemTableId, "J804ANE0", 8) == 0) {
+    RequiredCap = J804_MEDIA_CAP_ANE;
+  } else {
+    return TRUE;
+  }
+
+  ZeroMem (&Call, sizeof (Call));
+  Call.Arg0 = J804_MEDIA_CAPS_CALL;
+  ArmCallHvc (&Call);
+  if ((Call.Arg0 != J804_MEDIA_CAPS_ACK) || ((Call.Arg1 & RequiredCap) == 0ULL)) {
+    DEBUG ((
+      DEBUG_INIT | DEBUG_INFO,
+      "Aura J804 media: cap 0x%lx not armed by EL2; withholding %.8a\n",
+      RequiredCap,
+      (CONST CHAR8 *)&Table->OemTableId
+      ));
+    return FALSE;
+  }
+
+  return TRUE;
+}
 /**
   Entrypoint of Acpi Platform driver.
 
@@ -828,6 +887,7 @@ AcpiPlatformEntryPoint (
       }
       if (!AppleN1TableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
           !AppleMtpTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
+          !AppleJ804MediaTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
           !AppleMcfgTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
           !AppleG17GpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
           !AppleJ813DisplayTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
