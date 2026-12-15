@@ -57,9 +57,32 @@
 #include "AuraJ516cGpuDevice.h"
 #include "AuraJ313GpuDevice.h"
 #include "AuraJ804GpuDevice.h"
+#include "AuraGenericGpuDevice.h"
 #include "AuraUsbAcpiPublisher.h"
 
 #include <AuroraNv2Ctl.h>
+
+STATIC
+BOOLEAN
+IsStaticGpuSsdt (
+  IN CONST EFI_ACPI_DESCRIPTION_HEADER  *Hdr
+  )
+{
+  if ((Hdr == NULL) ||
+      (Hdr->Signature != EFI_ACPI_6_3_SECONDARY_SYSTEM_DESCRIPTION_TABLE_SIGNATURE))
+  {
+    return FALSE;
+  }
+
+  return (CompareMem (&Hdr->OemTableId, "AURA817F", 8) == 0) ||
+         (CompareMem (&Hdr->OemTableId, "AURA817P", 8) == 0) ||
+         (CompareMem (&Hdr->OemTableId, "AURA817G", 8) == 0) ||
+         (CompareMem (&Hdr->OemTableId, "AURA815F", 8) == 0) ||
+         (CompareMem (&Hdr->OemTableId, "AURA815G", 8) == 0) ||
+         (CompareMem (&Hdr->OemTableId, "AURA603F", 8) == 0) ||
+         (CompareMem (&Hdr->OemTableId, "AURA810F", 8) == 0) ||
+         (CompareMem (&Hdr->OemTableId, "AURA6030", 8) == 0);
+}
 
 #define APPLE_ANS_ACPI_OEM_ID        "NTASP "
 
@@ -821,13 +844,15 @@ AcpiPlatformEntryPoint (
   UINTN                          Size;
   UINT32                         Signature;
   BOOLEAN                        BoardFadtInstalled;
+  BOOLEAN                        StaticGpuTableInstalled;
   BOOLEAN                        Nv2Armed;
 
-  Instance           = 0;
-  CurrentTable       = NULL;
-  TableHandle        = 0;
-  BoardFadtInstalled = FALSE;
-  Nv2Armed           = FALSE;
+  Instance                = 0;
+  CurrentTable            = NULL;
+  TableHandle             = 0;
+  BoardFadtInstalled      = FALSE;
+  StaticGpuTableInstalled = FALSE;
+  Nv2Armed                = FALSE;
 
   DEBUG((DEBUG_ERROR, "%a: AcpiPlatform driver started\n", __FUNCTION__));
 
@@ -919,6 +944,10 @@ AcpiPlatformEntryPoint (
       // Checksum ACPI table
       //
       AppleAcpiPlatformChecksum ((UINT8 *)CurrentTable, TableSize);
+
+      if (IsStaticGpuSsdt ((CONST EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)) {
+        StaticGpuTableInstalled = TRUE;
+      }
 
       //
       // Install ACPI table
@@ -1029,6 +1058,10 @@ AcpiPlatformEntryPoint (
       //
       AppleAcpiPlatformChecksum ((UINT8 *)CurrentTable, TableSize);
 
+      if (IsStaticGpuSsdt ((CONST EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)) {
+        StaticGpuTableInstalled = TRUE;
+      }
+
       //
       // Install ACPI table
       //
@@ -1094,6 +1127,10 @@ AcpiPlatformEntryPoint (
       // Checksum ACPI table
       //
       AppleAcpiPlatformChecksum ((UINT8 *)CurrentTable, TableSize);
+
+      if (IsStaticGpuSsdt ((CONST EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)) {
+        StaticGpuTableInstalled = TRUE;
+      }
 
       //
       // Install ACPI table
@@ -1186,6 +1223,10 @@ AcpiPlatformEntryPoint (
       //
       AppleAcpiPlatformChecksum ((UINT8 *)CurrentTable, TableSize);
 
+      if (IsStaticGpuSsdt ((CONST EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)) {
+        StaticGpuTableInstalled = TRUE;
+      }
+
       //
       // Install ACPI table
       //
@@ -1245,7 +1286,17 @@ AcpiPlatformEntryPoint (
 
 #if NTASI_GPU_RESOURCE_PROFILE
   NtasiPublishGpuIfEnabled (AcpiTable);
+  StaticGpuTableInstalled = TRUE;
 #endif
+
+  // Fallback live-ADT unified GPU + Display SSDT (AURAAGX0) for boards that do
+  // not ship a board-specific GPU SSDT. Non-fatal and opt-in via Aura marker.
+  if (!StaticGpuTableInstalled) {
+    EFI_STATUS  GenGpuStatus = AuraInstallGenericGpuTable (AcpiTable);
+    if (EFI_ERROR (GenGpuStatus) && (GenGpuStatus != EFI_NOT_FOUND)) {
+      DEBUG ((DEBUG_ERROR, "Aura Generic GPU ACPI: SSDT installation failed: %r\n", GenGpuStatus));
+    }
+  }
 
 #if NTASI_ENABLE_WIRELESS_DART_HANDOFF
   //
