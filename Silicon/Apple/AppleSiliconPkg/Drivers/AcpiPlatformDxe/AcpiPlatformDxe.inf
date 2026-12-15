@@ -44,6 +44,8 @@
   AuraJ813DisplayDevice.h
   AuraJ813UnifiedDisplay.c
   AuraJ813UnifiedDisplay.h
+  AuraGenericGpuDevice.c
+  AuraGenericGpuDevice.h
   AuraUsbAcpiPublisher.c
   AuraUsbAcpiPublisher.h
 
