@@ -406,6 +406,365 @@ AppleAcpiTrimMadtToAdt (
           __FUNCTION__, Result.Kept, Result.Dropped));
 }
 
+STATIC
+BOOLEAN
+AppleAcpiBuildLiveCpuUidMask (
+  IN  EFI_FIRMWARE_VOLUME2_PROTOCOL  *FwVol,
+  OUT UINT64                         *UidMaskOut
+  )
+{
+  UINTN                           ScanIdx;
+  EFI_STATUS                      Status;
+  EFI_ACPI_COMMON_HEADER          *ScanTable;
+  UINTN                           Size;
+  UINT32                          FvStatus;
+  UINT64                          Mask;
+
+  *UidMaskOut = 0ULL;
+  if ((FwVol == NULL) || (dt_get ("/cpus") == NULL)) {
+    return FALSE;
+  }
+
+  for (ScanIdx = 0; ; ScanIdx++) {
+    ScanTable = NULL;
+    Size      = 0;
+    FvStatus  = 0;
+    Status    = FwVol->ReadSection (
+                         FwVol,
+                         (EFI_GUID *)PcdGetPtr (PcdSocAcpiTableStorageFile),
+                         EFI_SECTION_RAW,
+                         ScanIdx,
+                         (VOID **)&ScanTable,
+                         &Size,
+                         &FvStatus
+                         );
+    if (EFI_ERROR (Status)) {
+      break;
+    }
+
+    if ((Size >= sizeof (EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER)) &&
+        (((EFI_ACPI_DESCRIPTION_HEADER *)ScanTable)->Signature ==
+         EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_SIGNATURE))
+    {
+      UINT8   *Bytes   = (UINT8 *)ScanTable;
+      UINTN   TableLen = ((EFI_ACPI_DESCRIPTION_HEADER *)ScanTable)->Length;
+      UINTN   Off      = NTASI_MADT_HEADER_SIZE;
+
+      if (TableLen > Size) {
+        TableLen = Size;
+      }
+
+      Mask = 0ULL;
+      while (Off + 2u <= TableLen) {
+        UINT8  Type = Bytes[Off];
+        UINT8  Len  = Bytes[Off + 1u];
+
+        if ((Len < 2u) || (Off + Len > TableLen)) {
+          break;
+        }
+        if ((Type == NTASI_MADT_TYPE_GICC) &&
+            (Len >= NTASI_MADT_GICC_MPIDR_OFFSET + 8u))
+        {
+          UINT32  Uid;
+          UINT64  Mpidr;
+
+          CopyMem (&Uid, Bytes + Off + NTASI_MADT_GICC_UID_OFFSET, sizeof (Uid));
+          Mpidr = NtasiMadtGiccMpidr (Bytes + Off);
+          if ((Uid < 64u) &&
+              (AppleAcpiAdtHasCpu (NtasiMadtCpuIdFromMpidr (Mpidr), NULL) == NTASI_MADT_TRUE))
+          {
+            Mask |= (1ULL << Uid);
+          }
+        }
+        Off += Len;
+      }
+
+      gBS->FreePool (ScanTable);
+      if (Mask != 0ULL) {
+        *UidMaskOut = Mask;
+        return TRUE;
+      }
+      return FALSE;
+    }
+
+    gBS->FreePool (ScanTable);
+  }
+
+  return FALSE;
+}
+
+STATIC
+VOID
+AppleAcpiPatchCpuSsdtMask (
+  IN OUT EFI_ACPI_COMMON_HEADER  **Table,
+  IN OUT UINTN                   *TableSize,
+  IN     UINT64                  LiveCpuUidMask
+  )
+{
+  EFI_ACPI_DESCRIPTION_HEADER  *Header  = (EFI_ACPI_DESCRIPTION_HEADER *)*Table;
+  EFI_ACPI_DESCRIPTION_HEADER  *Updated = NULL;
+  AML_ROOT_NODE_HANDLE         Root     = NULL;
+  AML_NODE_HANDLE              MaskNode = NULL;
+  EFI_STATUS                   Status;
+
+  if ((Header == NULL) ||
+      (Header->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')))
+  {
+    return;
+  }
+
+  Status = AmlParseDefinitionBlock (Header, &Root);
+  if (EFI_ERROR (Status)) {
+    return;
+  }
+
+  Status = AmlFindNode (Root, "\\_SB.DIE0.CMAS", &MaskNode);
+  if (EFI_ERROR (Status) || (MaskNode == NULL)) {
+    goto Done;
+  }
+
+  Status = AmlNameOpUpdateInteger ((AML_OBJECT_NODE_HANDLE)MaskNode, LiveCpuUidMask);
+  if (EFI_ERROR (Status)) {
+    goto Done;
+  }
+
+  Status = AmlSerializeDefinitionBlock (Root, &Updated);
+  if (!EFI_ERROR (Status) && (Updated != NULL)) {
+    gBS->FreePool (*Table);
+    *Table     = (EFI_ACPI_COMMON_HEADER *)Updated;
+    *TableSize = Updated->Length;
+    Updated    = NULL;
+    DEBUG ((
+      DEBUG_ERROR,
+      "%a: CPU SSDT CMAS patched to 0x%Lx\n",
+      __FUNCTION__,
+      LiveCpuUidMask
+      ));
+  }
+
+Done:
+  if (Updated != NULL) {
+    gBS->FreePool (Updated);
+  }
+  if (Root != NULL) {
+    AmlDeleteTree (Root);
+  }
+}
+
+STATIC
+BOOLEAN
+AppleAcpiPpttRemapOffset (
+  IN  CONST UINT32  *OldOffs,
+  IN  CONST UINT32  *NewOffs,
+  IN  UINTN         KeptCount,
+  IN  UINT32        OldOffset,
+  OUT UINT32        *NewOffset
+  )
+{
+  UINTN  Idx;
+
+  if (OldOffset == 0u) {
+    *NewOffset = 0u;
+    return TRUE;
+  }
+
+  for (Idx = 0; Idx < KeptCount; Idx++) {
+    if (OldOffs[Idx] == OldOffset) {
+      *NewOffset = NewOffs[Idx];
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+STATIC
+VOID
+AppleAcpiTrimPpttToUidMask (
+  IN OUT EFI_ACPI_DESCRIPTION_HEADER  *Table,
+  IN OUT UINTN                        *TableSize,
+  IN     UINT64                       LiveCpuUidMask
+  )
+{
+  UINT8   *Bytes;
+  UINTN   OrigLen;
+  UINTN   ReadOff;
+  UINTN   WriteOff;
+  UINTN   FinalLen;
+  UINT32  OldOffs[128];
+  UINT32  NewOffs[128];
+  UINTN   KeptCount;
+  UINT32  Dropped;
+  UINTN   Idx;
+
+  if ((Table == NULL) || (TableSize == NULL) ||
+      (*TableSize < sizeof (EFI_ACPI_DESCRIPTION_HEADER)))
+  {
+    return;
+  }
+
+  Bytes     = (UINT8 *)Table;
+  OrigLen   = *TableSize;
+  ReadOff   = sizeof (EFI_ACPI_DESCRIPTION_HEADER);
+  WriteOff  = ReadOff;
+  KeptCount = 0;
+  Dropped   = 0;
+
+  while (ReadOff + sizeof (EFI_ACPI_6_3_PPTT_STRUCTURE_HEADER) <= OrigLen) {
+    EFI_ACPI_6_3_PPTT_STRUCTURE_HEADER  *Hdr =
+      (EFI_ACPI_6_3_PPTT_STRUCTURE_HEADER *)(Bytes + ReadOff);
+    BOOLEAN  Drop = FALSE;
+
+    if ((Hdr->Length < sizeof (EFI_ACPI_6_3_PPTT_STRUCTURE_HEADER)) ||
+        (ReadOff + Hdr->Length > OrigLen))
+    {
+      return;
+    }
+
+    if ((Hdr->Type == EFI_ACPI_6_3_PPTT_TYPE_PROCESSOR) &&
+        (Hdr->Length >= sizeof (EFI_ACPI_6_3_PPTT_STRUCTURE_PROCESSOR)))
+    {
+      EFI_ACPI_6_3_PPTT_STRUCTURE_PROCESSOR  Proc;
+
+      CopyMem (&Proc, Bytes + ReadOff, sizeof (Proc));
+      if ((Proc.Flags.NodeIsALeaf == EFI_ACPI_6_3_PPTT_NODE_IS_LEAF) &&
+          (Proc.Flags.AcpiProcessorIdValid == EFI_ACPI_6_3_PPTT_PROCESSOR_ID_VALID) &&
+          (Proc.AcpiProcessorId < 64u) &&
+          ((LiveCpuUidMask & (1ULL << Proc.AcpiProcessorId)) == 0ULL))
+      {
+        Drop = TRUE;
+      }
+    }
+
+    if (Drop) {
+      Dropped++;
+    } else {
+      if (KeptCount >= ARRAY_SIZE (OldOffs)) {
+        return;
+      }
+      OldOffs[KeptCount] = (UINT32)ReadOff;
+      NewOffs[KeptCount] = (UINT32)WriteOff;
+      KeptCount++;
+      WriteOff += Hdr->Length;
+    }
+
+    ReadOff += Hdr->Length;
+  }
+
+  if (Dropped == 0u) {
+    return;
+  }
+
+  FinalLen = WriteOff;
+
+  // Validate all internal PPTT offset references before mutating the table so
+  // any unresolvable offset aborts the trim cleanly without corrupting PPTT.
+  for (Idx = 0; Idx < KeptCount; Idx++) {
+    UINTN   Off  = OldOffs[Idx];
+    UINT8   Type = Bytes[Off];
+    UINT8   Len  = Bytes[Off + 1u];
+    UINT32  Mapped;
+
+    if (Type == EFI_ACPI_6_3_PPTT_TYPE_PROCESSOR) {
+      EFI_ACPI_6_3_PPTT_STRUCTURE_PROCESSOR  Proc;
+      UINT32                                 ResIdx;
+
+      if (Len < sizeof (Proc)) {
+        return;
+      }
+      CopyMem (&Proc, Bytes + Off, sizeof (Proc));
+      if (Proc.NumberOfPrivateResources > (UINT32)((Len - sizeof (Proc)) / sizeof (UINT32))) {
+        return;
+      }
+      if (!AppleAcpiPpttRemapOffset (OldOffs, NewOffs, KeptCount, Proc.Parent, &Mapped)) {
+        return;
+      }
+      for (ResIdx = 0; ResIdx < Proc.NumberOfPrivateResources; ResIdx++) {
+        UINT32  ResOff;
+        CopyMem (&ResOff, Bytes + Off + sizeof (Proc) + (UINTN)ResIdx * sizeof (UINT32), sizeof (ResOff));
+        if (!AppleAcpiPpttRemapOffset (OldOffs, NewOffs, KeptCount, ResOff, &Mapped)) {
+          return;
+        }
+      }
+    } else if (Type == EFI_ACPI_6_3_PPTT_TYPE_CACHE) {
+      EFI_ACPI_6_3_PPTT_STRUCTURE_CACHE  Cache;
+
+      if (Len < sizeof (Cache)) {
+        return;
+      }
+      CopyMem (&Cache, Bytes + Off, sizeof (Cache));
+      if (!AppleAcpiPpttRemapOffset (OldOffs, NewOffs, KeptCount, Cache.NextLevelOfCache, &Mapped)) {
+        return;
+      }
+    }
+  }
+
+  for (Idx = 0; Idx < KeptCount; Idx++) {
+    UINT8  Type;
+    UINT8  Len;
+
+    ReadOff  = OldOffs[Idx];
+    WriteOff = NewOffs[Idx];
+    Type     = Bytes[ReadOff];
+    Len      = Bytes[ReadOff + 1u];
+
+    if (WriteOff != ReadOff) {
+      CopyMem (Bytes + WriteOff, Bytes + ReadOff, Len);
+    }
+
+    if (Type == EFI_ACPI_6_3_PPTT_TYPE_PROCESSOR) {
+      EFI_ACPI_6_3_PPTT_STRUCTURE_PROCESSOR  Proc;
+      UINT32                                 ResIdx;
+
+      CopyMem (&Proc, Bytes + WriteOff, sizeof (Proc));
+      if (Proc.Parent != 0u) {
+        UINT32  NewParent;
+        AppleAcpiPpttRemapOffset (OldOffs, NewOffs, KeptCount, Proc.Parent, &NewParent);
+        Proc.Parent = NewParent;
+        CopyMem (Bytes + WriteOff, &Proc, sizeof (Proc));
+      }
+      for (ResIdx = 0; ResIdx < Proc.NumberOfPrivateResources; ResIdx++) {
+        UINTN   ResByteOff = WriteOff + sizeof (Proc) + (UINTN)ResIdx * sizeof (UINT32);
+        UINT32  ResOff;
+        UINT32  NewResOff;
+
+        CopyMem (&ResOff, Bytes + ResByteOff, sizeof (ResOff));
+        if (ResOff != 0u) {
+          AppleAcpiPpttRemapOffset (OldOffs, NewOffs, KeptCount, ResOff, &NewResOff);
+          CopyMem (Bytes + ResByteOff, &NewResOff, sizeof (NewResOff));
+        }
+      }
+    } else if (Type == EFI_ACPI_6_3_PPTT_TYPE_CACHE) {
+      EFI_ACPI_6_3_PPTT_STRUCTURE_CACHE  Cache;
+
+      CopyMem (&Cache, Bytes + WriteOff, sizeof (Cache));
+      if (Cache.NextLevelOfCache != 0u) {
+        UINT32  NewNext;
+        AppleAcpiPpttRemapOffset (
+          OldOffs,
+          NewOffs,
+          KeptCount,
+          Cache.NextLevelOfCache,
+          &NewNext
+          );
+        Cache.NextLevelOfCache = NewNext;
+        CopyMem (Bytes + WriteOff, &Cache, sizeof (Cache));
+      }
+    }
+  }
+
+  Table->Length = (UINT32)FinalLen;
+  *TableSize    = FinalLen;
+  DEBUG ((
+    DEBUG_ERROR,
+    "%a: PPTT trimmed %u absent leaf core(s) (len %u -> %u)\n",
+    __FUNCTION__,
+    Dropped,
+    (UINT32)OrigLen,
+    (UINT32)FinalLen
+    ));
+}
+
 // EFI_STATUS AcpiPlatformInstallMadtTable(VOID) {
 //   //
 //   // We need to install an MADT - we can use the same table regardless of
@@ -881,6 +1240,7 @@ AcpiPlatformEntryPoint (
   //
   // Read tables from the storage file.
   //
+  Nv2Armed = AuroraNv2IsArmed ();
   while (Status == EFI_SUCCESS) {
     Status = FwVol->ReadSection (
                       FwVol,
@@ -892,6 +1252,23 @@ AcpiPlatformEntryPoint (
                       &FvStatus
                       );
     if (!EFI_ERROR (Status)) {
+      //
+      // Under FEAT_NV2 Virtual EL2, Hyper-V (hvaa64.exe) owns the MADT GICv3
+      // controller and Aura emulates GICD/GICR/CPUIF. Suppress board-FV CSRT
+      // (e.g. J514sBoardPkg/AcpiTables/CSRT.aslc) just like SoC-FV CSRT so
+      // Windows does not bind HalExtAppleInterruptController against AIC3.
+      //
+      if (Nv2Armed &&
+          (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
+           SIGNATURE_32 ('C', 'S', 'R', 'T')))
+      {
+        DEBUG ((DEBUG_ERROR, "%a: FEAT_NV2 armed -> skipping device CSRT (Hyper-V uses MADT GICv3)\n", __FUNCTION__));
+        gBS->FreePool (CurrentTable);
+        Instance++;
+        CurrentTable = NULL;
+        continue;
+      }
+
       //
       // Add the table
       //
@@ -1002,6 +1379,10 @@ AcpiPlatformEntryPoint (
   // Read tables from the storage file.
   //
   Nv2Armed = AuroraNv2IsArmed ();
+  {
+    UINT64   LiveCpuUidMask = 0ULL;
+    BOOLEAN  HasLiveCpuMask = AppleAcpiBuildLiveCpuUidMask (FwVol2, &LiveCpuUidMask);
+
   while (Status == EFI_SUCCESS) {
     Status = FwVol2->ReadSection (
                       FwVol2,
@@ -1051,6 +1432,20 @@ AcpiPlatformEntryPoint (
         if (!Nv2Armed) {
           AppleAcpiStripMadtGicMsiFrames ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, &TableSize);
         }
+      } else if (HasLiveCpuMask &&
+                 (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
+                  SIGNATURE_32 ('S', 'S', 'D', 'T')))
+      {
+        AppleAcpiPatchCpuSsdtMask (&CurrentTable, &TableSize, LiveCpuUidMask);
+      } else if (HasLiveCpuMask &&
+                 (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
+                  EFI_ACPI_6_3_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE_STRUCTURE_SIGNATURE))
+      {
+        AppleAcpiTrimPpttToUidMask (
+          (EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable,
+          &TableSize,
+          LiveCpuUidMask
+          );
       }
 
       //
@@ -1087,6 +1482,7 @@ AcpiPlatformEntryPoint (
       Instance++;
       CurrentTable = NULL;
     }
+  }
   }
 
 

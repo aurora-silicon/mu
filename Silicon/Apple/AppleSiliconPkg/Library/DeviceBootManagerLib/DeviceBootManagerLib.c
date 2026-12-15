@@ -1860,17 +1860,18 @@ AuroraSyncAcpiCsrt (
     return;
   }
 
-  // Load the SoC CSRT table from PcdSocAcpiTableStorageFile and install it so
-  // Windows binds HalExtAppleInterruptController (AicHal) to native AIC3.
+  // Load the board or SoC CSRT table from PcdDeviceAcpiTableStorageFile /
+  // PcdSocAcpiTableStorageFile and install it so Windows binds
+  // HalExtAppleInterruptController (AicHal) to native AIC3.
   {
-    EFI_HANDLE  *FvHandles = NULL;
-    UINTN       FvCount    = 0;
-    UINTN       FvIdx;
-    CONST EFI_GUID  *AcpiFileGuid = (CONST EFI_GUID *)PcdGetPtr (PcdSocAcpiTableStorageFile);
-
-    if (AcpiFileGuid == NULL) {
-      return;
-    }
+    EFI_HANDLE      *FvHandles = NULL;
+    UINTN           FvCount    = 0;
+    UINTN           FvIdx;
+    CONST EFI_GUID  *AcpiFileGuids[2] = {
+      (CONST EFI_GUID *)PcdGetPtr (PcdDeviceAcpiTableStorageFile),
+      (CONST EFI_GUID *)PcdGetPtr (PcdSocAcpiTableStorageFile),
+    };
+    UINTN           GuidIdx;
 
     Status = gBS->LocateHandleBuffer (
                     ByProtocol,
@@ -1883,50 +1884,57 @@ AuroraSyncAcpiCsrt (
       return;
     }
 
-    for (FvIdx = 0; FvIdx < FvCount && !HasCsrt; FvIdx++) {
-      EFI_FIRMWARE_VOLUME2_PROTOCOL  *Fv = NULL;
-      UINTN                          Instance;
-
-      if (EFI_ERROR (gBS->HandleProtocol (FvHandles[FvIdx], &gEfiFirmwareVolume2ProtocolGuid, (VOID **)&Fv)) ||
-          Fv == NULL) {
+    for (GuidIdx = 0; GuidIdx < ARRAY_SIZE (AcpiFileGuids) && !HasCsrt; GuidIdx++) {
+      CONST EFI_GUID  *AcpiFileGuid = AcpiFileGuids[GuidIdx];
+      if (AcpiFileGuid == NULL) {
         continue;
       }
 
-      for (Instance = 0; ; Instance++) {
-        VOID    *Buffer = NULL;
-        UINTN   Size    = 0;
-        UINT32  Auth    = 0;
+      for (FvIdx = 0; FvIdx < FvCount && !HasCsrt; FvIdx++) {
+        EFI_FIRMWARE_VOLUME2_PROTOCOL  *Fv = NULL;
+        UINTN                          Instance;
 
-        Status = Fv->ReadSection (
-                       Fv,
-                       AcpiFileGuid,
-                       EFI_SECTION_RAW,
-                       Instance,
-                       &Buffer,
-                       &Size,
-                       &Auth
-                       );
-        if (EFI_ERROR (Status) || Buffer == NULL) {
-          break;
+        if (EFI_ERROR (gBS->HandleProtocol (FvHandles[FvIdx], &gEfiFirmwareVolume2ProtocolGuid, (VOID **)&Fv)) ||
+            Fv == NULL) {
+          continue;
         }
 
-        if (Size >= sizeof (EFI_ACPI_DESCRIPTION_HEADER)) {
-          EFI_ACPI_DESCRIPTION_HEADER  *Hdr = (EFI_ACPI_DESCRIPTION_HEADER *)Buffer;
-          if (Hdr->Signature == SIGNATURE_32 ('C', 'S', 'R', 'T')) {
-            UINTN       NewKey = 0;
-            EFI_STATUS  InstSt = AcpiTable->InstallAcpiTable (AcpiTable, Buffer, Size, &NewKey);
-            DEBUG ((
-              DEBUG_ERROR,
-              "[Bds] AuroraBios Virtualization=Disabled -> installed native AIC3 CSRT table (size=%u, %r)\n",
-              (UINT32)Size,
-              InstSt
-              ));
-            HasCsrt = !EFI_ERROR (InstSt);
-            FreePool (Buffer);
+        for (Instance = 0; ; Instance++) {
+          VOID    *Buffer = NULL;
+          UINTN   Size    = 0;
+          UINT32  Auth    = 0;
+
+          Status = Fv->ReadSection (
+                         Fv,
+                         AcpiFileGuid,
+                         EFI_SECTION_RAW,
+                         Instance,
+                         &Buffer,
+                         &Size,
+                         &Auth
+                         );
+          if (EFI_ERROR (Status) || Buffer == NULL) {
             break;
           }
+
+          if (Size >= sizeof (EFI_ACPI_DESCRIPTION_HEADER)) {
+            EFI_ACPI_DESCRIPTION_HEADER  *Hdr = (EFI_ACPI_DESCRIPTION_HEADER *)Buffer;
+            if (Hdr->Signature == SIGNATURE_32 ('C', 'S', 'R', 'T')) {
+              UINTN       NewKey = 0;
+              EFI_STATUS  InstSt = AcpiTable->InstallAcpiTable (AcpiTable, Buffer, Size, &NewKey);
+              DEBUG ((
+                DEBUG_ERROR,
+                "[Bds] AuroraBios Virtualization=Disabled -> installed native AIC3 CSRT table (size=%u, %r)\n",
+                (UINT32)Size,
+                InstSt
+                ));
+              HasCsrt = !EFI_ERROR (InstSt);
+              FreePool (Buffer);
+              break;
+            }
+          }
+          FreePool (Buffer);
         }
-        FreePool (Buffer);
       }
     }
 
