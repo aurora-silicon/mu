@@ -1782,10 +1782,42 @@ AuroraSyncAcpiCsrt (
 
   if (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x8152u) {
     //
-    // J804 always uses the carrier's emulated GICv3 (including its GICv2m MSI
-    // frame for SDXC) and has no native AIC3 CSRT table. Never strip GICv2m.
+    // Legacy carrier-only J804 builds omit CPUAcpiTables.inf (no CSRT in FV)
+    // and rely on the carrier's emulated GICv3 + GICv2m MSI frame for SDXC.
+    // Unified 4-tier J804 builds include T8152FamilyPkg/AcpiTables/CSRT.aslc
+    // inside PcdSocAcpiTableStorageFile and participate in CSRT/NV2 sync.
     //
-    return;
+    CONST EFI_GUID  *SocAcpiGuid = (CONST EFI_GUID *)PcdGetPtr (PcdSocAcpiTableStorageFile);
+    EFI_HANDLE      *CheckFvs    = NULL;
+    UINTN           CheckCount   = 0;
+    BOOLEAN         FoundSocAcpi = FALSE;
+
+    if ((SocAcpiGuid != NULL) &&
+        !EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiFirmwareVolume2ProtocolGuid, NULL, &CheckCount, &CheckFvs)))
+    {
+      UINTN  FvI;
+      for (FvI = 0; (FvI < CheckCount) && !FoundSocAcpi; FvI++) {
+        EFI_FIRMWARE_VOLUME2_PROTOCOL  *Fv = NULL;
+        EFI_FV_FILETYPE                Ft;
+        EFI_FV_FILE_ATTRIBUTES         Fa;
+        UINT32                         Fs;
+        UINTN                          Sz = 0;
+
+        if (!EFI_ERROR (gBS->HandleProtocol (CheckFvs[FvI], &gEfiFirmwareVolume2ProtocolGuid, (VOID **)&Fv)) &&
+            (Fv != NULL) &&
+            !EFI_ERROR (Fv->ReadFile (Fv, SocAcpiGuid, NULL, &Sz, &Ft, &Fa, &Fs)))
+        {
+          FoundSocAcpi = TRUE;
+        }
+      }
+      if (CheckFvs != NULL) {
+        gBS->FreePool (CheckFvs);
+      }
+    }
+
+    if (!FoundSocAcpi) {
+      return;
+    }
   }
 
   Status = gBS->LocateProtocol (&gEfiAcpiTableProtocolGuid, NULL, (VOID **)&AcpiTable);

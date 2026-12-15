@@ -33,6 +33,8 @@
   AuraJ516cGpuDevice.h
   AuraJ313GpuDevice.c
   AuraJ313GpuDevice.h
+  AuraJ804GpuDevice.c
+  AuraJ804GpuDevice.h
   NtasiGpuReservationGuard.h
   AuraN1Handoff.c
   AuraN1Read.c
@@ -91,6 +93,7 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount                       ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ516cUnifiedDisplay        ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ313UnifiedDisplay         ## CONSUMES
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ804UnifiedDisplay         ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsbDisabledAcpiPolicy      ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleCpuFreqAcpiPolicy          ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpAcpiPolicy              ## CONSUMES
