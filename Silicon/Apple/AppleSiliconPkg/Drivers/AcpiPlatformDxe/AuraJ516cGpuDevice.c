@@ -94,8 +94,8 @@ AppleJ516cGpuTableAdmitted (
   IN     UINTN                        Size
   )
 {
-  UINT32              Chip;
-  UINT32              Board;
+  UINT32              Chip = 0;
+  UINT32              Board = 0;
   UINT64              Base[G15C_REGIONS];
   UINT64              Length[G15C_REGIONS];
   CHAR8               Name[40];

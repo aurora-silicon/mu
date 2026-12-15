@@ -545,6 +545,29 @@ AppleMcfgTableAdmitted (IN CONST EFI_ACPI_DESCRIPTION_HEADER *Table, IN UINTN Si
   return TRUE;
 }
 
+static __attribute__((unused)) BOOLEAN
+AppleJ804MediaTableAdmitted (IN CONST EFI_ACPI_DESCRIPTION_HEADER *Table, IN UINTN Size)
+{
+  (void)Table;
+  (void)Size;
+  return TRUE;
+}
+
+static __attribute__((unused)) BOOLEAN
+AppleJ804GpuTableAdmitted (IN CONST EFI_ACPI_DESCRIPTION_HEADER *Table, IN UINTN Size)
+{
+  (void)Table;
+  (void)Size;
+  return TRUE;
+}
+
+static __attribute__((unused)) BOOLEAN
+IsStaticGpuSsdt (IN CONST EFI_ACPI_DESCRIPTION_HEADER *Table)
+{
+  (void)Table;
+  return FALSE;
+}
+
 static __attribute__((unused)) EFI_STATUS
 AppleApplyPcieHandoffPolicy (IN OUT EFI_ACPI_COMMON_HEADER **Table)
 {
@@ -590,10 +613,14 @@ RunDeviceTableLoop (EFI_ACPI_TABLE_PROTOCOL *AcpiTable, EFI_FIRMWARE_VOLUME2_PRO
   UINTN                   Size;
   UINT32                  Signature    = 0;
   BOOLEAN                 BoardFadtInstalled = FALSE;
+  BOOLEAN                 Nv2Armed = FALSE;
+  BOOLEAN                 StaticGpuTableInstalled = FALSE;
 
   (void)TableHandle;
   (void)Signature;
   (void)BoardFadtInstalled;
+  (void)Nv2Armed;
+  (void)StaticGpuTableInstalled;
 #include "loop.inc"
   return Status;
 }
