@@ -59,6 +59,7 @@
 #include "AuraJ804GpuDevice.h"
 #include "AuraGenericGpuDevice.h"
 #include "AuraUsbAcpiPublisher.h"
+#include "AuraPmpPublisher.h"
 
 #include <AuroraNv2Ctl.h>
 
@@ -1752,6 +1753,14 @@ AcpiPlatformEntryPoint (
   EFI_STATUS  UsbAcpiStatus = AuraInstallUsbTables (AcpiTable);
   if (EFI_ERROR (UsbAcpiStatus) && (UsbAcpiStatus != EFI_NOT_FOUND)) {
     DEBUG ((DEBUG_ERROR, "Aura USB-C/USB4 ACPI: SSDT installation failed: %r\n", UsbAcpiStatus));
+  }
+
+  // Publish universal Apple M-Series PMP (\_SB.PMP0, _HID "AURAPMP0") +
+  // CRC32-verified 'PMPH' live-ADT handoff blob when /arm-io/pmp* is present.
+  // Non-fatal by construction (empty _CRS, no IRQ, no shared-window conflict).
+  EFI_STATUS  PmpAcpiStatus = AuraInstallPmpTable (AcpiTable);
+  if (EFI_ERROR (PmpAcpiStatus) && (PmpAcpiStatus != EFI_NOT_FOUND)) {
+    DEBUG ((DEBUG_ERROR, "Aura PMP ACPI: SSDT installation failed: %r\n", PmpAcpiStatus));
   }
 
   //
