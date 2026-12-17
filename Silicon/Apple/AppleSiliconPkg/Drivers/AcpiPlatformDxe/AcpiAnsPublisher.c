@@ -201,9 +201,16 @@ AcpiPlatformInstallAppleAnsTable (
 
   // T6040/T6041 and T8142 put the standard NVMe register page and secure
   // queue-admission window in reg[9].  Presence of that complete aperture is
-  // the runtime hardware contract; older ADTs simply have no usable reg[9].
+  // the runtime hardware contract; older ADTs simply have no usable reg[9],
+  // either because the property is shorter or, as on T8122, because the entry
+  // is there with a zero length.
   SecureNvmeBar =
-    dt_node_reg (AnsNode, 9, &NvmeStandardBase, &NvmeStandardSize) == 0;
+    (dt_node_reg (AnsNode, 9, &NvmeStandardBase, &NvmeStandardSize) == 0) &&
+    (NvmeStandardSize != 0);
+  if (!SecureNvmeBar) {
+    NvmeStandardBase = 0;
+    NvmeStandardSize = 0;
+  }
   if (SecureNvmeBar &&
       !AppleAnsMmioRangeValid (
          NvmeStandardBase,
@@ -353,17 +360,22 @@ AcpiPlatformInstallAppleAnsTable (
             &PmgrTransitDomain,
             &PmgrApcieStBase
             )
-          ) ||
-        EFI_ERROR (
-          AppleAnsPmgrSelectDomain3 (
-            mAppleAnsAcpiTag,
-            "APCIE_ST_SYS",
-            "APCIE_SYS_ST",
-            "APCIE_SYS_ST0",
-            &PmgrSystemDomain,
-            &PmgrApcieStSysBase
-            )
-          ))
+          )
+#if !defined (SILICON_PLATFORM) || (SILICON_PLATFORM != 8122)
+        // T8122 has no system-storage parent: in the live J613 ADT APCIE_ST's
+        // parents are ANS and APCIE, so its word is published as 0 (absent).
+        || EFI_ERROR (
+             AppleAnsPmgrSelectDomain3 (
+               mAppleAnsAcpiTag,
+               "APCIE_ST_SYS",
+               "APCIE_SYS_ST",
+               "APCIE_SYS_ST0",
+               &PmgrSystemDomain,
+               &PmgrApcieStSysBase
+               )
+             )
+#endif
+        )
     {
       DEBUG ((
         DEBUG_ERROR,
@@ -492,7 +504,9 @@ AcpiPlatformInstallAppleAnsTable (
       PmgrWordCount = 0;
       PmgrWords[PmgrWordCount++] = PmgrResetBase;
       PmgrWords[PmgrWordCount++] = PmgrApcieStBase;
+#if !defined (SILICON_PLATFORM) || (SILICON_PLATFORM != 8122)
       PmgrWords[PmgrWordCount++] = PmgrApcieStSysBase;
+#endif
       if (PmgrApcieSt1SysBase != 0) {
         PmgrWords[PmgrWordCount++] = PmgrApcieSt1SysBase;
       }
