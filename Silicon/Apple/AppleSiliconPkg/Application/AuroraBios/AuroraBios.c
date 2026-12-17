@@ -281,13 +281,16 @@ SaveConfigToEsp (
     if (!EFI_ERROR (Status) && File != NULL) {
       WriteSize = sizeof (*Cfg);
       Status = File->Write (File, &WriteSize, (VOID *)Cfg);
-      if (!EFI_ERROR (Status)) {
-        File->Flush (File);
+      if (Status == EFI_SUCCESS && WriteSize != sizeof (*Cfg)) {
+        Status = EFI_DEVICE_ERROR;
+      }
+      if (Status == EFI_SUCCESS) {
+        Status = File->Flush (File);
       }
       File->Close (File);
     }
     Root->Close (Root);
-    if (!EFI_ERROR (Status)) {
+    if (Status == EFI_SUCCESS) {
       break;
     }
   }
@@ -2662,6 +2665,66 @@ ClearAllSecureBootKeys (
 }
 
 STATIC
+EFI_STATUS
+PersistCsmDisableToSavedConfig (
+  IN OUT AURORA_BIOS_HOST  *Host
+  )
+{
+  AURORA_BIOS_CONFIG  PersistCfg;
+  EFI_STATUS          NvSt;
+  EFI_STATUS          EspSt;
+  EFI_STATUS          FlushSt;
+
+  if (gRT == NULL) {
+    return EFI_NOT_READY;
+  }
+
+  // Derive strictly from SavedConfig so unrelated unsaved edits (e.g. timeout
+  // or pending boot-order reorders) are never persisted and remain discardable.
+  CopyMem (&PersistCfg, &Host->State.SavedConfig, sizeof (AURORA_BIOS_CONFIG));
+  PersistCfg.CsmEnable = 0u;
+  if (PersistCfg.DefaultBootTarget == AURORA_BOOT_TARGET_CSM) {
+    PersistCfg.DefaultBootTarget = AURORA_BOOT_TARGET_OS;
+  }
+  AuroraBiosConfigFinalize (&PersistCfg);
+
+  NvSt = gRT->SetVariable (
+                AURORA_BIOS_CONFIG_VAR_NAME,
+                &mAuroraBiosConfigGuid,
+                EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS | EFI_VARIABLE_NON_VOLATILE,
+                sizeof (AURORA_BIOS_CONFIG),
+                &PersistCfg
+                );
+  EspSt = SaveConfigToEsp (&PersistCfg);
+  Host->State.Info.EspWritable = (EspSt == EFI_SUCCESS);
+  if (EspSt == EFI_SUCCESS) {
+    Host->State.Info.EspConfigFound = TRUE;
+  }
+  FlushSt = FlushEspNvramAndAuthVars ();
+
+  DEBUG ((
+    DEBUG_ERROR,
+    "[AURORA SETUP] Persisted CSM lockout to saved config (NvSt=%r EspSt=%r FlushSt=%r)\r\n",
+    NvSt,
+    EspSt,
+    FlushSt
+    ));
+
+  if (NvSt != EFI_SUCCESS) {
+    return NvSt;
+  }
+  if (EspSt != EFI_SUCCESS) {
+    return EspSt;
+  }
+  if (FlushSt != EFI_SUCCESS) {
+    return FlushSt;
+  }
+
+  CopyMem (&Host->State.SavedConfig, &PersistCfg, sizeof (AURORA_BIOS_CONFIG));
+  return EFI_SUCCESS;
+}
+
+STATIC
 VOID
 HandleSecBootAction (
   IN OUT AURORA_BIOS_HOST    *Host,
@@ -2669,10 +2732,12 @@ HandleSecBootAction (
   IN     UINT32              Arg
   )
 {
-  EFI_STATUS  Status      = EFI_SUCCESS;
-  EFI_STATUS  FlushStatus = EFI_SUCCESS;
-  UINT8       Profile     = Host->State.Info.KeyProfile;
-  UINT8       Mode        = Host->State.Info.SecureBootMode;
+  EFI_STATUS  Status           = EFI_SUCCESS;
+  EFI_STATUS  FlushStatus      = EFI_SUCCESS;
+  EFI_STATUS  CsmPersistStatus = EFI_SUCCESS;
+  BOOLEAN     SavedHadCsm      = FALSE;
+  UINT8       Profile          = Host->State.Info.KeyProfile;
+  UINT8       Mode             = Host->State.Info.SecureBootMode;
 
   if ((Profile != AURORA_SECBOOT_PROFILE_MS_ONLY) && (Profile != AURORA_SECBOOT_PROFILE_MS_AND_3P)) {
     Profile = AURORA_SECBOOT_PROFILE_MS_AND_3P;
@@ -2735,26 +2800,22 @@ HandleSecBootAction (
       return;
   }
 
-  BOOLEAN     CsmDisabledByEnforce = FALSE;
-
   if (!EFI_ERROR (Status)) {
     FlushStatus = FlushEspNvramAndAuthVars ();
   }
 
   RefreshSecBootTelemetry (Host);
 
-  if (Host->State.Info.SecureBootEnabled &&
-      ((Host->State.Config.CsmEnable != 0u) ||
-       (Host->State.Config.DefaultBootTarget == AURORA_BOOT_TARGET_CSM) ||
-       (Host->State.SavedConfig.CsmEnable != 0u) ||
-       (Host->State.SavedConfig.DefaultBootTarget == AURORA_BOOT_TARGET_CSM)))
-  {
+  if (Host->State.Info.SecureBootEnabled) {
     Host->State.Config.CsmEnable = 0u;
     if (Host->State.Config.DefaultBootTarget == AURORA_BOOT_TARGET_CSM) {
       Host->State.Config.DefaultBootTarget = AURORA_BOOT_TARGET_OS;
     }
-    SaveBiosConfig (Host);
-    CsmDisabledByEnforce = TRUE;
+    SavedHadCsm = (Host->State.SavedConfig.CsmEnable != 0u) ||
+                  (Host->State.SavedConfig.DefaultBootTarget == AURORA_BOOT_TARGET_CSM);
+    if (SavedHadCsm) {
+      CsmPersistStatus = PersistCsmDisableToSavedConfig (Host);
+    }
   }
 
   if (EFI_ERROR (Status)) {
@@ -2765,6 +2826,10 @@ HandleSecBootAction (
     CHAR8  ErrMsg[96];
     AsciiSPrint (ErrMsg, sizeof (ErrMsg), "Secure Boot changed in memory. ESP save unconfirmed (%r)", FlushStatus);
     AuroraBiosSetStatus (&Host->State, ErrMsg, 0x00EF4444u);
+  } else if (CsmPersistStatus != EFI_SUCCESS) {
+    CHAR8  ErrMsg[96];
+    AsciiSPrint (ErrMsg, sizeof (ErrMsg), "Secure Boot Enforce active. CSM config ESP save unconfirmed (%r)", CsmPersistStatus);
+    AuroraBiosSetStatus (&Host->State, ErrMsg, 0x00EF4444u);
   } else if (Action == AURORA_ACTION_SECBOOT_CLEAR_ALL_KEYS) {
     AuroraBiosSetStatus (&Host->State, "All Secure Boot keys cleared (SetupMode=1, SecureBoot=0) & flushed to ESP", 0x00F59E0Bu);
   } else if (Action == AURORA_ACTION_SECBOOT_ENROLL_DEFAULTS) {
@@ -2772,7 +2837,7 @@ HandleSecBootAction (
   } else if (Host->State.Info.SecureBootMode == AURORA_SECBOOT_MODE_ENFORCE) {
     AuroraBiosSetStatus (
       &Host->State,
-      CsmDisabledByEnforce
+      SavedHadCsm
         ? "UEFI Secure Boot ENABLED (Enforce) - CSM disabled & flushed to ESP"
         : "UEFI Secure Boot ENABLED (Enforce) - flushed to ESP authvars",
       0x0022C55Eu

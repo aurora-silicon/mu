@@ -51,3 +51,24 @@ class AuthVarsFlush(unittest.TestCase):
         write = slot.split("Status = File->Write", 1)[1].split("Written += Chunk;", 1)[0]
         self.assertIn("Status != EFI_SUCCESS", write)
         self.assertIn("return (Status != EFI_SUCCESS) ? Status : EFI_DEVICE_ERROR;", write)
+
+    def test_secboot_enforce_csm_persist_isolates_pending_edits_and_checks_status(self):
+        bios = (PKG / "Application/AuroraBios/AuroraBios.c").read_text()
+        action = bios.split("\nHandleSecBootAction (", 1)[1].split("\n}", 1)[0]
+        # Must not call SaveBiosConfig (which persists unrelated pending edits & boot order).
+        self.assertNotIn("SaveBiosConfig (Host);", action)
+        self.assertIn("CsmPersistStatus = PersistCsmDisableToSavedConfig (Host);", action)
+        self.assertLess(action.index("CsmPersistStatus != EFI_SUCCESS"), action.index("flushed to ESP"))
+        # Persist helper must derive strictly from SavedConfig, never commit boot order,
+        # and only advance SavedConfig when NVRAM, ESP bios.cfg, and ESP NVRAM flush succeed.
+        helper = bios.split("\nPersistCsmDisableToSavedConfig (", 1)[1].split("\n}", 1)[0]
+        self.assertIn("CopyMem (&PersistCfg, &Host->State.SavedConfig, sizeof (AURORA_BIOS_CONFIG));", helper)
+        self.assertNotIn("Host->State.Config", helper)
+        self.assertNotIn("CommitBootOrderVariable", helper)
+        self.assertLess(helper.index("if (NvSt != EFI_SUCCESS)"), helper.index("CopyMem (&Host->State.SavedConfig, &PersistCfg"))
+        self.assertLess(helper.index("if (EspSt != EFI_SUCCESS)"), helper.index("CopyMem (&Host->State.SavedConfig, &PersistCfg"))
+        self.assertLess(helper.index("if (FlushSt != EFI_SUCCESS)"), helper.index("CopyMem (&Host->State.SavedConfig, &PersistCfg"))
+        # SaveConfigToEsp must check full write length and File->Flush status.
+        esp_save = bios.split("\nSaveConfigToEsp (", 1)[1].split("\n}", 1)[0]
+        self.assertIn("WriteSize != sizeof (*Cfg)", esp_save)
+        self.assertIn("Status = File->Flush (File);", esp_save)
