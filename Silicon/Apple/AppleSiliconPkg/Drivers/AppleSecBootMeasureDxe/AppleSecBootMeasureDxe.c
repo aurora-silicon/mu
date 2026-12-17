@@ -57,18 +57,6 @@ STATIC EFI_EVENT  mExitBootServicesEvent      = NULL;
 
 STATIC
 BOOLEAN
-IsRunningAtEl1 (
-  VOID
-  )
-{
-  UINT64  CurrentEl = 0;
-
-  __asm__ volatile ("mrs %0, CurrentEL" : "=r" (CurrentEl));
-  return (((CurrentEl >> 2) & 3ULL) == 1ULL);
-}
-
-STATIC
-BOOLEAN
 AuraHvcInfo (
   OUT UINT32  *LiveFlags     OPTIONAL,
   OUT UINT32  *MblSize       OPTIONAL,
@@ -76,10 +64,6 @@ AuraHvcInfo (
   )
 {
   ARM_HVC_ARGS  Call;
-
-  if (!IsRunningAtEl1 ()) {
-    return FALSE;
-  }
 
   ZeroMem (&Call, sizeof (Call));
   Call.Arg0 = AURA_WIN_SECBOOT_HVC_CALL;
@@ -118,7 +102,7 @@ AuraHvcExtend (
   ARM_HVC_ARGS  Call;
   UINTN         Len;
 
-  if (!mHvcAvailable || !IsRunningAtEl1 () || (Sha384 == NULL) || (Component == NULL)) {
+  if (!mHvcAvailable || (Sha384 == NULL) || (Component == NULL)) {
     return FALSE;
   }
 
@@ -181,7 +165,7 @@ AuraHvcLock (
   ARM_HVC_ARGS  Call;
   UINTN         HashPa = 0;
 
-  if (!mHvcAvailable || !IsRunningAtEl1 ()) {
+  if (!mHvcAvailable) {
     return FALSE;
   }
 
@@ -223,7 +207,7 @@ AuraHvcGetInfoStruct (
 {
   ARM_HVC_ARGS  Call;
 
-  if (!mHvcAvailable || !IsRunningAtEl1 () || (OutInfo == NULL)) {
+  if (!mHvcAvailable || (OutInfo == NULL)) {
     return FALSE;
   }
 
@@ -1154,7 +1138,14 @@ AppleSecBootMeasureDxeEntryPoint (
     }
   }
 
-  mHvcAvailable = AuraHvcInfo (&LiveFlags, &MblSize, &MblEvents);
+  if (Prop != NULL) {
+    AURA_WINDOWS_SECBOOT_HANDOFF  Handoff;
+    ZeroMem (&Handoff, sizeof (Handoff));
+    CopyMem (&Handoff, Prop, sizeof (Handoff));
+    if (AuraSecBootValidateHandoff (&Handoff, (UINT32)PropLen)) {
+      mHvcAvailable = AuraHvcInfo (&LiveFlags, &MblSize, &MblEvents);
+    }
+  }
   DEBUG ((
     DEBUG_INFO,
     "AppleSecBootMeasure: init adt=%u hvc=%u flags=0x%x mbl=%uB events=%u\n",

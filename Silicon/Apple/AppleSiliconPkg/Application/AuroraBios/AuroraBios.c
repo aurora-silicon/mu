@@ -2190,22 +2190,6 @@ LaunchInternalShell (
 // UEFI Secure Boot & Apple SEP Measured Boot Control + Telemetry
 // ---------------------------------------------------------------------------
 STATIC
-BOOLEAN
-BiosCurrentElIsEl1 (
-  VOID
-  )
-{
-#if defined(__aarch64__) || defined(_M_ARM64)
-  UINT64  CurrentEl = 0;
-
-  __asm__ volatile ("mrs %0, CurrentEL" : "=r" (CurrentEl));
-  return (((CurrentEl >> 2) & 3ULL) == 1ULL);
-#else
-  return FALSE;
-#endif
-}
-
-STATIC
 VOID
 ArmPhysicalPresence (
   IN BOOLEAN  Present
@@ -2438,8 +2422,8 @@ RefreshSecBootTelemetry (
     }
   }
 
-  // Refresh live SEP CSR flags/count/digest from Aura EL2 when at EL1
-  if (BiosCurrentElIsEl1 ()) {
+  // Refresh live SEP CSR flags/count/digest from Aura EL2 (both EL1 and NV2 vEL2)
+  if (Info->AuraSecBootPresent) {
     ARM_HVC_ARGS  Call;
 
     ZeroMem (&Call, sizeof (Call));
