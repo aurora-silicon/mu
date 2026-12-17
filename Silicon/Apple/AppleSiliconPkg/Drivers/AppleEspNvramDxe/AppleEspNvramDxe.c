@@ -703,7 +703,9 @@ FlushAuthVarsStoreToEsp (
   StoreAddr = PcdGet64 (PcdEmuVariableNvStoreReserved);
   StoreSize = PcdGet32 (PcdVariableStoreSize);
   if ((StoreAddr == 0ULL) || (StoreSize != AURA_AUTHVARS_STORE_SIZE)) {
-    return EFI_SUCCESS;
+    // Ordinary NVRAM may still have been saved on a platform without
+    // an authenticated store. Warn callers that need both stores.
+    return EFI_WARN_WRITE_FAILURE;
   }
 
   StoreHdr = (CONST VARIABLE_STORE_HEADER *)(UINTN)StoreAddr;
@@ -712,7 +714,7 @@ FlushAuthVarsStoreToEsp (
       (StoreHdr->Format != VARIABLE_STORE_FORMATTED) ||
       (StoreHdr->State != VARIABLE_STORE_HEALTHY))
   {
-    return EFI_SUCCESS;
+    return EFI_COMPROMISED_DATA;
   }
 
   PayloadCrc = AuraSecBootCrc32 ((CONST UINT8 *)(UINTN)StoreAddr, StoreSize);
@@ -756,7 +758,7 @@ FlushAuthVarsStoreToEsp (
   Status = WriteEspFileAtomicSlot (Root, TargetPath, Blob, TotalLen);
   FreePool (Blob);
 
-  if (!EFI_ERROR (Status)) {
+  if (Status == EFI_SUCCESS) {
     mAuthVarsActiveSlot     = TargetSlot;
     mAuthVarsGeneration     = NextGen;
     mAuthVarsLastPayloadCrc = PayloadCrc;
@@ -1265,7 +1267,7 @@ AppleEspNvramFlush (
       Status = WriteEspFileAtomicSlot (Root, TargetPath, Blob, BlobSize);
       FreePool (Blob);
 
-      if (!EFI_ERROR (Status)) {
+      if (Status == EFI_SUCCESS) {
         mActiveSlot            = TargetSlot;
         mGeneration            = NextGen;
         mLastFlushedPayloadCrc = PayloadCrc;
@@ -1295,7 +1297,7 @@ AppleEspNvramFlush (
       *WroteToEsp = TRUE;
     }
 
-    if (!EFI_ERROR (Status) && EFI_ERROR (AuthStatus)) {
+    if (!EFI_ERROR (Status) && (AuthStatus != EFI_SUCCESS)) {
       Status = AuthStatus;
     }
   }

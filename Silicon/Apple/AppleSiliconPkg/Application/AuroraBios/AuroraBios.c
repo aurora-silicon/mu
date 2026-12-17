@@ -2651,9 +2651,10 @@ HandleSecBootAction (
   IN     UINT32              Arg
   )
 {
-  EFI_STATUS  Status  = EFI_SUCCESS;
-  UINT8       Profile = Host->State.Info.KeyProfile;
-  UINT8       Mode    = Host->State.Info.SecureBootMode;
+  EFI_STATUS  Status      = EFI_SUCCESS;
+  EFI_STATUS  FlushStatus = EFI_SUCCESS;
+  UINT8       Profile     = Host->State.Info.KeyProfile;
+  UINT8       Mode        = Host->State.Info.SecureBootMode;
 
   if ((Profile != AURORA_SECBOOT_PROFILE_MS_ONLY) && (Profile != AURORA_SECBOOT_PROFILE_MS_AND_3P)) {
     Profile = AURORA_SECBOOT_PROFILE_MS_AND_3P;
@@ -2717,7 +2718,7 @@ HandleSecBootAction (
   }
 
   if (!EFI_ERROR (Status)) {
-    (VOID)FlushEspNvramAndAuthVars ();
+    FlushStatus = FlushEspNvramAndAuthVars ();
   }
 
   RefreshSecBootTelemetry (Host);
@@ -2725,6 +2726,10 @@ HandleSecBootAction (
   if (EFI_ERROR (Status)) {
     CHAR8  ErrMsg[96];
     AsciiSPrint (ErrMsg, sizeof (ErrMsg), "Secure Boot update failed (%r)", Status);
+    AuroraBiosSetStatus (&Host->State, ErrMsg, 0x00EF4444u);
+  } else if (FlushStatus != EFI_SUCCESS) {
+    CHAR8  ErrMsg[96];
+    AsciiSPrint (ErrMsg, sizeof (ErrMsg), "Secure Boot changed in memory. ESP save unconfirmed (%r)", FlushStatus);
     AuroraBiosSetStatus (&Host->State, ErrMsg, 0x00EF4444u);
   } else if (Action == AURORA_ACTION_SECBOOT_CLEAR_ALL_KEYS) {
     AuroraBiosSetStatus (&Host->State, "All Secure Boot keys cleared (SetupMode=1, SecureBoot=0) & flushed to ESP", 0x00F59E0Bu);
