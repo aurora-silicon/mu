@@ -48,6 +48,8 @@
   AuraGenericGpuDevice.h
   AuraUsbAcpiPublisher.c
   AuraUsbAcpiPublisher.h
+  AuraPmpPublisher.c
+  AuraPmpPublisher.h
 
 [Packages]
   MdePkg/MdePkg.dec
