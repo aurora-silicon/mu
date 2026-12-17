@@ -36,3 +36,18 @@ class AuthVarsFlush(unittest.TestCase):
         self.assertIn("FlushStatus = FlushEspNvramAndAuthVars ();", action)
         self.assertLess(action.index("FlushStatus != EFI_SUCCESS"), action.index("flushed to ESP"))
         self.assertIn("ESP save unconfirmed", action)
+
+    def test_slot_replacement_requires_confirmed_delete_and_write(self):
+        # A failed delete can leave a longer file. The reader rejects trailing
+        # bytes, even if writing a shorter payload and flushing both succeed.
+        # A failed lookup must not be treated as an absent file, and a later
+        # successful flush must not overwrite an earlier write warning.
+        driver = (PKG / "Drivers/AppleEspNvramDxe/AppleEspNvramDxe.c").read_text()
+        slot = driver.split("\nWriteEspFileAtomicSlot (", 1)[1].split("\n}", 1)[0]
+        replace = slot.split("Dir->Close (Dir);", 1)[1].split("&File,", 1)[0]
+        self.assertIn("Status = Old->Delete (Old);", replace)
+        self.assertIn("Status != EFI_NOT_FOUND", replace)
+        self.assertRegex(replace, r"Old->Delete \(Old\);\s+if \(Status != EFI_SUCCESS\) \{\s+return Status;")
+        write = slot.split("Status = File->Write", 1)[1].split("Written += Chunk;", 1)[0]
+        self.assertIn("Status != EFI_SUCCESS", write)
+        self.assertIn("return (Status != EFI_SUCCESS) ? Status : EFI_DEVICE_ERROR;", write)

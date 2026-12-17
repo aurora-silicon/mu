@@ -483,7 +483,7 @@ WriteEspFileAtomicSlot (
                    EFI_FILE_DIRECTORY
                    );
   if (EFI_ERROR (Status) || (Dir == NULL)) {
-    return Status;
+    return EFI_ERROR (Status) ? Status : EFI_DEVICE_ERROR;
   }
 
   Dir->Close (Dir);
@@ -492,10 +492,18 @@ WriteEspFileAtomicSlot (
   // Delete any pre-existing target slot file so shrinking blobs never retain
   // stale trailing bytes in FAT32.
   //
-  if (!EFI_ERROR (Root->Open (Root, &Old, (CHAR16 *)Path, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0)) &&
-      (Old != NULL))
-  {
-    (VOID)Old->Delete (Old);
+  Status = Root->Open (Root, &Old, (CHAR16 *)Path, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0);
+  if (Status == EFI_SUCCESS) {
+    if (Old == NULL) {
+      return EFI_DEVICE_ERROR;
+    }
+
+    Status = Old->Delete (Old);
+    if (Status != EFI_SUCCESS) {
+      return Status;
+    }
+  } else if (Status != EFI_NOT_FOUND) {
+    return Status;
   }
 
   Status = Root->Open (
@@ -506,16 +514,16 @@ WriteEspFileAtomicSlot (
                    0
                    );
   if (EFI_ERROR (Status) || (File == NULL)) {
-    return Status;
+    return EFI_ERROR (Status) ? Status : EFI_DEVICE_ERROR;
   }
 
   Written = 0;
   while (Written < Len) {
     UINTN  Chunk = Len - Written;
     Status = File->Write (File, &Chunk, (VOID *)(Buf + Written));
-    if (EFI_ERROR (Status) || (Chunk == 0)) {
+    if ((Status != EFI_SUCCESS) || (Chunk == 0)) {
       File->Close (File);
-      return EFI_ERROR (Status) ? Status : EFI_DEVICE_ERROR;
+      return (Status != EFI_SUCCESS) ? Status : EFI_DEVICE_ERROR;
     }
 
     Written += Chunk;
