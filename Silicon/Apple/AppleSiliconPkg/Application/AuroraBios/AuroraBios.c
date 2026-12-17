@@ -13,12 +13,17 @@
 
 #include <Uefi.h>
 #include <PiDxe.h>
+#include <UefiSecureBoot.h>
+#include <Guid/AuthenticatedVariableFormat.h>
 #include <Guid/GlobalVariable.h>
 #include <Guid/FileInfo.h>
+#include <Guid/ImageAuthentication.h>
+#include <IndustryStandard/AuraSecBootHandoff.h>
 #include <Library/AppleDTLib.h>
 #include <Library/ArmHvcLib.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
+#include <Library/CacheMaintenanceLib.h>
 #include <Library/CpuLib.h>
 #include <Library/DebugLib.h>
 #include <Library/DebugPrintErrorLevelLib.h>
@@ -29,6 +34,8 @@
 #include <IndustryStandard/AuraJ813GpuPool.h>
 #include <Library/PcdLib.h>
 #include <Library/PrintLib.h>
+#include <Library/SecureBootKeyStoreLib.h>
+#include <Library/SecureBootVariableLib.h>
 #include <Library/TimerLib.h>
 #include <Library/UefiApplicationEntryPoint.h>
 #include <Library/UefiBootManagerLib.h>
@@ -37,6 +44,7 @@
 #include <Library/UefiRuntimeServicesTableLib.h>
 #include <Protocol/AbsolutePointer.h>
 #include <Protocol/AppleEspNvram.h>
+#include <Protocol/ApplePlatformPhysicalPresence.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/LoadedImage.h>
@@ -2179,6 +2187,575 @@ LaunchInternalShell (
 }
 
 // ---------------------------------------------------------------------------
+// UEFI Secure Boot & Apple SEP Measured Boot Control + Telemetry
+// ---------------------------------------------------------------------------
+STATIC
+BOOLEAN
+BiosCurrentElIsEl1 (
+  VOID
+  )
+{
+#if defined(__aarch64__) || defined(_M_ARM64)
+  UINT64  CurrentEl = 0;
+
+  __asm__ volatile ("mrs %0, CurrentEL" : "=r" (CurrentEl));
+  return (((CurrentEl >> 2) & 3ULL) == 1ULL);
+#else
+  return FALSE;
+#endif
+}
+
+STATIC
+VOID
+ArmPhysicalPresence (
+  IN BOOLEAN  Present
+  )
+{
+  APPLE_PLATFORM_PHYSICAL_PRESENCE_PROTOCOL  *Pp = NULL;
+
+  if (!EFI_ERROR (gBS->LocateProtocol (&gApplePlatformPhysicalPresenceProtocolGuid, NULL, (VOID **)&Pp)) &&
+      (Pp != NULL) &&
+      (Pp->SetPhysicalPresence != NULL))
+  {
+    (VOID)Pp->SetPhysicalPresence (Pp, Present);
+  }
+}
+
+STATIC
+VOID
+EnsureEspNvramLoaded (
+  VOID
+  )
+{
+  APPLE_ESP_NVRAM_PROTOCOL  *EspNvram = NULL;
+
+  if (!EFI_ERROR (gBS->LocateProtocol (&gAppleEspNvramProtocolGuid, NULL, (VOID **)&EspNvram)) &&
+      (EspNvram != NULL) &&
+      (EspNvram->Load != NULL))
+  {
+    (VOID)EspNvram->Load (EspNvram, NULL);
+  }
+}
+
+STATIC
+EFI_STATUS
+FlushEspNvramAndAuthVars (
+  VOID
+  )
+{
+  APPLE_ESP_NVRAM_PROTOCOL  *EspNvram = NULL;
+  BOOLEAN                   Wrote     = FALSE;
+
+  if (EFI_ERROR (gBS->LocateProtocol (&gAppleEspNvramProtocolGuid, NULL, (VOID **)&EspNvram)) ||
+      (EspNvram == NULL) ||
+      (EspNvram->Flush == NULL))
+  {
+    return EFI_NOT_FOUND;
+  }
+
+  return EspNvram->Flush (EspNvram, &Wrote);
+}
+
+STATIC
+UINT32
+CountSignatureListEntries (
+  IN CONST CHAR16  *VarName,
+  IN EFI_GUID      *VendorGuid
+  )
+{
+  UINTN       Size  = 0;
+  UINT8       *Buf  = NULL;
+  UINTN       Off   = 0;
+  UINT32      Count = 0;
+  EFI_STATUS  Status;
+
+  if (gRT == NULL) {
+    return 0;
+  }
+
+  Status = gRT->GetVariable ((CHAR16 *)VarName, VendorGuid, NULL, &Size, NULL);
+  if ((Status != EFI_BUFFER_TOO_SMALL) || (Size < sizeof (EFI_SIGNATURE_LIST))) {
+    return 0;
+  }
+
+  Buf = AllocatePool (Size);
+  if (Buf == NULL) {
+    return 0;
+  }
+
+  Status = gRT->GetVariable ((CHAR16 *)VarName, VendorGuid, NULL, &Size, Buf);
+  if (EFI_ERROR (Status)) {
+    FreePool (Buf);
+    return 0;
+  }
+
+  while ((Off + sizeof (EFI_SIGNATURE_LIST)) <= Size) {
+    EFI_SIGNATURE_LIST  *List = (EFI_SIGNATURE_LIST *)(Buf + Off);
+    UINTN               DataStart;
+    UINTN               DataBytes;
+
+    if ((List->SignatureListSize < sizeof (EFI_SIGNATURE_LIST)) ||
+        (List->SignatureListSize > (Size - Off)))
+    {
+      break;
+    }
+
+    DataStart = sizeof (EFI_SIGNATURE_LIST) + (UINTN)List->SignatureHeaderSize;
+    if ((DataStart <= List->SignatureListSize) && (List->SignatureSize > 0u)) {
+      DataBytes = (UINTN)List->SignatureListSize - DataStart;
+      Count    += (UINT32)(DataBytes / (UINTN)List->SignatureSize);
+    }
+
+    Off += (UINTN)List->SignatureListSize;
+  }
+
+  FreePool (Buf);
+  return Count;
+}
+
+STATIC
+VOID
+FormatHexPrefix8 (
+  IN  CONST UINT8  Bytes[8],
+  OUT CHAR8        Out[17]
+  )
+{
+  STATIC CONST CHAR8  Hex[] = "0123456789ABCDEF";
+  UINTN               I;
+
+  for (I = 0; I < 8u; I++) {
+    Out[I * 2u]      = Hex[(Bytes[I] >> 4) & 0x0Fu];
+    Out[I * 2u + 1u] = Hex[Bytes[I] & 0x0Fu];
+  }
+
+  Out[16] = '\0';
+}
+
+STATIC
+VOID
+RefreshSecBootTelemetry (
+  IN OUT AURORA_BIOS_HOST  *Host
+  )
+{
+  AURORA_BIOS_TELEMETRY         *Info = &Host->State.Info;
+  UINT8                         SbVal = 0;
+  UINT8                         SetupVal = 1;
+  UINTN                         Size;
+  AURORA_SECBOOT_POLICY_VAR     Policy;
+  BOOLEAN                       HavePolicy = FALSE;
+  dt_node_t                     *Chosen;
+  CONST VOID                    *Prop;
+  UINTN                         PropLen;
+  AURA_WINDOWS_SECBOOT_HANDOFF  Handoff;
+  BOOLEAN                       HaveDigest = FALSE;
+  UINT8                         DigestPrefix[8];
+
+  ZeroMem (DigestPrefix, sizeof (DigestPrefix));
+
+  Info->SecureBootEnabled  = FALSE;
+  Info->SetupMode          = TRUE;
+  Info->SecureBootMode     = AURORA_SECBOOT_MODE_DISABLED;
+  Info->KeyProfile         = AURORA_SECBOOT_PROFILE_NONE;
+  Info->PkCount            = CountSignatureListEntries (EFI_PLATFORM_KEY_NAME, &gEfiGlobalVariableGuid);
+  Info->KekCount           = CountSignatureListEntries (EFI_KEY_EXCHANGE_KEY_NAME, &gEfiGlobalVariableGuid);
+  Info->DbCount            = CountSignatureListEntries (EFI_IMAGE_SECURITY_DATABASE, &gEfiImageSecurityDatabaseGuid);
+  Info->DbxCount           = CountSignatureListEntries (EFI_IMAGE_SECURITY_DATABASE1, &gEfiImageSecurityDatabaseGuid);
+  Info->AuraSecBootPresent = FALSE;
+  Info->AuraPolicy         = 0;
+  Info->AuraState          = 0;
+  Info->AuraFlavour        = 0;
+  Info->SepCsrPresent      = FALSE;
+  Info->SepCsrLocked       = FALSE;
+  Info->SepEventCount      = 0;
+  AsciiStrCpyS (Info->SepDigestPrefix, sizeof (Info->SepDigestPrefix), "N/A");
+
+  if (gRT != NULL) {
+    Size = sizeof (SbVal);
+    if (!EFI_ERROR (gRT->GetVariable (EFI_SECURE_BOOT_MODE_NAME, &gEfiGlobalVariableGuid, NULL, &Size, &SbVal))) {
+      Info->SecureBootEnabled = (SbVal == SECURE_BOOT_MODE_ENABLE);
+    }
+
+    Size = sizeof (SetupVal);
+    if (!EFI_ERROR (gRT->GetVariable (EFI_SETUP_MODE_NAME, &gEfiGlobalVariableGuid, NULL, &Size, &SetupVal))) {
+      Info->SetupMode = (SetupVal != 0u);
+    }
+
+    ZeroMem (&Policy, sizeof (Policy));
+    Size = sizeof (Policy);
+    if (!EFI_ERROR (gRT->GetVariable (AURORA_SECBOOT_POLICY_VAR_NAME, &gAuroraSecBootStateGuid, NULL, &Size, &Policy)) &&
+        (Size == sizeof (Policy)) &&
+        (Policy.Magic == AURORA_SECBOOT_POLICY_MAGIC) &&
+        (Policy.Version == AURORA_SECBOOT_POLICY_VERSION) &&
+        (Policy.Crc32 == AuraSecBootCrc32 ((CONST UINT8 *)&Policy, (UINT32)OFFSET_OF (AURORA_SECBOOT_POLICY_VAR, Crc32))))
+    {
+      HavePolicy = TRUE;
+    }
+
+    if (Info->SecureBootEnabled) {
+      Info->SecureBootMode = AURORA_SECBOOT_MODE_ENFORCE;
+    } else if (HavePolicy && (Policy.Mode == AURA_UEFI_SECBOOT_AUDIT)) {
+      Info->SecureBootMode = AURORA_SECBOOT_MODE_AUDIT;
+    } else {
+      Info->SecureBootMode = AURORA_SECBOOT_MODE_DISABLED;
+    }
+
+    if (HavePolicy && (Policy.KeyProfile <= AURORA_SECBOOT_PROFILE_CUSTOM)) {
+      Info->KeyProfile = Policy.KeyProfile;
+    } else if (Info->DbCount > 0u) {
+      Info->KeyProfile = (Info->DbCount >= 5u) ? AURORA_SECBOOT_PROFILE_MS_AND_3P :
+                         ((Info->DbCount == 2u) ? AURORA_SECBOOT_PROFILE_MS_ONLY : AURORA_SECBOOT_PROFILE_CUSTOM);
+    } else {
+      Info->KeyProfile = AURORA_SECBOOT_PROFILE_NONE;
+    }
+  }
+
+  // Read Aura Stage 1/2 -> Mu handoff from /chosen/aura,windows-secboot-v1
+  Chosen = dt_get ("/chosen");
+  if (Chosen != NULL) {
+    PropLen = 0;
+    Prop    = dt_prop (Chosen, AURA_WIN_SECBOOT_ADT_PROP, &PropLen);
+    if ((Prop == NULL) || (PropLen < sizeof (AURA_WINDOWS_SECBOOT_HANDOFF))) {
+      PropLen = 0;
+      Prop    = dt_prop (Chosen, AURA_WIN_SECBOOT_ADT_PROP_LEGACY, &PropLen);
+    }
+
+    if ((Prop != NULL) && (PropLen >= sizeof (AURA_WINDOWS_SECBOOT_HANDOFF))) {
+      ZeroMem (&Handoff, sizeof (Handoff));
+      CopyMem (&Handoff, Prop, sizeof (Handoff));
+      if (AuraSecBootValidateHandoff (&Handoff, (UINT32)PropLen)) {
+        Info->AuraSecBootPresent = TRUE;
+        Info->AuraPolicy         = Handoff.AuraPolicy;
+        Info->AuraState          = Handoff.AuraState;
+        Info->AuraFlavour        = Handoff.Stage2Flavour;
+        Info->SepCsrPresent      = ((Handoff.Flags & (AURA_SECBOOT_FLAG_CSR_OPEN | AURA_SECBOOT_FLAG_CSR_LOCKED)) != 0u);
+        Info->SepCsrLocked       = ((Handoff.Flags & AURA_SECBOOT_FLAG_CSR_LOCKED) != 0u);
+        Info->SepEventCount      = Handoff.MblEventCount;
+        if (Info->SepCsrPresent) {
+          CopyMem (DigestPrefix, Handoff.CsrDigest, sizeof (DigestPrefix));
+          HaveDigest = TRUE;
+        }
+      }
+    }
+  }
+
+  // Refresh live SEP CSR flags/count/digest from Aura EL2 when at EL1
+  if (BiosCurrentElIsEl1 ()) {
+    ARM_HVC_ARGS  Call;
+
+    ZeroMem (&Call, sizeof (Call));
+    Call.Arg0 = AURA_WIN_SECBOOT_HVC_CALL;
+    Call.Arg1 = AURA_SECBOOT_HVC_OP_INFO;
+    ArmCallHvc (&Call);
+    if ((Call.Arg0 == AURA_WIN_SECBOOT_HVC_ACK) && (Call.Arg1 == 0ULL)) {
+      UINT32  LiveFlags = (UINT32)Call.Arg2;
+      Info->AuraSecBootPresent = TRUE;
+      Info->SepCsrPresent      = ((LiveFlags & (AURA_SECBOOT_FLAG_CSR_OPEN | AURA_SECBOOT_FLAG_CSR_LOCKED)) != 0u);
+      Info->SepCsrLocked       = ((LiveFlags & AURA_SECBOOT_FLAG_CSR_LOCKED) != 0u);
+      Info->SepEventCount      = (UINT32)(Call.Arg3 >> 32);
+
+      {
+        AURA_SEP_ATTEST_INFO  *InfoStruct = AllocatePages (1);
+        if (InfoStruct != NULL) {
+          ZeroMem (InfoStruct, sizeof (*InfoStruct));
+          WriteBackInvalidateDataCacheRange (InfoStruct, sizeof (*InfoStruct));
+          ZeroMem (&Call, sizeof (Call));
+          Call.Arg0 = AURA_WIN_SECBOOT_HVC_CALL;
+          Call.Arg1 = AURA_SECBOOT_HVC_OP_GET_INFO_STRUCT;
+          Call.Arg2 = (UINT64)(UINTN)InfoStruct;
+          Call.Arg3 = sizeof (*InfoStruct);
+          ArmCallHvc (&Call);
+          InvalidateDataCacheRange (InfoStruct, sizeof (*InfoStruct));
+          if ((Call.Arg0 == AURA_WIN_SECBOOT_HVC_ACK) && (Call.Arg1 == 0ULL)) {
+            Info->SepCsrPresent = Info->SepCsrPresent || (InfoStruct->HandoffActive != 0u) || (InfoStruct->SksReady != 0u);
+            Info->SepCsrLocked  = Info->SepCsrLocked || (InfoStruct->CsrLocked != 0u);
+            if (Info->SepCsrPresent) {
+              CopyMem (DigestPrefix, InfoStruct->CsrDigest, sizeof (DigestPrefix));
+              HaveDigest = TRUE;
+            }
+          }
+          FreePages (InfoStruct, 1);
+        }
+      }
+    }
+  }
+
+  if (HaveDigest) {
+    FormatHexPrefix8 (DigestPrefix, Info->SepDigestPrefix);
+  }
+}
+
+STATIC
+EFI_STATUS
+WriteSecBootPolicyVar (
+  IN UINT8  Mode,
+  IN UINT8  KeyProfile
+  )
+{
+  AURORA_SECBOOT_POLICY_VAR  Policy;
+
+  if (gRT == NULL) {
+    return EFI_NOT_READY;
+  }
+
+  ZeroMem (&Policy, sizeof (Policy));
+  Policy.Magic      = AURORA_SECBOOT_POLICY_MAGIC;
+  Policy.Version    = AURORA_SECBOOT_POLICY_VERSION;
+  Policy.Mode       = Mode;
+  Policy.KeyProfile = KeyProfile;
+  Policy.Crc32      = AuraSecBootCrc32 ((CONST UINT8 *)&Policy, (UINT32)OFFSET_OF (AURORA_SECBOOT_POLICY_VAR, Crc32));
+
+  return gRT->SetVariable (
+                AURORA_SECBOOT_POLICY_VAR_NAME,
+                &gAuroraSecBootStateGuid,
+                EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS,
+                sizeof (Policy),
+                &Policy
+                );
+}
+
+STATIC
+EFI_STATUS
+EnrollProfileKeys (
+  IN UINT8    Profile,
+  IN BOOLEAN  IncludePk
+  )
+{
+  SECURE_BOOT_PAYLOAD_INFO  *Keys    = NULL;
+  UINT8                     KeyCount = 0;
+  UINT8                     Idx;
+  EFI_STATUS                Status;
+  EFI_STATUS                DelSt;
+
+  Status = GetPlatformKeyStore (&Keys, &KeyCount);
+  if (EFI_ERROR (Status) || (Keys == NULL) || (KeyCount == 0u)) {
+    return EFI_UNSUPPORTED;
+  }
+
+  // Index 0 = Microsoft Only, Index 1 = Microsoft + 3rd Party
+  Idx = ((Profile == AURORA_SECBOOT_PROFILE_MS_ONLY) || (KeyCount < 2u)) ? 0u : 1u;
+
+  ArmPhysicalPresence (TRUE);
+  (VOID)SetSecureBootMode (CUSTOM_SECURE_BOOT_MODE);
+
+  DelSt = DeletePlatformKey ();
+  if (EFI_ERROR (DelSt) && (DelSt != EFI_NOT_FOUND)) {
+    Status = DelSt;
+    goto Cleanup;
+  }
+
+  DelSt = DeleteKEK ();
+  if (EFI_ERROR (DelSt) && (DelSt != EFI_NOT_FOUND)) {
+    Status = DelSt;
+    goto Cleanup;
+  }
+
+  DelSt = DeleteDb ();
+  if (EFI_ERROR (DelSt) && (DelSt != EFI_NOT_FOUND)) {
+    Status = DelSt;
+    goto Cleanup;
+  }
+
+  if ((Keys[Idx].KekPtr != NULL) && (Keys[Idx].KekSize > 0u)) {
+    Status = EnrollFromInput (
+               EFI_KEY_EXCHANGE_KEY_NAME,
+               &gEfiGlobalVariableGuid,
+               Keys[Idx].KekSize,
+               (VOID *)Keys[Idx].KekPtr
+               );
+    if (EFI_ERROR (Status)) {
+      goto Cleanup;
+    }
+  }
+
+  if ((Keys[Idx].DbPtr != NULL) && (Keys[Idx].DbSize > 0u)) {
+    Status = EnrollFromInput (
+               EFI_IMAGE_SECURITY_DATABASE,
+               &gEfiImageSecurityDatabaseGuid,
+               Keys[Idx].DbSize,
+               (VOID *)Keys[Idx].DbPtr
+               );
+    if (EFI_ERROR (Status)) {
+      goto Cleanup;
+    }
+  }
+
+  if (IncludePk && (Keys[Idx].PkPtr != NULL) && (Keys[Idx].PkSize > 0u)) {
+    Status = EnrollFromInput (
+               EFI_PLATFORM_KEY_NAME,
+               &gEfiGlobalVariableGuid,
+               Keys[Idx].PkSize,
+               (VOID *)Keys[Idx].PkPtr
+               );
+    if (EFI_ERROR (Status)) {
+      goto Cleanup;
+    }
+  }
+
+  Status = EFI_SUCCESS;
+
+Cleanup:
+  (VOID)SetSecureBootMode (STANDARD_SECURE_BOOT_MODE);
+  ArmPhysicalPresence (FALSE);
+  return Status;
+}
+
+STATIC
+EFI_STATUS
+ClearPlatformKeyOnly (
+  VOID
+  )
+{
+  EFI_STATUS  Status;
+
+  ArmPhysicalPresence (TRUE);
+  (VOID)SetSecureBootMode (CUSTOM_SECURE_BOOT_MODE);
+
+  Status = DeletePlatformKey ();
+  if (Status == EFI_NOT_FOUND) {
+    Status = EFI_SUCCESS;
+  }
+
+  (VOID)SetSecureBootMode (STANDARD_SECURE_BOOT_MODE);
+  ArmPhysicalPresence (FALSE);
+  return Status;
+}
+
+STATIC
+EFI_STATUS
+ClearAllSecureBootKeys (
+  VOID
+  )
+{
+  EFI_STATUS  Status;
+  EFI_STATUS  Tmp;
+
+  ArmPhysicalPresence (TRUE);
+  (VOID)SetSecureBootMode (CUSTOM_SECURE_BOOT_MODE);
+
+  Status = DeletePlatformKey ();
+  if (Status == EFI_NOT_FOUND) {
+    Status = EFI_SUCCESS;
+  }
+
+  if (!EFI_ERROR (Status)) {
+    Tmp = DeleteKEK ();
+    if (EFI_ERROR (Tmp) && (Tmp != EFI_NOT_FOUND)) {
+      Status = Tmp;
+    }
+
+    Tmp = DeleteDb ();
+    if (EFI_ERROR (Tmp) && (Tmp != EFI_NOT_FOUND)) {
+      Status = Tmp;
+    }
+
+    Tmp = DeleteDbx ();
+    if (EFI_ERROR (Tmp) && (Tmp != EFI_NOT_FOUND)) {
+      Status = Tmp;
+    }
+  }
+
+  (VOID)SetSecureBootMode (STANDARD_SECURE_BOOT_MODE);
+  ArmPhysicalPresence (FALSE);
+  return Status;
+}
+
+STATIC
+VOID
+HandleSecBootAction (
+  IN OUT AURORA_BIOS_HOST    *Host,
+  IN     AURORA_BIOS_ACTION  Action,
+  IN     UINT32              Arg
+  )
+{
+  EFI_STATUS  Status  = EFI_SUCCESS;
+  UINT8       Profile = Host->State.Info.KeyProfile;
+  UINT8       Mode    = Host->State.Info.SecureBootMode;
+
+  if ((Profile != AURORA_SECBOOT_PROFILE_MS_ONLY) && (Profile != AURORA_SECBOOT_PROFILE_MS_AND_3P)) {
+    Profile = AURORA_SECBOOT_PROFILE_MS_AND_3P;
+  }
+
+  switch (Action) {
+    case AURORA_ACTION_SECBOOT_SET_MODE:
+      Mode = (UINT8)Arg;
+      if (Mode == AURORA_SECBOOT_MODE_DISABLED) {
+        Status = ClearPlatformKeyOnly ();
+        if (!EFI_ERROR (Status)) {
+          Status = WriteSecBootPolicyVar (AURA_UEFI_SECBOOT_DISABLED, Host->State.Info.KeyProfile);
+        }
+      } else if (Mode == AURORA_SECBOOT_MODE_AUDIT) {
+        if ((Host->State.Info.KekCount == 0u) || (Host->State.Info.DbCount == 0u)) {
+          Status = EnrollProfileKeys (Profile, FALSE);
+        } else {
+          Status = ClearPlatformKeyOnly ();
+        }
+        if (!EFI_ERROR (Status)) {
+          Status = WriteSecBootPolicyVar (AURA_UEFI_SECBOOT_AUDIT, Profile);
+        }
+      } else if (Mode == AURORA_SECBOOT_MODE_ENFORCE) {
+        if ((Host->State.Info.KekCount == 0u) || (Host->State.Info.DbCount == 0u) || (Host->State.Info.PkCount == 0u)) {
+          Status = EnrollProfileKeys (Profile, TRUE);
+        }
+        if (!EFI_ERROR (Status)) {
+          Status = WriteSecBootPolicyVar (AURA_UEFI_SECBOOT_ENFORCE, Profile);
+        }
+      }
+      break;
+
+    case AURORA_ACTION_SECBOOT_SET_PROFILE:
+      Profile = ((Arg == AURORA_SECBOOT_PROFILE_MS_ONLY) ? AURORA_SECBOOT_PROFILE_MS_ONLY : AURORA_SECBOOT_PROFILE_MS_AND_3P);
+      if ((Host->State.Info.KekCount > 0u) || (Host->State.Info.DbCount > 0u) || (Host->State.Info.PkCount > 0u) ||
+          (Mode == AURORA_SECBOOT_MODE_AUDIT) || (Mode == AURORA_SECBOOT_MODE_ENFORCE))
+      {
+        Status = EnrollProfileKeys (Profile, (Mode == AURORA_SECBOOT_MODE_ENFORCE));
+      }
+      if (!EFI_ERROR (Status)) {
+        Status = WriteSecBootPolicyVar (Mode, Profile);
+      }
+      break;
+
+    case AURORA_ACTION_SECBOOT_ENROLL_DEFAULTS:
+      Status = EnrollProfileKeys (Profile, (Mode == AURORA_SECBOOT_MODE_ENFORCE));
+      if (!EFI_ERROR (Status)) {
+        Status = WriteSecBootPolicyVar (Mode, Profile);
+      }
+      break;
+
+    case AURORA_ACTION_SECBOOT_CLEAR_ALL_KEYS:
+      Status = ClearAllSecureBootKeys ();
+      if (!EFI_ERROR (Status)) {
+        Status = WriteSecBootPolicyVar (AURA_UEFI_SECBOOT_DISABLED, AURORA_SECBOOT_PROFILE_NONE);
+      }
+      break;
+
+    default:
+      return;
+  }
+
+  if (!EFI_ERROR (Status)) {
+    (VOID)FlushEspNvramAndAuthVars ();
+  }
+
+  RefreshSecBootTelemetry (Host);
+
+  if (EFI_ERROR (Status)) {
+    CHAR8  ErrMsg[96];
+    AsciiSPrint (ErrMsg, sizeof (ErrMsg), "Secure Boot update failed (%r)", Status);
+    AuroraBiosSetStatus (&Host->State, ErrMsg, 0x00EF4444u);
+  } else if (Action == AURORA_ACTION_SECBOOT_CLEAR_ALL_KEYS) {
+    AuroraBiosSetStatus (&Host->State, "All Secure Boot keys cleared (SetupMode=1, SecureBoot=0) & flushed to ESP", 0x00F59E0Bu);
+  } else if (Action == AURORA_ACTION_SECBOOT_ENROLL_DEFAULTS) {
+    AuroraBiosSetStatus (&Host->State, "Default Secure Boot keys enrolled & flushed to ESP authvars", 0x0022C55Eu);
+  } else if (Host->State.Info.SecureBootMode == AURORA_SECBOOT_MODE_ENFORCE) {
+    AuroraBiosSetStatus (&Host->State, "UEFI Secure Boot ENABLED (Enforce) - flushed to ESP authvars", 0x0022C55Eu);
+  } else if (Host->State.Info.SecureBootMode == AURORA_SECBOOT_MODE_AUDIT) {
+    AuroraBiosSetStatus (&Host->State, "UEFI Secure Boot AUDIT (Verify & Log) - flushed to ESP authvars", 0x00F59E0Bu);
+  } else {
+    AuroraBiosSetStatus (&Host->State, "UEFI Secure Boot DISABLED (SetupMode=1) - flushed to ESP authvars", AuroraBiosGetThemeAccentHi (&Host->State));
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Main Application Entry Point (Non-Blocking 125 Hz Live Loop)
 // ---------------------------------------------------------------------------
 EFI_STATUS
@@ -2225,8 +2802,10 @@ AuroraBiosEntryPoint (
   }
 
   ConnectStoragePartitions ();
+  EnsureEspNvramLoaded ();
   LoadBiosConfig (Host);
   PopulateTelemetryAndBootOptions (Host);
+  RefreshSecBootTelemetry (Host);
   if (Host->State.Config.UsbHidAutoConnect != 0u) {
     ScanUsbHidOnDemand (Host);
   } else {
@@ -2323,6 +2902,17 @@ AuroraBiosEntryPoint (
         Host->State.PendingAction = AURORA_ACTION_NONE;
         break;
 
+      case AURORA_ACTION_SECBOOT_SET_MODE:
+      case AURORA_ACTION_SECBOOT_SET_PROFILE:
+      case AURORA_ACTION_SECBOOT_ENROLL_DEFAULTS:
+      case AURORA_ACTION_SECBOOT_CLEAR_ALL_KEYS: {
+        AURORA_BIOS_ACTION  SbAct = Host->State.PendingAction;
+        UINT32              SbArg = Host->State.PendingActionArg;
+        Host->State.PendingAction = AURORA_ACTION_NONE;
+        HandleSecBootAction (Host, SbAct, SbArg);
+        break;
+      }
+
       case AURORA_ACTION_SAVE_CONFIG:
         SaveBiosConfig (Host);
         AuroraBiosSetStatus (
@@ -2343,6 +2933,7 @@ AuroraBiosEntryPoint (
         break;
 
       case AURORA_ACTION_SAVE_AND_REBOOT:
+        ArmPhysicalPresence (FALSE);
         SaveBiosConfig (Host);
         AuroraMtpHwPublishHandoff (&Host->Mtp);
         ClearGopScreen (Host->Gop);
@@ -2491,6 +3082,7 @@ AuroraBiosEntryPoint (
         break;
 
       case AURORA_ACTION_POWER_OFF:
+        ArmPhysicalPresence (FALSE);
         AuroraMtpHwPublishHandoff (&Host->Mtp);
         ClearGopScreen (Host->Gop);
         gRT->ResetSystem (EfiResetShutdown, EFI_SUCCESS, 0, NULL);
@@ -2518,6 +3110,7 @@ AuroraBiosEntryPoint (
     }
   }
 
+  ArmPhysicalPresence (FALSE);
   ClearGopScreen (Host->Gop);
   if (gST->ConOut != NULL) {
     gST->ConOut->EnableCursor (gST->ConOut, TRUE);

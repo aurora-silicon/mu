@@ -127,7 +127,7 @@
   BUILD_TARGETS                  = DEBUG|RELEASE
   SKUID_IDENTIFIER               = DEFAULT
   FLASH_DEFINITION               = MacBookPro14M3ProPkg/MacBookPro14M3Pro.fdf
-  SECURE_BOOT_ENABLE             = FALSE #disable secure boot for now
+  SECURE_BOOT_ENABLE             = TRUE
   AIC_BUILD                      = TRUE  # Mu uses native AIC; m1n1 supplies only the later Windows startup carrier
   NETWORK_TLS_ENABLE             = TRUE
   # Experimental only. Build with
