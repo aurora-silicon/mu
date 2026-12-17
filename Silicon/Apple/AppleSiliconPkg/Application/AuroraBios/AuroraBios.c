@@ -2190,6 +2190,24 @@ LaunchInternalShell (
 // UEFI Secure Boot & Apple SEP Measured Boot Control + Telemetry
 // ---------------------------------------------------------------------------
 STATIC
+BOOLEAN
+IsUefiSecureBootEnforced (
+  VOID
+  )
+{
+  UINT8       SbVal = 0;
+  UINTN       Size  = sizeof (SbVal);
+  EFI_STATUS  Status;
+
+  if (gRT == NULL) {
+    return FALSE;
+  }
+
+  Status = gRT->GetVariable (EFI_SECURE_BOOT_MODE_NAME, &gEfiGlobalVariableGuid, NULL, &Size, &SbVal);
+  return (!EFI_ERROR (Status) && (Size == sizeof (SbVal)) && (SbVal == SECURE_BOOT_MODE_ENABLE));
+}
+
+STATIC
 VOID
 ArmPhysicalPresence (
   IN BOOLEAN  Present
@@ -2717,11 +2735,27 @@ HandleSecBootAction (
       return;
   }
 
+  BOOLEAN     CsmDisabledByEnforce = FALSE;
+
   if (!EFI_ERROR (Status)) {
     FlushStatus = FlushEspNvramAndAuthVars ();
   }
 
   RefreshSecBootTelemetry (Host);
+
+  if (Host->State.Info.SecureBootEnabled &&
+      ((Host->State.Config.CsmEnable != 0u) ||
+       (Host->State.Config.DefaultBootTarget == AURORA_BOOT_TARGET_CSM) ||
+       (Host->State.SavedConfig.CsmEnable != 0u) ||
+       (Host->State.SavedConfig.DefaultBootTarget == AURORA_BOOT_TARGET_CSM)))
+  {
+    Host->State.Config.CsmEnable = 0u;
+    if (Host->State.Config.DefaultBootTarget == AURORA_BOOT_TARGET_CSM) {
+      Host->State.Config.DefaultBootTarget = AURORA_BOOT_TARGET_OS;
+    }
+    SaveBiosConfig (Host);
+    CsmDisabledByEnforce = TRUE;
+  }
 
   if (EFI_ERROR (Status)) {
     CHAR8  ErrMsg[96];
@@ -2736,7 +2770,13 @@ HandleSecBootAction (
   } else if (Action == AURORA_ACTION_SECBOOT_ENROLL_DEFAULTS) {
     AuroraBiosSetStatus (&Host->State, "Default Secure Boot keys enrolled & flushed to ESP authvars", 0x0022C55Eu);
   } else if (Host->State.Info.SecureBootMode == AURORA_SECBOOT_MODE_ENFORCE) {
-    AuroraBiosSetStatus (&Host->State, "UEFI Secure Boot ENABLED (Enforce) - flushed to ESP authvars", 0x0022C55Eu);
+    AuroraBiosSetStatus (
+      &Host->State,
+      CsmDisabledByEnforce
+        ? "UEFI Secure Boot ENABLED (Enforce) - CSM disabled & flushed to ESP"
+        : "UEFI Secure Boot ENABLED (Enforce) - flushed to ESP authvars",
+      0x0022C55Eu
+      );
   } else if (Host->State.Info.SecureBootMode == AURORA_SECBOOT_MODE_AUDIT) {
     AuroraBiosSetStatus (&Host->State, "UEFI Secure Boot AUDIT (Verify & Log) - flushed to ESP authvars", 0x00F59E0Bu);
   } else {
@@ -2795,6 +2835,12 @@ AuroraBiosEntryPoint (
   LoadBiosConfig (Host);
   PopulateTelemetryAndBootOptions (Host);
   RefreshSecBootTelemetry (Host);
+  if (Host->State.Info.SecureBootEnabled) {
+    Host->State.Config.CsmEnable = 0u;
+    if (Host->State.Config.DefaultBootTarget == AURORA_BOOT_TARGET_CSM) {
+      Host->State.Config.DefaultBootTarget = AURORA_BOOT_TARGET_OS;
+    }
+  }
   if (Host->State.Config.UsbHidAutoConnect != 0u) {
     ScanUsbHidOnDemand (Host);
   } else {
@@ -2963,6 +3009,9 @@ AuroraBiosEntryPoint (
 
           if (Ent->MediaKind == AURORA_MEDIA_USB && Host->State.Config.ExternalUsbBoot == 0u) {
             AuroraBiosSetStatus (&Host->State, "External USB Boot is disabled in Settings", 0x00EF4444u);
+          } else if (Ent->MediaKind == AURORA_MEDIA_CSM && IsUefiSecureBootEnforced ()) {
+            DEBUG ((DEBUG_ERROR, "[AURORA SETUP] Blocked CSM boot option while UEFI Secure Boot is Enforced\r\n"));
+            AuroraBiosSetStatus (&Host->State, "CSM boot blocked while UEFI Secure Boot is Enforced", 0x00EF4444u);
           } else if (Tgt != NULL && Tgt->InUse) {
             SaveBiosConfig (Host);
             AuroraMtpHwYieldToConIn (&Host->Mtp);
@@ -3040,6 +3089,15 @@ AuroraBiosEntryPoint (
 
       case AURORA_ACTION_LAUNCH_CSM:
         Host->State.PendingAction = AURORA_ACTION_NONE;
+        if (IsUefiSecureBootEnforced ()) {
+          DEBUG ((DEBUG_ERROR, "[AURORA SETUP] Blocked AuroraCsm launch while UEFI Secure Boot is Enforced\r\n"));
+          AuroraBiosSetStatus (
+            &Host->State,
+            "CSM blocked: UEFI Secure Boot is Enforced (switch Secure Boot to Audit/Disabled first)",
+            0x00EF4444u
+            );
+          break;
+        }
         SaveBiosConfig (Host);
         AuroraMtpHwPublishHandoff (&Host->Mtp);
         ClearGopScreen (Host->Gop);

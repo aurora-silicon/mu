@@ -1143,6 +1143,14 @@ SwapBootEntries (
   AuroraBiosSetStatus (State, "Boot sequence updated (Press F10 to Save & Exit)", GetTheme (State)->AccentHi);
 }
 
+static BOOLEAN
+IsSecureBootEnforced (
+  const AURORA_BIOS_STATE  *State
+  )
+{
+  return (State->Info.SecureBootEnabled || State->Info.SecureBootMode == AURORA_SECBOOT_MODE_ENFORCE);
+}
+
 static VOID
 ActivateControl (
   AURORA_BIOS_STATE  *State,
@@ -1290,10 +1298,17 @@ ActivateControl (
       AuroraBiosSetStatus (State, "Boot Splash Logo updated", T->AccentHi);
       return;
 
-    case CTRL_SET_DEFAULT_TARGET:
-      State->Config.DefaultBootTarget = (UINT8)((State->Config.DefaultBootTarget + (Dir < 0 ? 3u : 1u)) % 4u);
-      AuroraBiosSetStatus (State, "Default Boot Target updated", T->AccentHi);
+    case CTRL_SET_DEFAULT_TARGET: {
+      UINT32  Next = (State->Config.DefaultBootTarget + (Dir < 0 ? 3u : 1u)) % 4u;
+      if (Next == AURORA_BOOT_TARGET_CSM && IsSecureBootEnforced (State)) {
+        Next = (Next + (Dir < 0 ? 3u : 1u)) % 4u;
+        AuroraBiosSetStatus (State, "CSM boot target unavailable while Secure Boot is Enforced", T->Amber);
+      } else {
+        AuroraBiosSetStatus (State, "Default Boot Target updated", T->AccentHi);
+      }
+      State->Config.DefaultBootTarget = (UINT8)Next;
       return;
+    }
 
     case CTRL_SET_BOOT_TIMEOUT: {
       INT32  V = (INT32)State->Config.BootTimeoutSec + (Dir < 0 ? -1 : 1);
@@ -1336,6 +1351,14 @@ ActivateControl (
       return;
 
     case CTRL_SET_CSM_ENABLE:
+      if (State->Config.CsmEnable == 0u && IsSecureBootEnforced (State)) {
+        AuroraBiosSetStatus (
+          State,
+          "CSM Support locked while Secure Boot is Enforced (switch Secure Boot to Audit/Disabled first)",
+          T->Red
+          );
+        return;
+      }
       State->Config.CsmEnable = (State->Config.CsmEnable == 0u) ? 1u : 0u;
       AuroraBiosSetStatus (
         State,
@@ -1532,15 +1555,28 @@ ActivateControl (
       return;
 
     case CTRL_SET_SECBOOT_MODE: {
-      UINT32  Cur  = (State->Info.SecureBootMode < AURORA_SECBOOT_MODE_COUNT) ? State->Info.SecureBootMode : AURORA_SECBOOT_MODE_DISABLED;
-      UINT32  Next = (Cur + (Dir < 0 ? (AURORA_SECBOOT_MODE_COUNT - 1u) : 1u)) % AURORA_SECBOOT_MODE_COUNT;
+      UINT32   Cur       = (State->Info.SecureBootMode < AURORA_SECBOOT_MODE_COUNT) ? State->Info.SecureBootMode : AURORA_SECBOOT_MODE_DISABLED;
+      UINT32   Next      = (Cur + (Dir < 0 ? (AURORA_SECBOOT_MODE_COUNT - 1u) : 1u)) % AURORA_SECBOOT_MODE_COUNT;
+      BOOLEAN  ClearedCsm = FALSE;
       State->Info.SecureBootMode = (UINT8)Next;
       State->PendingAction       = AURORA_ACTION_SECBOOT_SET_MODE;
       State->PendingActionArg    = Next;
+      if (Next == AURORA_SECBOOT_MODE_ENFORCE) {
+        if (State->Config.CsmEnable != 0u) {
+          State->Config.CsmEnable = 0u;
+          ClearedCsm = TRUE;
+        }
+        if (State->Config.DefaultBootTarget == AURORA_BOOT_TARGET_CSM) {
+          State->Config.DefaultBootTarget = AURORA_BOOT_TARGET_OS;
+          ClearedCsm = TRUE;
+        }
+      }
       AuroraBiosSetStatus (
         State,
         (Next == AURORA_SECBOOT_MODE_ENFORCE)
-          ? "Applying UEFI Secure Boot: Enabled (Enforce)..."
+          ? (ClearedCsm
+               ? "Applying UEFI Secure Boot: Enabled (Enforce) - CSM disabled..."
+               : "Applying UEFI Secure Boot: Enabled (Enforce)...")
           : ((Next == AURORA_SECBOOT_MODE_AUDIT)
               ? "Applying UEFI Secure Boot: Audit (Verify & Log)..."
               : "Applying UEFI Secure Boot: Disabled (Setup Mode)..."),
@@ -1577,6 +1613,14 @@ ActivateControl (
       return;
 
     case CTRL_BTN_LAUNCH_CSM:
+      if (IsSecureBootEnforced (State)) {
+        AuroraBiosSetStatus (
+          State,
+          "Cannot launch Aurora CSM while Secure Boot is Enforced (switch to Audit/Disabled first)",
+          T->Red
+          );
+        return;
+      }
       AuroraBiosConfigFinalize (&State->Config);
       State->PendingAction = AURORA_ACTION_LAUNCH_CSM;
       AuroraBiosSetStatus (State, "Launching Aurora CSM (x86/x64 TSO Mode)...", T->Green);
@@ -2746,7 +2790,7 @@ GetControlValueStr (
       BiosStrCpy (Out, OutSize, C->VirtualizationEnable ? "Enabled" : "Disabled");
       return;
     case CTRL_SET_CSM_ENABLE:
-      BiosStrCpy (Out, OutSize, C->CsmEnable ? "Enabled" : "Disabled");
+      BiosStrCpy (Out, OutSize, IsSecureBootEnforced (State) ? "Locked (SecBoot)" : (C->CsmEnable ? "Enabled" : "Disabled"));
       return;
     case CTRL_SET_CSM_BOOT_MODE: {
       static const char  *Modes[4] = { "Auto (BIOS/UEFI)", "Legacy BIOS CSM", "UEFI x64 + CSM", "UEFI IA32 + CSM" };
@@ -2856,7 +2900,7 @@ GetControlToggleBool (
     case CTRL_SET_EXT_USB_BOOT:   return State->Config.ExternalUsbBoot != 0u;
     case CTRL_SET_ENTER_ONCE:     return State->Config.EnterBiosOnce != 0u;
     case CTRL_SET_VIRTUALIZATION: return State->Config.VirtualizationEnable != 0u;
-    case CTRL_SET_CSM_ENABLE:     return State->Config.CsmEnable != 0u;
+    case CTRL_SET_CSM_ENABLE:     return (!IsSecureBootEnforced (State) && State->Config.CsmEnable != 0u);
     case CTRL_SET_CSM_TSO:        return State->Config.CsmTsoEnable != 0u;
     case CTRL_SET_CSM_HW_MMU:     return State->Config.CsmHwMmuEnable != 0u;
     case CTRL_SET_CSM_NIC:        return State->Config.CsmNicEnable != 0u;
@@ -2906,7 +2950,7 @@ GetItemHelpText (
     case CTRL_SET_VIRTUALIZATION:
       return "Expose ARMv8.4 FEAT_NV2 Virtual EL2 for Hyper-V, VBS, and WSL2. Disable to drop to native EL1 for max bare-metal speed.";
     case CTRL_SET_CSM_ENABLE:
-      return "Enable Aurora CSM Mode to boot x86/x86_64 Legacy BIOS and Class-2 UEFI ISOs (Windows 7, Linux, DOS) over UEFI GOP/BlockIo/MTP.";
+      return "Enable Aurora CSM Mode to boot x86/x86_64 Legacy BIOS and Class-2 UEFI ISOs (mutually exclusive with Secure Boot Enforce).";
     case CTRL_SET_CSM_BOOT_MODE:
       return "Select Auto, Legacy BIOS CSM (El Torito), Class-2 UEFI x64 (with VBE INT 10h), or UEFI IA32 boot firmware.";
     case CTRL_SET_CSM_TSO:
@@ -3877,8 +3921,13 @@ RenderAdvancedMode (
         case CTRL_BTN_BOOT_DOWN:    Lbl = "Move Down"; break;
         case CTRL_BTN_BOOT_NOW:     Lbl = "Boot Selected Entry"; TCol = T->WarmHi; break;
         case CTRL_BTN_LAUNCH_CSM:
-          Lbl = (State->Config.CsmBootDeviceOrder == AURORA_CSM_BOOT_PXE) ? "Boot CSM PXE" : "Boot CSM x86/x64";
-          TCol = T->Green;
+          if (IsSecureBootEnforced (State)) {
+            Lbl  = "CSM Locked (SB)";
+            TCol = T->TextMuted;
+          } else {
+            Lbl  = (State->Config.CsmBootDeviceOrder == AURORA_CSM_BOOT_PXE) ? "Boot CSM PXE" : "Boot CSM x86/x64";
+            TCol = T->Green;
+          }
           break;
         case CTRL_BTN_LAUNCH_SHELL: Lbl = "Launch UEFI Shell"; break;
         case CTRL_BTN_SCAN_USB:     Lbl = "Re-Scan Input Devices"; break;
