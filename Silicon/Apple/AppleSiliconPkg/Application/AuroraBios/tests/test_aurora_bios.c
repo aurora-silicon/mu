@@ -543,6 +543,63 @@ TestConfigAndUi (
   assert (S.PendingActionArg == 0u);
   S.PendingAction = AURORA_ACTION_NONE;
 
+  // Test Secure Boot Enforce <-> CSM mutual exclusion (standard UEFI Class-2/3 policy)
+  // 1. In Audit Mode (SecureBootEnabled == FALSE), CSM can be enabled, selected, and launched.
+  assert (S.Info.SecureBootMode == AURORA_SECBOOT_MODE_AUDIT);
+  assert (S.Info.SecureBootEnabled == FALSE);
+  S.FocusedCtrlIdx = 17; // Row 3 = CTRL_SET_CSM_ENABLE
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmEnable == 1u);
+  S.FocusedCtrlIdx = 14; // Row 0 = CTRL_SET_DEFAULT_TARGET (OS -> Shell -> BIOS -> CSM)
+  AuroraBiosHandleKey (&S, AURORA_KEY_LEFT);
+  assert (S.Config.DefaultBootTarget == AURORA_BOOT_TARGET_CSM);
+  S.FocusedCtrlIdx = 33; // CTRL_BTN_LAUNCH_CSM
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.PendingAction == AURORA_ACTION_LAUNCH_CSM);
+  S.PendingAction = AURORA_ACTION_NONE;
+
+  // 2. Switching Secure Boot to Enforce auto-disables CsmEnable and clears DefaultBootTarget=CSM.
+  S.ActiveTab = AURORA_TAB_SECURITY;
+  AuroraBiosBuildLayout (&S);
+  S.FocusedCtrlIdx = 14; // CTRL_SET_SECBOOT_MODE (Audit -> Enforce)
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Info.SecureBootMode == AURORA_SECBOOT_MODE_ENFORCE);
+  assert (S.Config.CsmEnable == 0u);
+  assert (S.Config.DefaultBootTarget == AURORA_BOOT_TARGET_OS);
+  S.PendingAction = AURORA_ACTION_NONE;
+  S.Info.SecureBootEnabled = TRUE;
+
+  // 3. While Secure Boot is Enforced, CSM enable, CSM default target, and Launch CSM are blocked.
+  S.ActiveTab = AURORA_TAB_BOOT;
+  AuroraBiosBuildLayout (&S);
+  S.FocusedCtrlIdx = 17; // CTRL_SET_CSM_ENABLE
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmEnable == 0u);
+  S.FocusedCtrlIdx = 14; // CTRL_SET_DEFAULT_TARGET must skip AURORA_BOOT_TARGET_CSM both ways
+  AuroraBiosHandleKey (&S, AURORA_KEY_LEFT);
+  assert (S.Config.DefaultBootTarget == AURORA_BOOT_TARGET_BIOS);
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Config.DefaultBootTarget == AURORA_BOOT_TARGET_OS);
+  S.FocusedCtrlIdx = 33; // CTRL_BTN_LAUNCH_CSM must be blocked
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.PendingAction == AURORA_ACTION_NONE);
+
+  // 4. Returning Secure Boot to Audit unlocks CSM again.
+  S.ActiveTab = AURORA_TAB_SECURITY;
+  AuroraBiosBuildLayout (&S);
+  S.FocusedCtrlIdx = 14;
+  AuroraBiosHandleKey (&S, AURORA_KEY_LEFT);
+  assert (S.Info.SecureBootMode == AURORA_SECBOOT_MODE_AUDIT);
+  S.Info.SecureBootEnabled = FALSE;
+  S.PendingAction = AURORA_ACTION_NONE;
+  S.ActiveTab = AURORA_TAB_BOOT;
+  AuroraBiosBuildLayout (&S);
+  S.FocusedCtrlIdx = 17;
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmEnable == 1u);
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmEnable == 0u);
+
   AuroraBiosConfigFinalize (&S.Config);
   assert (AuroraBiosConfigValidate (&S.Config));
 

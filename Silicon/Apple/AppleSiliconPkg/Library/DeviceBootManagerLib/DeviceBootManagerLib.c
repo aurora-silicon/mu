@@ -16,6 +16,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 
 #include <Guid/EventGroup.h>
 #include <Guid/GlobalVariable.h>
+#include <Guid/ImageAuthentication.h>
 #include <Guid/MsBootMenuGuid.h>
 
 #include <IndustryStandard/Acpi.h>
@@ -2997,6 +2998,24 @@ AuroraClearBootCornerBanner (
 
 STATIC
 BOOLEAN
+AuroraIsSecureBootEnforced (
+  VOID
+  )
+{
+  UINT8       SbVal = 0;
+  UINTN       Size  = sizeof (SbVal);
+  EFI_STATUS  Status;
+
+  if (gRT == NULL) {
+    return FALSE;
+  }
+
+  Status = gRT->GetVariable (EFI_SECURE_BOOT_MODE_NAME, &gEfiGlobalVariableGuid, NULL, &Size, &SbVal);
+  return (!EFI_ERROR (Status) && (Size == sizeof (SbVal)) && (SbVal == SECURE_BOOT_MODE_ENABLE));
+}
+
+STATIC
+BOOLEAN
 AuroraCheckBiosBootRequest (
   VOID
   )
@@ -3019,6 +3038,13 @@ AuroraCheckBiosBootRequest (
   HaveCfg = (AuroraLoadEspBiosConfig (&Cfg) || AuroraLoadNvramBiosConfig (&Cfg));
   if (HaveCfg) {
     CsmEnabled = (Cfg.CsmEnable != 0u);
+    if (CsmEnabled && AuroraIsSecureBootEnforced ()) {
+      DEBUG ((
+        DEBUG_ERROR,
+        "[Bds] CSM suppressed: UEFI Secure Boot is Enforced (ignoring CsmEnable=1, 'C' hotkey, and CSM target)\n"
+        ));
+      CsmEnabled = FALSE;
+    }
   }
 
   // 1. Always check pending boot hotkey (F2 / F12 / DEL / ESC / B = Setup, C = Direct CSM ISO boot).
@@ -3216,6 +3242,11 @@ AuroraBuildCsmBootOption (
   UINTN                              FvCount    = 0;
   UINTN                              I;
   EFI_STATUS                         Status     = EFI_NOT_FOUND;
+
+  if (AuroraIsSecureBootEnforced ()) {
+    DEBUG ((DEBUG_ERROR, "[Bds] Refusing to build Aurora CSM boot option while UEFI Secure Boot is Enforced\n"));
+    return EFI_SECURITY_VIOLATION;
+  }
 
   Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiFirmwareVolume2ProtocolGuid, NULL, &FvCount, &FvHandles);
   if (EFI_ERROR (Status)) {
