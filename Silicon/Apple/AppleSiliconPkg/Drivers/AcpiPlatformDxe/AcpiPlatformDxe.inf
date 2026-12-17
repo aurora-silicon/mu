@@ -50,6 +50,8 @@
   AuraUsbAcpiPublisher.h
   AuraPmpPublisher.c
   AuraPmpPublisher.h
+  AuraSecBootPublisher.c
+  AuraSecBootPublisher.h
 
 [Packages]
   MdePkg/MdePkg.dec
@@ -69,6 +71,7 @@
   BaseMemoryLib
   CacheMaintenanceLib
   UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
   UefiDriverEntryPoint
   AppleDTLib
   AmlLib
@@ -87,6 +90,11 @@
   gEfiAcpiTableProtocolGuid                     ## CONSUMES
   gEfiFirmwareVolume2ProtocolGuid               ## CONSUMES
   gAuroraUsb4PolicyProtocolGuid                 ## PRODUCES
+
+[Guids]
+  gAuroraSecBootStateGuid                       ## CONSUMES
+  gEfiGlobalVariableGuid                        ## CONSUMES
+  gEfiImageSecurityDatabaseGuid                 ## CONSUMES
 
 [FixedPcd]
   # Read by Include/Platform/NtasiMediaJ414s.h to refuse a build that would

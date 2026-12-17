@@ -60,6 +60,7 @@
 #include "AuraGenericGpuDevice.h"
 #include "AuraUsbAcpiPublisher.h"
 #include "AuraPmpPublisher.h"
+#include "AuraSecBootPublisher.h"
 
 #include <AuroraNv2Ctl.h>
 
@@ -1761,6 +1762,14 @@ AcpiPlatformEntryPoint (
   EFI_STATUS  PmpAcpiStatus = AuraInstallPmpTable (AcpiTable);
   if (EFI_ERROR (PmpAcpiStatus) && (PmpAcpiStatus != EFI_NOT_FOUND)) {
     DEBUG ((DEBUG_ERROR, "Aura PMP ACPI: SSDT installation failed: %r\n", PmpAcpiStatus));
+  }
+
+  // Publish Aurora Windows Secure Boot & SEP Attestation (\_SB.SEC0, _HID "AURASEC0")
+  // + CRC32-verified 'SEC1' reserved handoff blob when /chosen/aura,windows-secboot-v1
+  // is present. Non-fatal by construction (empty _CRS, no IRQ).
+  EFI_STATUS  SecBootAcpiStatus = AuraInstallSecBootTable (AcpiTable);
+  if (EFI_ERROR (SecBootAcpiStatus) && (SecBootAcpiStatus != EFI_NOT_FOUND)) {
+    DEBUG ((DEBUG_ERROR, "Aura SecBoot ACPI: SSDT installation failed: %r\n", SecBootAcpiStatus));
   }
 
   //
