@@ -61,6 +61,7 @@
 #include "AuraUsbAcpiPublisher.h"
 #include "AuraPmpPublisher.h"
 #include "AuraSecBootPublisher.h"
+#include "AuraLps0Publisher.h"
 
 #include <AuroraNv2Ctl.h>
 
@@ -777,14 +778,15 @@ AppleAcpiTrimPpttToUidMask (
 // }
 
 //
-// Modern Standby (S0 low-power idle) on aura's Windows boot.  Board FADTs
-// leave LOW_POWER_S0_IDLE_CAPABLE clear.  aura publishes
+// Modern Standby (S0 low-power idle) on aura's Windows boot.  aura publishes
 // /chosen/aura,windows-s0ix-v1 = 1 only when its boot config asks for it
 // (winsleep=1), and /chosen/aura,windows-psci-suspend-v1 = 1 when it
 // implements PSCI CPU_SUSPEND, which the board's _LPI states (and so
-// Windows' idle path under Modern Standby) depend on.  With both, set the
-// flag in whichever FADT is being installed; without them the FADT is left
-// exactly as built.  Callers run this before the table is checksummed.
+// Windows' idle path under Modern Standby) depend on.  With both, set
+// LOW_POWER_S0_IDLE_CAPABLE in whichever FADT is being installed; otherwise
+// explicitly clear it so family or board FADTs that ship with the bit pre-set
+// never advertise Modern Standby on non-sleep boots.  Callers run this before
+// the table is checksummed.
 //
 STATIC
 BOOLEAN
@@ -816,29 +818,37 @@ AppleApplyS0ixPolicy (
 {
   EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE  *Fadt;
   dt_node_t                                  *Chosen;
+  BOOLEAN                                    S0ixRequested;
+  BOOLEAN                                    PsciSuspend;
+  BOOLEAN                                    WasSet;
 
   if (Header->Signature != EFI_ACPI_1_0_FIXED_ACPI_DESCRIPTION_TABLE_SIGNATURE) {
     return;
   }
 
-  Chosen = dt_get ("/chosen");
-  if (!AppleAuraChosenFlag (Chosen, "aura,windows-s0ix-v1")) {
-    return;
-  }
-
-  if (!AppleAuraChosenFlag (Chosen, "aura,windows-psci-suspend-v1")) {
-    DEBUG ((DEBUG_WARN, "Aura S0ix: requested without PSCI CPU_SUSPEND; FADT left as built\n"));
-    return;
-  }
-
   if (Header->Length < OFFSET_OF (EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE, Flags) + sizeof (UINT32)) {
-    DEBUG ((DEBUG_ERROR, "Aura S0ix: FADT too short (%u); flag not set\n", Header->Length));
+    DEBUG ((DEBUG_ERROR, "Aura S0ix: FADT too short (%u); flags untouched\n", Header->Length));
     return;
   }
 
-  Fadt         = (EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE *)Header;
-  Fadt->Flags |= EFI_ACPI_6_3_LOW_POWER_S0_IDLE_CAPABLE;
-  DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura S0ix: FADT LOW_POWER_S0_IDLE_CAPABLE set (flags 0x%08x)\n", Fadt->Flags));
+  Fadt          = (EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE *)Header;
+  Chosen        = dt_get ("/chosen");
+  S0ixRequested = AppleAuraChosenFlag (Chosen, "aura,windows-s0ix-v1");
+  PsciSuspend   = AppleAuraChosenFlag (Chosen, "aura,windows-psci-suspend-v1");
+
+  if (S0ixRequested && PsciSuspend) {
+    Fadt->Flags |= EFI_ACPI_6_3_LOW_POWER_S0_IDLE_CAPABLE;
+    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura S0ix: FADT LOW_POWER_S0_IDLE_CAPABLE set (flags 0x%08x)\n", Fadt->Flags));
+    return;
+  }
+
+  WasSet       = (BOOLEAN)((Fadt->Flags & EFI_ACPI_6_3_LOW_POWER_S0_IDLE_CAPABLE) != 0);
+  Fadt->Flags &= ~EFI_ACPI_6_3_LOW_POWER_S0_IDLE_CAPABLE;
+  if (S0ixRequested) {
+    DEBUG ((DEBUG_WARN, "Aura S0ix: requested without PSCI CPU_SUSPEND; FADT LOW_POWER_S0_IDLE_CAPABLE cleared (flags 0x%08x)\n", Fadt->Flags));
+  } else if (WasSet) {
+    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura S0ix: FADT LOW_POWER_S0_IDLE_CAPABLE cleared (flags 0x%08x)\n", Fadt->Flags));
+  }
 }
 
 STATIC
@@ -1842,6 +1852,14 @@ AcpiPlatformEntryPoint (
   EFI_STATUS  SecBootAcpiStatus = AuraInstallSecBootTable (AcpiTable);
   if (EFI_ERROR (SecBootAcpiStatus) && (SecBootAcpiStatus != EFI_NOT_FOUND)) {
     DEBUG ((DEBUG_ERROR, "Aura SecBoot ACPI: SSDT installation failed: %r\n", SecBootAcpiStatus));
+  }
+
+  // Publish universal Modern Standby LPS0 (\_SB.LPS0, _HID PNP0D80) SSDT only
+  // when both /chosen/aura,windows-s0ix-v1 == 1 and
+  // /chosen/aura,windows-psci-suspend-v1 == 1. Non-fatal by construction.
+  EFI_STATUS  Lps0AcpiStatus = AuraInstallLps0Table (AcpiTable);
+  if (EFI_ERROR (Lps0AcpiStatus) && (Lps0AcpiStatus != EFI_NOT_FOUND)) {
+    DEBUG ((DEBUG_ERROR, "Aura LPS0 ACPI: SSDT installation failed: %r\n", Lps0AcpiStatus));
   }
 
   //
