@@ -483,7 +483,7 @@ WriteEspFileAtomicSlot (
                    EFI_FILE_DIRECTORY
                    );
   if (EFI_ERROR (Status) || (Dir == NULL)) {
-    return Status;
+    return EFI_ERROR (Status) ? Status : EFI_DEVICE_ERROR;
   }
 
   Dir->Close (Dir);
@@ -492,10 +492,18 @@ WriteEspFileAtomicSlot (
   // Delete any pre-existing target slot file so shrinking blobs never retain
   // stale trailing bytes in FAT32.
   //
-  if (!EFI_ERROR (Root->Open (Root, &Old, (CHAR16 *)Path, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0)) &&
-      (Old != NULL))
-  {
-    (VOID)Old->Delete (Old);
+  Status = Root->Open (Root, &Old, (CHAR16 *)Path, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0);
+  if (Status == EFI_SUCCESS) {
+    if (Old == NULL) {
+      return EFI_DEVICE_ERROR;
+    }
+
+    Status = Old->Delete (Old);
+    if (Status != EFI_SUCCESS) {
+      return Status;
+    }
+  } else if (Status != EFI_NOT_FOUND) {
+    return Status;
   }
 
   Status = Root->Open (
@@ -506,16 +514,16 @@ WriteEspFileAtomicSlot (
                    0
                    );
   if (EFI_ERROR (Status) || (File == NULL)) {
-    return Status;
+    return EFI_ERROR (Status) ? Status : EFI_DEVICE_ERROR;
   }
 
   Written = 0;
   while (Written < Len) {
     UINTN  Chunk = Len - Written;
     Status = File->Write (File, &Chunk, (VOID *)(Buf + Written));
-    if (EFI_ERROR (Status) || (Chunk == 0)) {
+    if ((Status != EFI_SUCCESS) || (Chunk == 0)) {
       File->Close (File);
-      return EFI_ERROR (Status) ? Status : EFI_DEVICE_ERROR;
+      return (Status != EFI_SUCCESS) ? Status : EFI_DEVICE_ERROR;
     }
 
     Written += Chunk;
@@ -703,7 +711,9 @@ FlushAuthVarsStoreToEsp (
   StoreAddr = PcdGet64 (PcdEmuVariableNvStoreReserved);
   StoreSize = PcdGet32 (PcdVariableStoreSize);
   if ((StoreAddr == 0ULL) || (StoreSize != AURA_AUTHVARS_STORE_SIZE)) {
-    return EFI_SUCCESS;
+    // Ordinary NVRAM may still have been saved on a platform without
+    // an authenticated store. Warn callers that need both stores.
+    return EFI_WARN_WRITE_FAILURE;
   }
 
   StoreHdr = (CONST VARIABLE_STORE_HEADER *)(UINTN)StoreAddr;
@@ -712,7 +722,7 @@ FlushAuthVarsStoreToEsp (
       (StoreHdr->Format != VARIABLE_STORE_FORMATTED) ||
       (StoreHdr->State != VARIABLE_STORE_HEALTHY))
   {
-    return EFI_SUCCESS;
+    return EFI_COMPROMISED_DATA;
   }
 
   PayloadCrc = AuraSecBootCrc32 ((CONST UINT8 *)(UINTN)StoreAddr, StoreSize);
@@ -756,7 +766,7 @@ FlushAuthVarsStoreToEsp (
   Status = WriteEspFileAtomicSlot (Root, TargetPath, Blob, TotalLen);
   FreePool (Blob);
 
-  if (!EFI_ERROR (Status)) {
+  if (Status == EFI_SUCCESS) {
     mAuthVarsActiveSlot     = TargetSlot;
     mAuthVarsGeneration     = NextGen;
     mAuthVarsLastPayloadCrc = PayloadCrc;
@@ -1265,7 +1275,7 @@ AppleEspNvramFlush (
       Status = WriteEspFileAtomicSlot (Root, TargetPath, Blob, BlobSize);
       FreePool (Blob);
 
-      if (!EFI_ERROR (Status)) {
+      if (Status == EFI_SUCCESS) {
         mActiveSlot            = TargetSlot;
         mGeneration            = NextGen;
         mLastFlushedPayloadCrc = PayloadCrc;
@@ -1295,7 +1305,7 @@ AppleEspNvramFlush (
       *WroteToEsp = TRUE;
     }
 
-    if (!EFI_ERROR (Status) && EFI_ERROR (AuthStatus)) {
+    if (!EFI_ERROR (Status) && (AuthStatus != EFI_SUCCESS)) {
       Status = AuthStatus;
     }
   }
