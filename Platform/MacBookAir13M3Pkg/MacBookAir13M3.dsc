@@ -192,9 +192,9 @@
 
 [Components.common]
 
-  GenericBoardPkg/AcpiTables/DeviceAcpiTables.inf
+  J613BoardPkg/AcpiTables/DeviceAcpiTables.inf
 
-!include GenericBoardPkg/GenericBoardPkg.dsc.inc
+!include J613BoardPkg/J613BoardPkg.dsc.inc
 !include MacBookAirFamilyPkg/MacBookAirFamily.dsc.inc
 !include T8122FamilyPkg/T8122FamilyPkg.dsc.inc
 !include AppleSiliconPkg/AppleSiliconPkg.dsc.inc
