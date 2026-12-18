@@ -52,6 +52,8 @@
   AuraPmpPublisher.h
   AuraSecBootPublisher.c
   AuraSecBootPublisher.h
+  AuraLps0Publisher.c
+  AuraLps0Publisher.h
 
 [Packages]
   MdePkg/MdePkg.dec
