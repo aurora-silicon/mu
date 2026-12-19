@@ -511,7 +511,8 @@ AppleAcpiPatchCpuSsdtMask (
   EFI_STATUS                   Status;
 
   if ((Header == NULL) ||
-      (Header->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')))
+      ((Header->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')) &&
+       (Header->Signature != SIGNATURE_32 ('D', 'S', 'D', 'T'))))
   {
     return;
   }
@@ -522,6 +523,9 @@ AppleAcpiPatchCpuSsdtMask (
   }
 
   Status = AmlFindNode (Root, "\\_SB.DIE0.CMAS", &MaskNode);
+  if (EFI_ERROR (Status) || (MaskNode == NULL)) {
+    Status = AmlFindNode (Root, "\\_SB.SOC.CMAS", &MaskNode);
+  }
   if (EFI_ERROR (Status) || (MaskNode == NULL)) {
     goto Done;
   }
@@ -1511,8 +1515,10 @@ AcpiPlatformEntryPoint (
           AppleAcpiStripMadtGicMsiFrames ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, &TableSize);
         }
       } else if (HasLiveCpuMask &&
-                 (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
-                  SIGNATURE_32 ('S', 'S', 'D', 'T')))
+                 ((((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
+                   SIGNATURE_32 ('S', 'S', 'D', 'T')) ||
+                  (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
+                   SIGNATURE_32 ('D', 'S', 'D', 'T'))))
       {
         AppleAcpiPatchCpuSsdtMask (&CurrentTable, &TableSize, LiveCpuUidMask);
       } else if (HasLiveCpuMask &&
