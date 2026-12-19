@@ -364,16 +364,25 @@ AcpiPlatformInstallAppleAnsTable (
 #if !defined (SILICON_PLATFORM) || (SILICON_PLATFORM != 8122)
         // T8122 has no system-storage parent: in the live J613 ADT APCIE_ST's
         // parents are ANS and APCIE, so its word is published as 0 (absent).
-        || EFI_ERROR (
-             AppleAnsPmgrSelectDomain3 (
-               mAppleAnsAcpiTag,
-               "APCIE_ST_SYS",
-               "APCIE_SYS_ST",
-               "APCIE_SYS_ST0",
-               &PmgrSystemDomain,
-               &PmgrApcieStSysBase
-               )
-             )
+        || (EFI_ERROR (
+              AppleAnsPmgrSelectDomain3 (
+                mAppleAnsAcpiTag,
+                "APCIE_ST_SYS",
+                "APCIE_SYS_ST",
+                "APCIE_SYS_ST0",
+                &PmgrSystemDomain,
+                &PmgrApcieStSysBase
+                )
+              ) &&
+            EFI_ERROR (
+              AppleAnsPmgrSelectDomain (
+                mAppleAnsAcpiTag,
+                "APCIE_SYS_ST0_O",
+                "APCIE_SYS_ST0_O",
+                &PmgrSystemDomain,
+                &PmgrApcieStSysBase
+                )
+              ))
 #endif
         )
     {
@@ -626,14 +635,19 @@ AcpiPlatformInstallAppleAnsTable (
   // cannot serve as a reliable value-pointer test for this required BAR.
   // Other SoCs keep the reg[9] presence test above; on T8142 the BAR is
   // required, page aligned and disjoint from resources 0..2.
-#if defined (SILICON_PLATFORM) && (SILICON_PLATFORM == 8142)
+#if defined (SILICON_PLATFORM) && \
+    ((SILICON_PLATFORM == 8142) || (SILICON_PLATFORM == 6050))
   SecureNvmeBar = TRUE;
   {
     UINT64  OtherBase[3] = { CpuBase, NvmeBase, SartBase };
     UINT64  OtherSize[3] = { CpuSize, NvmeSize, SartSize };
     UINTN   Index;
 
+#if (SILICON_PLATFORM == 6050)
+    if (((SartVersion != 3) && (SartVersion != 4)) ||
+#else
     if ((SartVersion != 3) ||
+#endif
         (dt_node_reg (AnsNode, 9, &NvmeStandardBase, &NvmeStandardSize) != 0) ||
         (NvmeStandardBase == 0) ||
         (((NvmeStandardBase | NvmeStandardSize) & 0xFFF) != 0) ||
