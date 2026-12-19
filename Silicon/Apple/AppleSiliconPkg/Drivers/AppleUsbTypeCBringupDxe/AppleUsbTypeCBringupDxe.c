@@ -503,7 +503,9 @@ STATIC BOOLEAN AtcPhyNodeIsT8142(IN dt_node_t *PhyNode) {
     return FALSE;
   }
   Compat = dt_node_prop(PhyNode, "compatible", &CompatLen);
-  return (Compat != NULL) && (CompatLen >= 13) && (AsciiStrCmp(Compat, "atc-phy,t8142") == 0);
+  return (Compat != NULL) && (CompatLen >= 13) &&
+         ((AsciiStrCmp(Compat, "atc-phy,t8142") == 0) ||
+          (AsciiStrCmp(Compat, "atc-phy,t6050") == 0));
 }
 
 STATIC BOOLEAN AtcPhyNodeIsT8122(IN dt_node_t *PhyNode) {
