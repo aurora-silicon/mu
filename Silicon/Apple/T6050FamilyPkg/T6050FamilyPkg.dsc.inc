@@ -36,7 +36,7 @@
   # Die-sized maximum: 18 cores (3 clusters x 6); NtasiMadtTrim prunes fused-off cores.
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount|18|UINT32|0x00004406
   gAppleSiliconPkgTokenSpaceGuid.PcdClusterCount|3|UINT32|0x00004407
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase|0x10020000000
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase|0x10100000000
 
   # Matches aura hv_vgic.c case T6050 (DIST_BASE_42_BIT / REDIST_BASE_42_BIT).
   gArmTokenSpaceGuid.PcdGicDistributorBase|0x5000000000

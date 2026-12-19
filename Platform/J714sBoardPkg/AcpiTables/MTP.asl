@@ -9,7 +9,7 @@
     /arm-io/mtp               reg[0] 0x294600000/+0x88000 (ASC wrap)
     /arm-io/dart-mtp/mapper-mtp  reg = 0
 
-  Staging window: bus/guest IPA 0x1800000 -> CPU PA 0x10020000000 (1 MiB).
+  Staging window: bus/guest IPA 0x1800000 -> CPU PA 0x10100000000 (1 MiB).
 
   Copyright (c) 2026 Aurora Silicon
   SPDX-License-Identifier: MIT
@@ -56,7 +56,7 @@ DefinitionBlock ("MTP.aml", "SSDT", 0x02, "Apple", "J714sMTP", 0x00000001)
           0x0000000000000000,
           0x0000000001800000,
           0x00000000018FFFFF,
-          0x000001001E800000,
+          0x00000100FE800000,
           0x0000000000100000
           )
         Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 660 }
