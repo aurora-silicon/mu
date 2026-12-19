@@ -2106,6 +2106,13 @@ AuraInstallUsbTables (
   if ((Prop == NULL) || (Len != sizeof (BoardId))) { return EFI_NOT_FOUND; }
   CopyMem (&BoardId, Prop, sizeof (BoardId));
 
+  /* T6050 uses apple,t6050-combo-phy; AppleTypeC's T8142 ATCPHY_POWER_CTRL
+   * probe (+0x20000) faults at 0x2AB020000 until a T6050 PHY backend lands. */
+  if (ChipId == 0x6050U) {
+    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura USB-C/USB4 ACPI: deferring T6050 (chip=0x%x) until t6050-combo-phy backend is ready\n", ChipId));
+    return EFI_NOT_FOUND;
+  }
+
   /* Respect explicit USB-disabled policy before probing dynamic ADT boards. */
   Prop = dt_get_prop ("/chosen", "aura,windows-usb-disabled", &Len);
   if (Prop != NULL) {
