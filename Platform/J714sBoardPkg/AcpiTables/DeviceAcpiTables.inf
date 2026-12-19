@@ -14,9 +14,13 @@
   VERSION_STRING                 = 1.0
 
 [Sources]
+  ANE.asl
   DBG2.aslc
   DSDT.asl
+  ISP.asl
+  KBL.asl
   MTP.asl
+  SENS.asl
   SMCG.asl
 
 [Packages]
