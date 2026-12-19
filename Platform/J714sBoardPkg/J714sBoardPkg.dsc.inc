@@ -16,7 +16,7 @@
   # PMGR power-state registers resolved from live J714s ADT ps-groups.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrResetBase|0x280900140
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieStBase|0x280900128
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieStSysBase|0x280900168
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieStSysBase|0x280900150
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieSt1SysBase|0
 
   # J714s DSDT (AUSD/X*EN) and MTP SSDT participate in Aura runtime policies.
