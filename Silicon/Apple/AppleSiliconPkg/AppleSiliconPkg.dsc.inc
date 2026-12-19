@@ -695,6 +695,7 @@
   HidPkg/HidKeyboardDxe/HidKeyboardDxe.inf
   HidPkg/HidMouseAbsolutePointerDxe/HidMouseAbsolutePointerDxe.inf
   AppleSiliconPkg/Drivers/AppleMtpHidDxe/AppleMtpHidDxe.inf
+  AppleSiliconPkg/Drivers/AppleSpi3HidDxe/AppleSpi3HidDxe.inf
   # Rng Protocol producer
   SecurityPkg/RandomNumberGenerator/RngDxe/RngDxe.inf
 
