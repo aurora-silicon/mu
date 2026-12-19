@@ -276,6 +276,17 @@ STATIC CONST AURA_USB_PORT_WINDOW  mT8142TypecPortWindows[] = {
   { 0x02200000ULL, 0x04000ULL, FALSE }, /* drd_cfg */
 };
 
+/* T6050 (J714s) combo-PHY TYPC windows (CoreSize = 0x254000 covers +0x244000/+0x250000). */
+STATIC CONST AURA_USB_PORT_WINDOW  mT6050TypecPortWindows[] = {
+  { 0x03000000ULL, 0x254000ULL, FALSE }, /* combo-PHY core + fabric + common cfg */
+  { 0x00000000ULL, 0x008000ULL, TRUE  }, /* axi2af */
+  { 0x00020000ULL, 0x004000ULL, FALSE }, /* lioa */
+  { 0x02A90000ULL, 0x004000ULL, FALSE }, /* usb2phy */
+  { 0x02800000ULL, 0x004000ULL, FALSE }, /* usb2_evt (digital) */
+  { 0x02A84000ULL, 0x004000ULL, FALSE }, /* pipehandler */
+  { 0x02200000ULL, 0x004000ULL, FALSE }, /* drd_cfg */
+};
+
 STATIC CONST AURA_USB_PORT_WINDOW  mT8152TypecPortWindows[] = {
   { 0x03000000ULL, 0x58000ULL, FALSE }, /* core + dpxbar + lpdptx */
   { 0x00000000ULL, 0x08000ULL, TRUE  }, /* axi2af */
@@ -610,6 +621,69 @@ STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
       { 987U, 986U, 985U, 984U, 985U, 987U, 986U },
       { 0U },
       { 983U, 982U, 981U, 980U, 981U, 983U, 982U },
+    },
+    .Apciec0MsiGsivBase   = 0U,
+    .HasLioaTunable       = TRUE,
+    .AcioTunables         = mAcioV2Tunables,
+    .AcioTunableCount     = ARRAY_SIZE (mAcioV2Tunables),
+    .ApciecTunables       = mApciecV2Tunables,
+    .ApciecTunableCount   = ARRAY_SIZE (mApciecV2Tunables),
+    .DartTunableRegSize   = 0x0C000U,
+  },
+  {
+    /* J714s (Mac17,9 / T6050 / M5 Pro 14-inch) */
+    .ChipId               = 0x6050U,
+    .BoardId              = 0x08U,
+    .BoardName            = "J714s",
+    .PolicyChosenProp     = NULL,
+    .MaxPorts             = 3U,
+    .MaxSections          = 128U,
+    .TypecOemTableId      = "J714TYPC",
+    .TypecHid             = "AURAUSBC",
+    .TypecCid             = "AURA6038",
+    .Usb4OemTableId       = "J714USB4",
+    .Usb4Hid              = "AURAUSB4",
+    .Usb4Cid              = "AURA8159",
+    .AtcPortBase          = 0x00000002A0000000ULL,
+    .AtcPortStride        = 0x0000000008000000ULL,
+    /* Live J714s ADT: atc-phy0=0x2a0..., atc-phy1=0x2a8..., atc-phy2=0x380... */
+    .PortAtcBase          = {
+      0x00000002A0000000ULL,
+      0x00000002A8000000ULL,
+      0x0000000380000000ULL,
+      0ULL,
+    },
+    .Axi2afAliasPort      = 0xFFU,
+    .Axi2afAliasIpa       = 0ULL,
+    .TypecPreHandoffMmio  = {
+      { 0x000000028A188000ULL, 0x00004000ULL }, /* NUB_SPMI_A0 (hpm0, hpm1, hpm5 MagSafe) */
+      { 0x0000000288300148ULL, 0x00000060ULL }, /* PMGR_NUB_USBC (ATC0..3_USB_AON/USB/PHYMXWRAP) */
+      { 0x0000000280600208ULL, 0x00000040ULL }, /* PMGR_ATC_COMMON (ATC0..3_COMMON) */
+    },
+    .TypecPostHandoffMmio = { 0x000000028A1A8000ULL, 0x00004000ULL }, /* NUB_SPMI_A1 (hpm2) */
+    .TypecPortWindows     = mT6050TypecPortWindows,
+    .TypecPortWindowCount = ARRAY_SIZE (mT6050TypecPortWindows),
+    .TypecIrqs            = { 761U, 763U },
+    .TypecIrqCount        = 2U,
+    .Usb4PreHandoffMmio   = {
+      { 0x0000000280620000ULL, 0x00004000ULL }, /* cio_reconfig0 (reg @ +0x60) */
+      { 0x0000000280600248ULL, 0x000000C0ULL }, /* PMGR_ATC_CIO (AUSS, ATC0..3_CIO/PCIE) */
+      { 0x0000000280600338ULL, 0x00000100ULL }, /* PMGR_ATC_CIO_SUB (ATC0..3_CIO_PCIE/USB/AUSS) */
+    },
+    .Usb4PostHandoffMmio  = { 0x0000000290824000ULL, 0x00004000ULL }, /* AOP_GPIO0 */
+    .Usb4PortWindows      = mT8142Usb4PortWindows,
+    .Usb4PortWindowCount  = ARRAY_SIZE (mT8142Usb4PortWindows),
+    .EcamBase             = 0x0000001C50000000ULL,
+    .EcamStride           = 0x0000000010000000ULL,
+    .EcamMapSize          = 0x01000000ULL,
+    /* Matched to aura hv_aic_aliases_t6050[]:
+     *   port 1: mbox=850/849, rx0=991(1623), tx0=992(1611), dart-acio=993(1638), apciec=994(1437), dart-apciec=995(1438)
+     *   port 2: mbox=860/859, rx0=970(1655), tx0=971(1643), dart-acio=972(1670), apciec=973(1469), dart-apciec=974(1470) */
+    .Usb4PortIrqs         = {
+      { 0U },
+      { 850U, 849U, 991U, 992U, 993U, 994U, 995U },
+      { 860U, 859U, 970U, 971U, 972U, 973U, 974U },
+      { 0U },
     },
     .Apciec0MsiGsivBase   = 0U,
     .HasLioaTunable       = TRUE,
