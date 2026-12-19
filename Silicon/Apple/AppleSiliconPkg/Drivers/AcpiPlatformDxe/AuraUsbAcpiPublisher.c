@@ -1675,8 +1675,13 @@ BuildDynamicUsbBoardFromAdt (
       continue;
     }
 
-    if ((dt_node_reg (PhyNode, 3, &CoreBase, &CoreSz) != 0) ||
-        (dt_node_reg (PhyNode, 0, &Usb2PhyBase, &Usb2PhySz) != 0) ||
+    if (((dt_node_reg (PhyNode, 2, &CoreBase, &CoreSz) != 0) ||
+         ((CoreBase & 0xFFFFFULL) != 0ULL)) &&
+        (dt_node_reg (PhyNode, 3, &CoreBase, &CoreSz) != 0))
+    {
+      continue;
+    }
+    if ((dt_node_reg (PhyNode, 0, &Usb2PhyBase, &Usb2PhySz) != 0) ||
         (dt_node_reg (PhyNode, 1, &PhyReg1Base, &PhyReg1Sz) != 0))
     {
       continue;
@@ -1684,7 +1689,7 @@ BuildDynamicUsbBoardFromAdt (
 
     /* Locate axi2af aperture: last reg[] entry on atc-phy{p} whose base sits
      * below CoreBase and is 1 MiB aligned (covers both 0x1000000 and 0x8000 sizes). */
-    for (RegIdx = 31; RegIdx >= 4; RegIdx--) {
+    for (RegIdx = 63; RegIdx >= 4; RegIdx--) {
       UINT64  Rb = 0, Rs = 0;
       if ((dt_node_reg (PhyNode, (UINT32)RegIdx, &Rb, &Rs) == 0) &&
           (Rb < CoreBase) && ((Rb & 0xFFFFFULL) == 0ULL))
@@ -1810,7 +1815,9 @@ BuildDynamicUsbBoardFromAdt (
   OutBoard->MaxSections           = 128U;
   OutBoard->TypecOemTableId       = "ADTTYPC0";
   OutBoard->TypecHid              = "AURAUSBC";
-  OutBoard->TypecCid              = AnyLioa ? "AURA8158" : "AURA6038";
+  OutBoard->TypecCid              = (OutBoard->TypecIrqCount >= 2U)
+                                      ? "AURA6038"
+                                      : (AnyLioa ? "AURA8158" : "AURA6038");
   OutBoard->Axi2afAliasPort       = 0xFFU;
   OutBoard->HasLioaTunable        = AnyLioa;
   OutBoard->UseDynamicPortWindows = TRUE;
