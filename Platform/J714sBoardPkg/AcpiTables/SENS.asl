@@ -134,9 +134,10 @@ DefinitionBlock ("SENS.aml", "SSDT", 2, "AURORA", "J714SENS", 0x00000001)
           )
       })
 
+      // Disabled until AOP Exclave mailbox mapping is added in Aura stage-2.
       Method (_STA, 0, NotSerialized)
       {
-        Return (0x0F)
+        Return (0x00)
       }
     }
   }

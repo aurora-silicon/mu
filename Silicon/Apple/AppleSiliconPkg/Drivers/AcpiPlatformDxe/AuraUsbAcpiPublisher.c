@@ -142,8 +142,9 @@ typedef struct {
 } AURA_USB_BOARD_DESC;
 
 /* ATCPHY tunable table matching Aura src/kboot_atc.c atc_tunables_t8122[]. */
-STATIC CONST TUNABLE_SPEC  mAtcPhyLioaTunable = {
-  "tunable_ATCAXI2AF_LIOA_IOA", AURA_USBC_SEC_ATCPHY_LIOA, 0x00000U, 0x04000U, FALSE
+STATIC CONST TUNABLE_SPEC  mAtcPhyLioaTunables[] = {
+  { "tunable_ATCAXI2AF_LIOA_IOA", AURA_USBC_SEC_ATCPHY_LIOA, 0x00000U, 0x04000U, FALSE },
+  { "tunable_ATC0AXI2AF_LIOA",    AURA_USBC_SEC_ATCPHY_LIOA, 0x00000U, 0x04000U, FALSE },
 };
 
 STATIC CONST TUNABLE_SPEC  mAtcPhyTunables[] = {
@@ -1738,7 +1739,9 @@ BuildDynamicUsbBoardFromAdt (
       DrdReg1Base = Axi2afBase + 0x02200000ULL;
     }
 
-    if (dt_node_prop (PhyNode, "tunable_ATCAXI2AF_LIOA_IOA", &LioaLen) != NULL) {
+    if ((dt_node_prop (PhyNode, "tunable_ATCAXI2AF_LIOA_IOA", &LioaLen) != NULL) ||
+        (dt_node_prop (PhyNode, "tunable_ATC0AXI2AF_LIOA", &LioaLen) != NULL))
+    {
       AnyLioa = TRUE;
     }
 
@@ -2189,7 +2192,7 @@ AuraInstallUsbTables (
     Node = dt_get (NodeName);
     BuilderExtractFromNode (&TypecBuilder, Node, (UINT16)p, mAtcPhyTunables, ARRAY_SIZE (mAtcPhyTunables));
     if (Board->HasLioaTunable) {
-      BuilderExtractFromNode (&TypecBuilder, Node, (UINT16)p, &mAtcPhyLioaTunable, 1);
+      BuilderExtractFromNode (&TypecBuilder, Node, (UINT16)p, mAtcPhyLioaTunables, ARRAY_SIZE (mAtcPhyLioaTunables));
     }
     BuilderAppendTriple (
       &TypecBuilder, AURA_USBC_SEC_ATCPHY_LANE0_CIO, (UINT16)p,
