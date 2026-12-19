@@ -557,7 +557,12 @@ AcpiPlatformInstallAppleAnsTable (
     }
     SartMinimumSize = (SartVersion == 4) ? APPLE_ANS_SART_V4_MIN_SIZE : APPLE_ANS_SART_V3_MIN_SIZE;
 
-    if (SartVersion == 4) {
+    // T6050 pairs sart-version = 4 with iop,ascwrap-v6 and a split secure
+    // NVMe BAR at reg[9] rather than an iop,ascwrap-v8 post-office mailbox
+    // at reg[2].
+    if ((SartVersion == 4) &&
+        AppleAnsPropertyContains (AnsNode, "compatible", "ascwrap-v8"))
+    {
       UINT64  PoBase = 0;
       UINT64  PoSize = 0;
       UINT32  *MboxNumProp;
