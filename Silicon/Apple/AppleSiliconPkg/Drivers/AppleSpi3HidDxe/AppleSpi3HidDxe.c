@@ -43,8 +43,28 @@
 
 #define APPLE_SPI3_CLK_REF_HZ            120000000U
 #define APPLE_SPI3_BUS_HZ                8000000U
+
+//
+// J313 fallback profile. Used only when the live ADT cannot describe the
+// SPI3/ipd topology -- e.g. when the guest device tree omits the disabled
+// spi3 node entirely. J313_UNIFIED_LOADER_PROBE builds are the only place
+// this profile is applied; everywhere else a failed discovery declines to
+// bind rather than poke a topology the firmware cannot corroborate.
+//
 #define APPLE_SPI3_ENABLE_PIN            195U
 #define APPLE_SPI3_READY_PIN             13U
+#define APPLE_SPI3_MUX_PIN_FIRST         46U
+#define APPLE_SPI3_MUX_PIN_COUNT         4U
+
+//
+// ADT "function-*" properties encode GPIO references as
+// [target phandle]["GPIO" tag][pin][flags...]. The tag word below is the
+// little-endian u32 read of the in-memory bytes, e.g. function-spi_en on
+// J313: <6e000000 4f495047 c3000000 01010100> -> pinctrl phandle 0x6e,
+// pin 0xc3.
+//
+#define APPLE_SPI3_GPIO_FUNC_TAG         0x4F495047U
+#define APPLE_SPI3_MAX_MUX_PINS          8U
 
 #define APPLE_SPI3_POLL_PERIOD_100NS     100000ULL
 #define APPLE_SPI3_INPUT_TIMEOUT_US      5000ULL
@@ -52,7 +72,6 @@
 #define APPLE_SPI3_NOTIFY_SIGNATURE      SIGNATURE_32 ('S', 'P', 'I', 'K')
 #define APPLE_SPI3_PENDING_NOTIFY_CAP    16U
 
-#define APPLE_PMGR_BASE                  0x000000023b700000ULL
 #define APPLE_PMGR_AUTO_ENABLE           BIT28
 #define APPLE_PMGR_WAS_CLKGATED          BIT9
 #define APPLE_PMGR_WAS_PWRGATED          BIT8
@@ -74,11 +93,28 @@ typedef struct {
   UINTN  Base;
 } APPLE_SPI3_MMIO;
 
+//
+// Everything the driver needs to know about the board wiring, either read
+// live from /arm-io/spi3/ipd in the ADT or filled in from the J313 fallback
+// profile above.
+//
+typedef struct {
+  UINT64  SpiBase;
+  UINT64  ApGpioBase;
+  UINT64  NubGpioBase;
+  UINT32  EnablePin;
+  UINT32  ReadyPin;
+  UINT32  MuxPins[APPLE_SPI3_MAX_MUX_PINS];
+  UINTN   MuxPinCount;
+  BOOLEAN FromAdt;
+} APPLE_SPI3_TOPOLOGY;
+
 typedef struct {
   UINT32                    Signature;
   LIST_ENTRY                Link;
   EFI_KEY_DATA              KeyData;
   EFI_KEY_NOTIFY_FUNCTION   NotifyFn;
+  BOOLEAN                   Dispatched;
 } APPLE_SPI3_KEY_NOTIFY_ENTRY;
 
 typedef struct {
@@ -89,6 +125,7 @@ typedef struct {
   EFI_SIMPLE_POINTER_MODE           SimplePointerMode;
   APPLE_SPI3_CONSOLE_DEVICE_PATH    DevicePath;
 
+  APPLE_SPI3_TOPOLOGY               Topology;
   APPLE_SPI3_MMIO                   SpiMmio;
   APPLE_SPI3_MMIO                   ApGpioMmio;
   APPLE_SPI3_MMIO                   NubGpioMmio;
@@ -206,7 +243,7 @@ Spi3IsReady (
 {
   APPLE_SPI3_CONIN_DEV  *Dev = Context;
 
-  return !AppleGpioGetValue (&Dev->NubGpioIo, APPLE_SPI3_READY_PIN);
+  return !AppleGpioGetValue (&Dev->NubGpioIo, Dev->Topology.ReadyPin);
 }
 
 STATIC
@@ -268,8 +305,7 @@ Spi3DiscoveryStageName (
 STATIC
 EFI_STATUS
 Spi3PmgrEnsureActive (
-  IN CONST CHAR8  *Name,
-  IN UINT64       ExpectedAddress
+  IN CONST CHAR8  *Name
   )
 {
   EFI_STATUS  Status;
@@ -278,16 +314,22 @@ Spi3PmgrEnsureActive (
   UINT32      Write;
   UINT64      StartUs;
 
+  //
+  // The register address comes from the live ADT by exact domain name; a
+  // hardcoded expectation would only reject a correct resolution on any SoC
+  // whose PMGR layout differs from J313's.
+  //
   Address = 0;
   Status  = AppleAnsPmgrResolveDomain ("SPI3", Name, &Address);
-  if (EFI_ERROR (Status) || (Address == 0) || (Address != ExpectedAddress)) {
+  if (EFI_ERROR (Status) || (Address == 0) ||
+      ((Address & (sizeof (UINT32) - 1)) != 0))
+  {
     DEBUG ((
       DEBUG_ERROR,
-      "SPI3HID: PMGR %a resolve failed status=%r address=0x%Lx expected=0x%Lx\n",
+      "SPI3HID: PMGR %a resolve failed status=%r address=0x%Lx\n",
       Name,
       Status,
-      Address,
-      ExpectedAddress
+      Address
       ));
     return EFI_ERROR (Status) ? Status : EFI_NOT_FOUND;
   }
@@ -327,21 +369,21 @@ Spi3PowerUp (
   VOID
   )
 {
-  STATIC CONST struct {
-    CONST CHAR8  *Name;
-    UINT64       Address;
-  } Domains[] = {
-    { "GPIO",      APPLE_PMGR_BASE + 0x130u },
-    { "SIO_BUSIF", APPLE_PMGR_BASE + 0x1c0u },
-    { "SIO",       APPLE_PMGR_BASE + 0x1c8u },
-    { "SPI_P",     APPLE_PMGR_BASE + 0x218u },
-    { "SPI3",      APPLE_PMGR_BASE + 0x258u },
+  //
+  // Parent domains before children, exact PMGR names only.
+  //
+  STATIC CONST CHAR8  *Domains[] = {
+    "GPIO",
+    "SIO_BUSIF",
+    "SIO",
+    "SPI_P",
+    "SPI3",
   };
   EFI_STATUS  Status;
   UINTN       Index;
 
   for (Index = 0; Index < ARRAY_SIZE (Domains); Index++) {
-    Status = Spi3PmgrEnsureActive (Domains[Index].Name, Domains[Index].Address);
+    Status = Spi3PmgrEnsureActive (Domains[Index]);
     if (EFI_ERROR (Status)) {
       return Status;
     }
@@ -375,48 +417,264 @@ Spi3ConfigurePinMux (
   IN APPLE_SPI3_CONIN_DEV  *Dev
   )
 {
-  STATIC CONST UINT32  Pins[] = { 46u, 47u, 48u, 49u };
-  UINTN                Index;
+  UINTN  Index;
 
-  for (Index = 0; Index < ARRAY_SIZE (Pins); Index++) {
-    Spi3ConfigureApGpioPeripheral (Dev, Pins[Index], 1u);
+  for (Index = 0; Index < Dev->Topology.MuxPinCount; Index++) {
+    Spi3ConfigureApGpioPeripheral (Dev, Dev->Topology.MuxPins[Index], 1u);
   }
+}
+
+typedef struct {
+  UINT32     Target;
+  dt_node_t  *Found;
+} SPI3_PHANDLE_LOOKUP;
+
+STATIC
+INT32
+Spi3FindPhandleCb (
+  IN VOID       *Arg,
+  IN dt_node_t  *Node,
+  IN INT32      Depth
+  )
+{
+  SPI3_PHANDLE_LOOKUP  *Lookup = Arg;
+  CONST UINT32         *Prop;
+  UINTN                Len;
+
+  (VOID)Depth;
+  Len  = 0;
+  Prop = dt_prop (Node, "AAPL,phandle", &Len);
+  if ((Prop != NULL) && (Len >= sizeof (UINT32))) {
+    UINT32  Value;
+
+    CopyMem (&Value, Prop, sizeof (Value));
+    if (Value == Lookup->Target) {
+      Lookup->Found = Node;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+STATIC
+dt_node_t *
+Spi3AdtPhandleNode (
+  IN UINT32  Phandle
+  )
+{
+  SPI3_PHANDLE_LOOKUP  Lookup;
+  dt_node_t            *ArmIo;
+
+  if (Phandle == 0) {
+    return NULL;
+  }
+
+  ArmIo = dt_get ("/arm-io");
+  if (ArmIo == NULL) {
+    return NULL;
+  }
+
+  Lookup.Target = Phandle;
+  Lookup.Found  = NULL;
+  dt_parse (ArmIo, 0, NULL, Spi3FindPhandleCb, &Lookup, NULL, NULL);
+  return Lookup.Found;
 }
 
 STATIC
 BOOLEAN
-Spi3CheckNode (
-  VOID
+Spi3AdtRegBase (
+  IN  dt_node_t  *Node,
+  IN  UINT64     MinSize,
+  OUT UINT64     *Base
   )
 {
-  dt_node_t  *Node;
-  UINT64     Base;
-  UINT64     Size;
+  UINT64  Size;
 
-  Node = dt_get ("spi3");
-  if (Node == NULL) {
-    Node = dt_get ("/arm-io/spi3");
-  }
-
-  if (Node == NULL) {
-    DEBUG ((DEBUG_ERROR, "SPI3HID: spi3 ADT node not present\n"));
-    return FALSE;
-  }
-
-  Base = 0;
-  Size = 0;
-  if ((dt_node_reg (Node, 0, &Base, &Size) != 0) ||
-      (Base != APPLE_SPI3_SPI_BASE) || (Size < APPLE_SPI3_SPI_MMIO_LENGTH))
+  if ((Node == NULL) ||
+      (dt_node_reg (Node, 0, Base, &Size) != 0) ||
+      (*Base == 0) || (Size < MinSize))
   {
-    DEBUG ((
-      DEBUG_ERROR,
-      "SPI3HID: spi3 reg mismatch base=0x%Lx size=0x%Lx\n",
-      Base,
-      Size
-      ));
+    return FALSE;
+  }
+  return TRUE;
+}
+
+STATIC
+BOOLEAN
+Spi3ParseGpioFunction (
+  IN  CONST VOID  *Blob,
+  IN  UINTN       Length,
+  OUT UINT32      *Phandle,
+  OUT UINT32      *Pin
+  )
+{
+  CONST UINT8  *Raw;
+  UINTN        Offset;
+
+  if ((Blob == NULL) || (Phandle == NULL) || (Pin == NULL) ||
+      (Length < 2 * sizeof (UINT32)))
+  {
     return FALSE;
   }
 
+  Raw = Blob;
+  for (Offset = 0; Offset + 2 * sizeof (UINT32) <= Length;
+       Offset += sizeof (UINT32))
+  {
+    UINT32  Tag;
+
+    CopyMem (&Tag, Raw + Offset, sizeof (Tag));
+    if (Tag == APPLE_SPI3_GPIO_FUNC_TAG) {
+      CopyMem (Pin, Raw + Offset + sizeof (UINT32), sizeof (*Pin));
+      if (Offset >= sizeof (UINT32)) {
+        CopyMem (Phandle, Raw + Offset - sizeof (UINT32), sizeof (*Phandle));
+      } else {
+        *Phandle = 0;
+      }
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+STATIC
+BOOLEAN
+Spi3DiscoverTopology (
+  OUT APPLE_SPI3_TOPOLOGY  *Topo
+  )
+{
+  dt_node_t     *SpiNode;
+  dt_node_t     *IpdNode;
+  dt_node_t     *GpioNode;
+  CONST UINT8   *Blob;
+  CONST UINT32  *Irqs;
+  UINTN         Len;
+  UINT32        Phandle;
+  UINT32        Pin;
+  UINTN         Index;
+
+  ZeroMem (Topo, sizeof (*Topo));
+
+  SpiNode = dt_get ("/arm-io/spi3");
+  if (SpiNode == NULL) {
+    SpiNode = dt_get ("spi3");
+  }
+  if ((SpiNode == NULL) ||
+      !Spi3AdtRegBase (SpiNode, APPLE_SPI3_SPI_MMIO_LENGTH, &Topo->SpiBase))
+  {
+    return FALSE;
+  }
+
+  IpdNode = dt_node (SpiNode, "ipd");
+  if (IpdNode == NULL) {
+    return FALSE;
+  }
+
+  //
+  // The ipd interrupt specifier carries the ready pin; the interrupt-parent
+  // phandle names the nub GPIO controller serving it.
+  //
+  Len  = 0;
+  Irqs = dt_prop (IpdNode, "interrupts", &Len);
+  if ((Irqs == NULL) || (Len < sizeof (UINT32))) {
+    return FALSE;
+  }
+  CopyMem (&Topo->ReadyPin, Irqs, sizeof (Topo->ReadyPin));
+
+  GpioNode = Spi3AdtPhandleNode (dt_node_u32 (IpdNode, "interrupt-parent", 0));
+  if (!Spi3AdtRegBase (GpioNode, APPLE_SPI3_NUB_GPIO_MMIO_LENGTH,
+                       &Topo->NubGpioBase))
+  {
+    return FALSE;
+  }
+
+  //
+  // function-spi_en names the AP GPIO pin powering the HID device and, via
+  // its phandle, the controller owning it.
+  //
+  Len  = 0;
+  Blob = dt_prop (IpdNode, "function-spi_en", &Len);
+  if (!Spi3ParseGpioFunction (Blob, Len, &Phandle, &Pin)) {
+    return FALSE;
+  }
+  Topo->EnablePin = Pin;
+
+  GpioNode = Spi3AdtPhandleNode (Phandle);
+  if (!Spi3AdtRegBase (GpioNode, APPLE_SPI3_AP_GPIO_MMIO_LENGTH,
+                       &Topo->ApGpioBase))
+  {
+    return FALSE;
+  }
+
+  //
+  // The chip-select pin tops a contiguous four-pin group (clk/mosi/miso/cs)
+  // on the T8103 spi3 pinmux. function-spi_cs0 on the spi3 node -- or
+  // function-enable_cs on the ipd child -- gives that top pin.
+  //
+  Len  = 0;
+  Blob = dt_prop (SpiNode, "function-spi_cs0", &Len);
+  if (Blob == NULL) {
+    Len  = 0;
+    Blob = dt_prop (IpdNode, "function-enable_cs", &Len);
+  }
+  if (!Spi3ParseGpioFunction (Blob, Len, &Phandle, &Pin) ||
+      (Pin + 1 < APPLE_SPI3_MUX_PIN_COUNT))
+  {
+    return FALSE;
+  }
+
+  Topo->MuxPinCount = APPLE_SPI3_MUX_PIN_COUNT;
+  for (Index = 0; Index < Topo->MuxPinCount; Index++) {
+    Topo->MuxPins[Index] = Pin - (APPLE_SPI3_MUX_PIN_COUNT - 1 - Index);
+  }
+
+  Topo->FromAdt = TRUE;
+  DEBUG ((
+    DEBUG_INFO,
+    "SPI3HID: ADT topology spi=0x%Lx ap-gpio=0x%Lx nub-gpio=0x%Lx en=%u rdy=%u cs=%u\n",
+    Topo->SpiBase,
+    Topo->ApGpioBase,
+    Topo->NubGpioBase,
+    Topo->EnablePin,
+    Topo->ReadyPin,
+    Pin
+    ));
+  return TRUE;
+}
+
+STATIC
+BOOLEAN
+Spi3ResolveTopology (
+  OUT APPLE_SPI3_TOPOLOGY  *Topo
+  )
+{
+  UINTN  Index;
+
+  if (Spi3DiscoverTopology (Topo)) {
+    return TRUE;
+  }
+
+  //
+  // Only J313 loader-probe builds may fall back to the compiled-in profile;
+  // anywhere else a missing or incomplete spi3/ipd description means there
+  // is nothing safe to drive.
+  //
+#if !defined(J313_UNIFIED_LOADER_PROBE)
+  DEBUG ((DEBUG_ERROR, "SPI3HID: spi3/ipd ADT incomplete; no fallback profile\n"));
+  return FALSE;
+#endif
+
+  DEBUG ((DEBUG_INFO, "SPI3HID: spi3/ipd ADT incomplete; using J313 profile\n"));
+  ZeroMem (Topo, sizeof (*Topo));
+  Topo->SpiBase     = APPLE_SPI3_SPI_BASE;
+  Topo->ApGpioBase  = APPLE_SPI3_AP_GPIO_BASE;
+  Topo->NubGpioBase = APPLE_SPI3_NUB_GPIO_BASE;
+  Topo->EnablePin   = APPLE_SPI3_ENABLE_PIN;
+  Topo->ReadyPin    = APPLE_SPI3_READY_PIN;
+  Topo->MuxPinCount = APPLE_SPI3_MUX_PIN_COUNT;
+  for (Index = 0; Index < Topo->MuxPinCount; Index++) {
+    Topo->MuxPins[Index] = APPLE_SPI3_MUX_PIN_FIRST + Index;
+  }
   return TRUE;
 }
 
@@ -433,9 +691,9 @@ Spi3InitializeHardware (
   BOOLEAN                       UsesReportIds;
   APPLE_SPI_HID_INTERFACE       *Interface;
 
-  Dev->SpiMmio.Base    = (UINTN)APPLE_SPI3_SPI_BASE;
-  Dev->ApGpioMmio.Base = (UINTN)APPLE_SPI3_AP_GPIO_BASE;
-  Dev->NubGpioMmio.Base = (UINTN)APPLE_SPI3_NUB_GPIO_BASE;
+  Dev->SpiMmio.Base    = (UINTN)Dev->Topology.SpiBase;
+  Dev->ApGpioMmio.Base = (UINTN)Dev->Topology.ApGpioBase;
+  Dev->NubGpioMmio.Base = (UINTN)Dev->Topology.NubGpioBase;
 
   Dev->SpiIo.Context            = &Dev->SpiMmio;
   Dev->SpiIo.Read32             = Spi3Rd32;
@@ -457,15 +715,15 @@ Spi3InitializeHardware (
 
   Spi3ConfigurePinMux (Dev);
 
-  GpioStatus = AppleGpioConfigureInput (&Dev->NubGpioIo, APPLE_SPI3_READY_PIN);
+  GpioStatus = AppleGpioConfigureInput (&Dev->NubGpioIo, Dev->Topology.ReadyPin);
   if (GpioStatus != AppleGpioSuccess) {
-    DEBUG ((DEBUG_ERROR, "SPI3HID: nub GPIO%u input failed status=%u\n", APPLE_SPI3_READY_PIN, GpioStatus));
+    DEBUG ((DEBUG_ERROR, "SPI3HID: nub GPIO%u input failed status=%u\n", Dev->Topology.ReadyPin, GpioStatus));
     return EFI_DEVICE_ERROR;
   }
 
-  GpioStatus = AppleSpiHidReset (&Dev->ApGpioIo, APPLE_SPI3_ENABLE_PIN);
+  GpioStatus = AppleSpiHidReset (&Dev->ApGpioIo, Dev->Topology.EnablePin);
   if (GpioStatus != AppleGpioSuccess) {
-    DEBUG ((DEBUG_ERROR, "SPI3HID: AP GPIO%u reset failed status=%u\n", APPLE_SPI3_ENABLE_PIN, GpioStatus));
+    DEBUG ((DEBUG_ERROR, "SPI3HID: AP GPIO%u reset failed status=%u\n", Dev->Topology.EnablePin, GpioStatus));
     return EFI_DEVICE_ERROR;
   }
 
@@ -809,21 +1067,45 @@ Spi3DispatchKeyNotifies (
     Dev->PendingNotifyCount--;
     gBS->RestoreTPL (OldTpl);
 
-    for (Link = GetFirstNode (&Dev->NotifyList);
-         !IsNull (&Dev->NotifyList, Link);)
-    {
-      LIST_ENTRY                    *NextLink = GetNextNode (&Dev->NotifyList, Link);
-      APPLE_SPI3_KEY_NOTIFY_ENTRY  *Entry = BASE_CR (Link, APPLE_SPI3_KEY_NOTIFY_ENTRY, Link);
+    //
+    // A callback may unregister any registered handle, including the entry
+    // that would be visited next, so a cached next pointer can dangle. Mark
+    // each entry as it is dispatched and rescan the live list instead; new
+    // or surviving entries are picked up on the following pass.
+    //
+    for (;;) {
+      APPLE_SPI3_KEY_NOTIFY_ENTRY  *Entry = NULL;
       APPLE_MTP_UEFI_KEY           RegKey;
       APPLE_MTP_UEFI_KEY           InKey;
 
+      for (Link = GetFirstNode (&Dev->NotifyList);
+           !IsNull (&Dev->NotifyList, Link);
+           Link = GetNextNode (&Dev->NotifyList, Link))
+      {
+        APPLE_SPI3_KEY_NOTIFY_ENTRY  *Candidate = BASE_CR (Link, APPLE_SPI3_KEY_NOTIFY_ENTRY, Link);
+
+        if (!Candidate->Dispatched) {
+          Entry = Candidate;
+          break;
+        }
+      }
+      if (Entry == NULL) {
+        break;
+      }
+
+      Entry->Dispatched = TRUE;
       Spi3ConvertEfiToKey (&Entry->KeyData, &RegKey);
       Spi3ConvertEfiToKey (&KeyData, &InKey);
       if ((Entry->NotifyFn != NULL) && AppleMtpCoreMatchKeyNotify (&RegKey, &InKey)) {
         Entry->NotifyFn (&KeyData);
       }
+    }
 
-      Link = NextLink;
+    for (Link = GetFirstNode (&Dev->NotifyList);
+         !IsNull (&Dev->NotifyList, Link);
+         Link = GetNextNode (&Dev->NotifyList, Link))
+    {
+      BASE_CR (Link, APPLE_SPI3_KEY_NOTIFY_ENTRY, Link)->Dispatched = FALSE;
     }
   }
 }
@@ -1144,21 +1426,21 @@ AppleSpi3HidDxeInitialize (
   )
 {
   APPLE_SPI3_CONIN_DEV  *Dev;
+  APPLE_SPI3_TOPOLOGY   Topology;
   EFI_STATUS            Status;
 
   (VOID)ImageHandle;
   (VOID)SystemTable;
 
-#if !defined(J313_UNIFIED_LOADER_PROBE)
-  return EFI_UNSUPPORTED;
-#endif
-
   //
-  // J313's fixed SPI3 keyboard topology is hardcoded below. The live iBoot
-  // ADT may omit the disabled spi3 node, so inspect it only for diagnostics;
-  // absence is not a reason to skip the hardware bring-up on this platform.
+  // Prefer the live /arm-io/spi3/ipd description of the keyboard topology.
+  // The iBoot ADT may omit the disabled spi3 node entirely, in which case
+  // only J313 loader-probe builds fall back to the compiled-in profile;
+  // anywhere else an incomplete description means nothing safe to drive.
   //
-  (VOID)Spi3CheckNode ();
+  if (!Spi3ResolveTopology (&Topology)) {
+    return EFI_UNSUPPORTED;
+  }
 
   Status = Spi3PowerUp ();
   if (EFI_ERROR (Status)) {
@@ -1170,6 +1452,7 @@ AppleSpi3HidDxeInitialize (
     return EFI_OUT_OF_RESOURCES;
   }
 
+  CopyMem (&Dev->Topology, &Topology, sizeof (Topology));
   InitializeListHead (&Dev->NotifyList);
   AppleMtpCoreInit (&Dev->Core);
   Spi3InitProtocolTables (Dev);

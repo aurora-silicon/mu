@@ -274,6 +274,7 @@ AppleSpiControllerTransfer(
     APPLE_SPI_CONTROLLER_STATUS status = AppleSpiControllerSuccess;
     unsigned int retries;
     uint32_t fifoStatus;
+    uint64_t transferStart;
 
     if (!AppleSpiIoIsValid(Io) || Length == 0 || Length > UINT32_MAX ||
         (Transmit == NULL && Receive == NULL))
@@ -299,8 +300,22 @@ AppleSpiControllerTransfer(
     Io->Write32(Io->Context, APPLE_SPI_CTRL, APPLE_SPI_CTRL_RUN);
     AppleSpiFillTransmitFifo(Io, &transmit, &remainingTransmit);
 
+    //
+    // APPLE_SPI_TRANSFER_TIMEOUT_US bounds each individual AppleSpiWait, but
+    // the loop below re-arms a fresh wait every pass. If the controller keeps
+    // raising FIFO threshold flags without ever posting IF_XFER completion --
+    // a stuck HID device or a fabric fault -- the transfer would spin forever.
+    // Give the whole transaction the same budget a single wait gets.
+    //
+    transferStart = Io->GetTimeUs(Io->Context);
     while (transferFlags != 0) {
         uint32_t fifoFlags = 0;
+
+        if (Io->GetTimeUs(Io->Context) - transferStart >=
+            APPLE_SPI_TRANSFER_TIMEOUT_US) {
+            status = AppleSpiControllerTimeout;
+            goto Stop;
+        }
 
         if (remainingTransmit != 0)
             fifoFlags |= APPLE_SPI_FIFO_TX_THRESHOLD;
