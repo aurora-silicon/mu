@@ -188,6 +188,28 @@ STATIC CONST TUNABLE_SPEC  mAtcPhyTunables[] = {
   { "tunable_USB2PHY_DEV",         AURA_USBC_SEC_ATCPHY_USB2_DEV,  0x00000U, 0x04000U, FALSE },
 };
 
+/* T6050 (J714s) combo-PHY tunable table: offsets relative to CoreBase (reg[2]). */
+STATIC CONST TUNABLE_SPEC  mT6050AtcPhyTunables[] = {
+  { "tunable_ATC0AXI2AF",             AURA_USBC_SEC_ATCPHY_AXI2AF,    0x000000U, 0x08000U, FALSE },
+  { "tunable_ATC_FABRIC",             AURA_USBC_SEC_ATCPHY_COMMON_B,  0x244000U, 0x04000U, FALSE },
+  { "tunable_ATC_COMMON_CFG",         AURA_USBC_SEC_ATCPHY_COMMON_B,  0x250000U, 0x04000U, FALSE },
+  { "tunable_AUS40CMN_SHM",           AURA_USBC_SEC_ATCPHY_COMMON_B,  0x000A00U, 0x00200U, FALSE },
+  { "tunable_CIO4PLL_CORE",           AURA_USBC_SEC_ATCPHY_COMMON_B,  0x003A00U, 0x00200U, FALSE },
+  { "tunable_LN0_RX_CFG_TX_OF_RXCLK", AURA_USBC_SEC_ATCPHY_COMMON_B,  0x00D000U, 0x01000U, FALSE },
+  { "tunable_LN1_RX_CFG_TX_OF_RXCLK", AURA_USBC_SEC_ATCPHY_COMMON_B,  0x01D000U, 0x01000U, FALSE },
+  { "tunable_LN0_RX_EQ_DFLT",         AURA_USBC_SEC_ATCPHY_COMMON_B,  0x00B000U, 0x01000U, FALSE },
+  { "tunable_LN1_RX_EQ_DFLT",         AURA_USBC_SEC_ATCPHY_COMMON_B,  0x01B000U, 0x01000U, FALSE },
+  { "tunable_AUSPLL_CORE",            AURA_USBC_SEC_ATCPHY_LANE0_USB, 0x003200U, 0x00600U, FALSE },
+  { "tunable_UC_REGS_CIO_DFLT",       AURA_USBC_SEC_ATCPHY_LANE0_CIO, 0x000400U, 0x00400U, FALSE },
+  { "tunable_LN0_RX_TOP_CIO_DFLT",    AURA_USBC_SEC_ATCPHY_LANE0_CIO, 0x009000U, 0x01000U, FALSE },
+  { "tunable_LN1_RX_TOP_CIO_DFLT",    AURA_USBC_SEC_ATCPHY_LANE0_CIO, 0x019000U, 0x01000U, FALSE },
+  { "tunable_LN0_RX_EQ_CIO_DFLT",     AURA_USBC_SEC_ATCPHY_LANE0_CIO, 0x00B000U, 0x01000U, FALSE },
+  { "tunable_LN1_RX_EQ_CIO_DFLT",     AURA_USBC_SEC_ATCPHY_LANE0_CIO, 0x01B000U, 0x01000U, FALSE },
+  { "tunable_USB2PHY_DFLT",           AURA_USBC_SEC_ATCPHY_USB2_DFLT, 0x000000U, 0x04000U, FALSE },
+  { "tunable_USB2PHY_HOST",           AURA_USBC_SEC_ATCPHY_USB2_HOST, 0x000000U, 0x04000U, FALSE },
+  { "tunable_USB2PHY_DEV",            AURA_USBC_SEC_ATCPHY_USB2_DEV,  0x000000U, 0x04000U, FALSE },
+};
+
 STATIC CONST TUNABLE_SPEC  mDrdTunables[] = {
   { "tunable_DRD_USB31_GBL_DEFAULT", AURA_USBC_SEC_DWC3_GBL_DFLT,    0x00000U, 0x00600U, FALSE },
   { "tunable_DRD_USB31_GBL_HOST",    AURA_USBC_SEC_DWC3_GBL_HOST,    0x00000U, 0x00600U, FALSE },
@@ -1494,7 +1516,7 @@ PopulateAdtHwDesc (
   }
 
   Desc->DcpExtMask = DcpExtMask;
-  if ((DcpExtCount > 0) && (Board->ChipId != 0x8152U)) {
+  if ((DcpExtCount > 0) && (Board->ChipId != 0x8152U) && (Board->ChipId != 0x6050U)) {
     BOOLEAN  IsT8142Xbar = (Board->ChipId == 0x8142U) || (Board->ChipId == 0x6050U);
     Desc->Flags       |= AURA_USBC_HW_DESC_FLAG_DP_ALT_MODE;
     Desc->DpXbarKind   = IsT8142Xbar ? 2U : 1U;
@@ -1599,7 +1621,7 @@ BuildDynamicUsbBoardFromAdt (
   UINT32     MaxPortFound = 0;
   UINT32     p;
   BOOLEAN    AnyLioa = FALSE;
-  UINT64     NubPmgrAddrs[AURA_USB_MAX_PORTS_CAP * 2];
+  UINT64     NubPmgrAddrs[AURA_USB_MAX_PORTS_CAP * 3];
   UINTN      NubPmgrCount = 0;
   UINT64     CommonPmgrAddrs[AURA_USB_MAX_PORTS_CAP];
   UINTN      CommonPmgrCount = 0;
@@ -1754,6 +1776,10 @@ BuildDynamicUsbBoardFromAdt (
     if (!EFI_ERROR (AppleAnsPmgrResolveDomainEx ("Aura USB ACPI", DomName, TRUE, &DomAddr))) {
       NubPmgrAddrs[NubPmgrCount++] = DomAddr;
     }
+    AsciiSPrint (DomName, sizeof (DomName), "ATC%u_PHYMXWRAP", p);
+    if (!EFI_ERROR (AppleAnsPmgrResolveDomainEx ("Aura USB ACPI", DomName, TRUE, &DomAddr))) {
+      NubPmgrAddrs[NubPmgrCount++] = DomAddr;
+    }
     AsciiSPrint (DomName, sizeof (DomName), "ATC%u_COMMON", p);
     if (!EFI_ERROR (AppleAnsPmgrResolveDomainEx ("Aura USB ACPI", DomName, TRUE, &DomAddr))) {
       CommonPmgrAddrs[CommonPmgrCount++] = DomAddr;
@@ -1761,7 +1787,7 @@ BuildDynamicUsbBoardFromAdt (
 
     /* Populate TYPC per-port window template (LIOA inserted below once AnyLioa finalized). */
     OutBoard->DynTypecPortMmio[p][0].Base = CoreBase;
-    OutBoard->DynTypecPortMmio[p][0].Size = 0x58000ULL;
+    OutBoard->DynTypecPortMmio[p][0].Size = (ChipId == 0x6050U) ? 0x254000ULL : 0x58000ULL;
     OutBoard->DynTypecPortMmio[p][1].Base = Axi2afBase;
     OutBoard->DynTypecPortMmio[p][1].Size = Axi2afSz;
     OutBoard->DynTypecPortMmio[p][2].Base = Axi2afBase + 0x20000ULL; /* lioa slot */
@@ -2106,13 +2132,6 @@ AuraInstallUsbTables (
   if ((Prop == NULL) || (Len != sizeof (BoardId))) { return EFI_NOT_FOUND; }
   CopyMem (&BoardId, Prop, sizeof (BoardId));
 
-  /* T6050 uses apple,t6050-combo-phy; AppleTypeC's T8142 ATCPHY_POWER_CTRL
-   * probe (+0x20000) faults at 0x2AB020000 until a T6050 PHY backend lands. */
-  if (ChipId == 0x6050U) {
-    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura USB-C/USB4 ACPI: deferring T6050 (chip=0x%x) until t6050-combo-phy backend is ready\n", ChipId));
-    return EFI_NOT_FOUND;
-  }
-
   /* Respect explicit USB-disabled policy before probing dynamic ADT boards. */
   Prop = dt_get_prop ("/chosen", "aura,windows-usb-disabled", &Len);
   if (Prop != NULL) {
@@ -2197,20 +2216,30 @@ AuraInstallUsbTables (
     /* 1. Extract live ADT ATCPHY tunables + CIO lane RX quirk. */
     AsciiSPrint (NodeName, sizeof (NodeName), "atc-phy%u", p);
     Node = dt_get (NodeName);
-    BuilderExtractFromNode (&TypecBuilder, Node, (UINT16)p, mAtcPhyTunables, ARRAY_SIZE (mAtcPhyTunables));
-    if (Board->HasLioaTunable) {
-      BuilderExtractFromNode (&TypecBuilder, Node, (UINT16)p, mAtcPhyLioaTunables, ARRAY_SIZE (mAtcPhyLioaTunables));
+    if (ChipId == 0x6050U) {
+      BuilderExtractFromNode (
+        &TypecBuilder, Node, (UINT16)p,
+        mT6050AtcPhyTunables, ARRAY_SIZE (mT6050AtcPhyTunables)
+        );
+      if (Board->HasLioaTunable) {
+        BuilderExtractFromNode (&TypecBuilder, Node, (UINT16)p, mAtcPhyLioaTunables, ARRAY_SIZE (mAtcPhyLioaTunables));
+      }
+    } else {
+      BuilderExtractFromNode (&TypecBuilder, Node, (UINT16)p, mAtcPhyTunables, ARRAY_SIZE (mAtcPhyTunables));
+      if (Board->HasLioaTunable) {
+        BuilderExtractFromNode (&TypecBuilder, Node, (UINT16)p, mAtcPhyLioaTunables, ARRAY_SIZE (mAtcPhyLioaTunables));
+      }
+      BuilderAppendTriple (
+        &TypecBuilder, AURA_USBC_SEC_ATCPHY_LANE0_CIO, (UINT16)p,
+        0x09000U + AUSPMA_RX_TOP_PMAFSM_RX_CTRL,
+        AUSPMA_RX_TOP_PMAFSM_RX_CTRL_EQ_CDRLOCK_ON_START, 0U
+        );
+      BuilderAppendTriple (
+        &TypecBuilder, AURA_USBC_SEC_ATCPHY_LANE1_CIO, (UINT16)p,
+        0x10000U + AUSPMA_RX_TOP_PMAFSM_RX_CTRL,
+        AUSPMA_RX_TOP_PMAFSM_RX_CTRL_EQ_CDRLOCK_ON_START, 0U
+        );
     }
-    BuilderAppendTriple (
-      &TypecBuilder, AURA_USBC_SEC_ATCPHY_LANE0_CIO, (UINT16)p,
-      0x09000U + AUSPMA_RX_TOP_PMAFSM_RX_CTRL,
-      AUSPMA_RX_TOP_PMAFSM_RX_CTRL_EQ_CDRLOCK_ON_START, 0U
-      );
-    BuilderAppendTriple (
-      &TypecBuilder, AURA_USBC_SEC_ATCPHY_LANE1_CIO, (UINT16)p,
-      0x10000U + AUSPMA_RX_TOP_PMAFSM_RX_CTRL,
-      AUSPMA_RX_TOP_PMAFSM_RX_CTRL_EQ_CDRLOCK_ON_START, 0U
-      );
 
     /* 2. Extract live ADT usb-drd tunables (skip on proxy-shared USB4-only ports). */
     if ((ProxyUsb4Mask & (1U << p)) == 0) {
