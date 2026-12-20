@@ -1282,6 +1282,7 @@ AppleN1TableAdmitted (
 #define J804_MEDIA_CAPS_CALL  0x4A384D4544434150ULL /* "J8MEDCAP" */
 #define J804_MEDIA_CAPS_ACK   0x4A384D45444F4BULL   /* "J8MEDOK\0" */
 #define J804_MEDIA_CAP_AUDIO  (1ULL << 0)
+#define J804_MEDIA_CAP_SDXC   (1ULL << 3)
 
 STATIC
 BOOLEAN
@@ -1293,21 +1294,31 @@ AppleJ804MediaTableAdmitted (
   UINT64        RequiredCap = 0;
   ARM_HVC_ARGS  Call;
 
-  if ((Size < sizeof (*Table)) ||
-      (Table->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')))
-  {
+  if (Size < sizeof (*Table)) {
     return TRUE;
   }
 
-  if (CompareMem (&Table->OemTableId, "J804ISP0", 8) == 0) {
-    // Legacy J804 ISP.asl references retired 0xF7000C000/0xF70010000 carrier
-    // windows and Aura does not implement J8MEDCAP bit 1; withhold safely.
-    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura J804 media: withholding legacy J804ISP0\n"));
-    return FALSE;
-  }
-
-  if (CompareMem (&Table->OemTableId, "J804AUD0", 8) == 0) {
-    RequiredCap = J804_MEDIA_CAP_AUDIO;
+  if (Table->Signature ==
+      EFI_ACPI_6_5_PCI_EXPRESS_MEMORY_MAPPED_CONFIGURATION_SPACE_BASE_ADDRESS_DESCRIPTION_TABLE_SIGNATURE)
+  {
+    if (CompareMem (&Table->OemTableId, "J714SDXC", 8) == 0) {
+      RequiredCap = J804_MEDIA_CAP_SDXC;
+    } else {
+      return TRUE;
+    }
+  } else if (Table->Signature == SIGNATURE_32 ('S', 'S', 'D', 'T')) {
+    if (CompareMem (&Table->OemTableId, "J804ISP0", 8) == 0) {
+      // Legacy J804 ISP.asl references retired 0xF7000C000/0xF70010000 carrier
+      // windows and Aura does not implement J8MEDCAP bit 1; withhold safely.
+      DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura J804 media: withholding legacy J804ISP0\n"));
+      return FALSE;
+    } else if (CompareMem (&Table->OemTableId, "J804AUD0", 8) == 0) {
+      RequiredCap = J804_MEDIA_CAP_AUDIO;
+    } else if (CompareMem (&Table->OemTableId, "J714SDXC", 8) == 0) {
+      RequiredCap = J804_MEDIA_CAP_SDXC;
+    } else {
+      return TRUE;
+    }
   } else {
     return TRUE;
   }

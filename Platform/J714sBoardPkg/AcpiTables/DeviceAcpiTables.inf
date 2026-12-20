@@ -19,8 +19,10 @@
   DSDT.asl
   ISP.asl
   KBL.asl
+  McfgSdxc.aslc
   MTP.asl
   N1.asl
+  SDXC.asl
   SENS.asl
   SMCG.asl
 
