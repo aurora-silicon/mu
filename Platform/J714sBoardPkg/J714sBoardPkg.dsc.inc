@@ -24,6 +24,7 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsb2HostVbusForce|0x03
   gAppleSiliconPkgTokenSpaceGuid.PcdApplePowerOffUsb2WhenIdle|FALSE
 
-  # J714s DSDT (AUSD/X*EN) and MTP SSDT participate in Aura runtime policies.
+  # J714s DSDT (AUSD/X*EN), MTP, and N1 SSDTs participate in Aura runtime policies.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsbDisabledAcpiPolicy|TRUE
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpAcpiPolicy|TRUE
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleN1BusHandoff|TRUE
