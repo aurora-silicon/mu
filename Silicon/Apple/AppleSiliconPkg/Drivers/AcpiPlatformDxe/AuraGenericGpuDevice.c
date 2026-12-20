@@ -689,6 +689,14 @@ AuraInstallGenericGpuTable (
   if ((IrqCount < (SingleAsc ? 2U : 3U)) && ReadValidAscRecvIrq (Dcp, &Irqs[IrqCount])) {
     IrqCount++;
   }
+  /* T6050 (J714s): native AIC3 IRQs 2798/2802/1044 are >= 1020; use Aura's
+   * aliased GSIVs (968 -> 2798, 969 -> 2802, 975 -> 1044). */
+  if ((ChipId == 0x6050U) && !SingleAsc && (IrqCount == 0U)) {
+    Irqs[0]  = 968U;
+    Irqs[1]  = 969U;
+    Irqs[2]  = 975U;
+    IrqCount = 3U;
+  }
 
   /* 6. Serialize AML SSDT (\_SB.GPU0, _HID "AURAAGX0", _CID SocCid). */
   Status = AmlCodeGenDefinitionBlock ("SSDT", "AURORA", "AURAGPU0", 1, &Root);
