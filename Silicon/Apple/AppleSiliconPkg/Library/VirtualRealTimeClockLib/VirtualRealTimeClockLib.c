@@ -39,6 +39,7 @@
 
 #define AURA_WIN_RTC_HVC_CALL  0x4155525254430000ULL /* "AURRTC\0\0" */
 #define AURA_WIN_RTC_HVC_ACK   0x415552524F4B0000ULL /* "AURROK\0\0" */
+#define AURA_RTC_HVC_OP_GET    0ULL
 #define AURA_RTC_HVC_OP_SET    1ULL
 
 STATIC UINT64                mBaseEpochSeconds    = APPLE_RTC_FALLBACK_EPOCH;
@@ -481,6 +482,38 @@ IsAuraRtcHvcAdvertisedByChosen (
 
 STATIC
 BOOLEAN
+AuraRtcHvcGetEpoch (
+  OUT UINT64  *OutUtcEpoch
+  )
+{
+  register UINT64  X0 __asm__ ("x0") = AURA_WIN_RTC_HVC_CALL;
+  register UINT64  X1 __asm__ ("x1") = AURA_RTC_HVC_OP_GET;
+  register UINT64  X2 __asm__ ("x2") = 0;
+  register UINT64  X3 __asm__ ("x3") = 0;
+
+  if (OutUtcEpoch == NULL) {
+    return FALSE;
+  }
+
+  __asm__ volatile (
+    "hvc #0"
+    : "+r" (X0), "+r" (X1), "+r" (X2), "+r" (X3)
+    :
+    : "memory"
+    );
+
+  if ((X0 == AURA_WIN_RTC_HVC_ACK) && (X1 == 0ULL) &&
+      (X2 >= APPLE_RTC_MIN_HW_EPOCH) && (X2 <= APPLE_RTC_MAX_HW_EPOCH))
+  {
+    *OutUtcEpoch = X2;
+    return TRUE;
+  }
+
+  return FALSE;
+}
+
+STATIC
+BOOLEAN
 AuraRtcHvcSetEpoch (
   IN UINT64  UtcEpoch
   )
@@ -607,7 +640,8 @@ ComputeBuildFallbackEpoch (
   of the platform RTC.
 
   Preserves Time->TimeZone and Time->Daylight populated by RealTimeClockRuntimeDxe.
-  Uses only the ARM generic counter and latched runtime globals (zero MMIO/ADT).
+  Queries Aura's EL2 RTC HVC when advertised (falling back to the ARM generic
+  counter and latched runtime globals; zero guest MMIO/ADT).
 **/
 EFI_STATUS
 EFIAPI
@@ -637,14 +671,18 @@ LibGetTime (
     Capabilities->SetsToZero = FALSE;
   }
 
-  if (AppleRtcComputeNow (
-        mBaseEpochSeconds,
-        mBaseCounter,
-        GetPerformanceCounter (),
-        Freq,
-        &UtcEpochSeconds,
-        &Nanosecond
-        ) != APPLE_RTC_OK)
+  if (mAuraRtcHvcAvailable && AuraRtcHvcGetEpoch (&UtcEpochSeconds)) {
+    mBaseEpochSeconds = UtcEpochSeconds;
+    mBaseCounter      = GetPerformanceCounter ();
+    Nanosecond        = 0;
+  } else if (AppleRtcComputeNow (
+               mBaseEpochSeconds,
+               mBaseCounter,
+               GetPerformanceCounter (),
+               Freq,
+               &UtcEpochSeconds,
+               &Nanosecond
+               ) != APPLE_RTC_OK)
   {
     return EFI_DEVICE_ERROR;
   }

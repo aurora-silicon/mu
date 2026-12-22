@@ -837,12 +837,14 @@ AppleRtcUtcToLocalEpoch (
   Adjusted = (int64_t)UtcEpochSeconds;
 
   //
-  // Match ArmPlatformPkg/Library/PL031RealTimeClockLib:
-  // TimeZone already reflects DST when specified; apply the 1-hour DST
-  // shift only when TimeZone is EFI_UNSPECIFIED_TIMEZONE.
+  // Match UEFI Spec 8.3 (EFI_TIME) and ACPI 6.5 Section 9.18.2 (_GRT/_SRT):
+  // TimeZone is LocalTime offset from UTC in minutes with positive values west
+  // of UTC (e.g. EST = +300 -> Local = UTC - TimeZone). TimeZone already
+  // reflects DST when specified; apply the +1-hour DST shift only when
+  // TimeZone is EFI_UNSPECIFIED_TIMEZONE.
   //
   if (TimeZone != APPLE_RTC_UNSPECIFIED_TIMEZONE) {
-    Adjusted += (int64_t)TimeZone * 60LL;
+    Adjusted -= (int64_t)TimeZone * 60LL;
   } else if ((Daylight & APPLE_RTC_DAYLIGHT_IN_DAYLIGHT) != 0u) {
     Adjusted += 3600LL;
   }
@@ -876,7 +878,7 @@ AppleRtcLocalToUtcEpoch (
   Adjusted = (int64_t)LocalEpochSeconds;
 
   if (TimeZone != APPLE_RTC_UNSPECIFIED_TIMEZONE) {
-    Adjusted -= (int64_t)TimeZone * 60LL;
+    Adjusted += (int64_t)TimeZone * 60LL;
   } else if ((Daylight & APPLE_RTC_DAYLIGHT_IN_DAYLIGHT) != 0u) {
     Adjusted -= 3600LL;
   }
