@@ -1575,17 +1575,18 @@ AppleUsbTypeCBringupDxeInitializeUsbController(IN UINT32 PortIndex,
       MmioOr32((UINTN)&Dwc3Controller->GUsb2PhyCfg[0], DWC3_GUSB2PHYCFG_SUSPHY);
       MemoryFence();
     } else if (!PcdGetBool (PcdApplePowerOffUsb2WhenIdle)) {
-      // Boards whose USB2 goes through an eUSB2 repeater (J514s): keep USB3
-      // SUSPHY set for the PIPE switch, but keep USB2 SUSPHY and ENBLSLPM clear
-      // so Windows usbxhci.sys does not park or L1-sleep the USB2 PHY
-      // (tunable_DRD_USB31_GBL_HOST sets ENBLSLPM=BIT8).
+      // Boards whose USB2 goes through an eUSB2 repeater (J514s): clear USB3
+      // SUSPHY (dis_u3_susphy_quirk, matching T8142 so SuperSpeed links never
+      // hang resuming from U3 or stay stuck in U3 across unplug) and keep USB2
+      // SUSPHY and ENBLSLPM clear so Windows usbxhci.sys does not park or
+      // L1-sleep the USB2 PHY (tunable_DRD_USB31_GBL_HOST sets ENBLSLPM=BIT8).
       UINT32 Usb3Before = MmioRead32((UINTN)&Dwc3Controller->GUsb3PipeCtl[0]);
       UINT32 Usb2Before = MmioRead32((UINTN)&Dwc3Controller->GUsb2PhyCfg[0]);
-      MmioOr32((UINTN)&Dwc3Controller->GUsb3PipeCtl[0], DWC3_GUSB3PIPECTL_SUSPHY);
+      MmioAnd32((UINTN)&Dwc3Controller->GUsb3PipeCtl[0], ~(UINT32)DWC3_GUSB3PIPECTL_SUSPHY);
       MmioAnd32((UINTN)&Dwc3Controller->GUsb2PhyCfg[0],
                 ~(UINT32)(DWC3_GUSB2PHYCFG_SUSPHY | DWC3_GUSB2PHYCFG_ENBLSLPM));
       MemoryFence();
-      DEBUG((DEBUG_INFO, "Dwc3Susphy(USB2 kept awake): GUSB3PIPECTL 0x%x -> 0x%x, GUSB2PHYCFG 0x%x -> 0x%x\n",
+      DEBUG((DEBUG_INFO, "Dwc3Susphy(USB2+USB3 kept awake): GUSB3PIPECTL 0x%x -> 0x%x, GUSB2PHYCFG 0x%x -> 0x%x\n",
              Usb3Before, MmioRead32((UINTN)&Dwc3Controller->GUsb3PipeCtl[0]),
              Usb2Before, MmioRead32((UINTN)&Dwc3Controller->GUsb2PhyCfg[0])));
     } else {
