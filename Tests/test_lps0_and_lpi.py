@@ -67,7 +67,7 @@ BOARD_CPU_DSDTS = [
     ROOT / "Platform/MacBookProLate2020Pkg/AcpiTables/DSDT.asl",
     ROOT / "Platform/MacMini2020Pkg/AcpiTables/DSDT.asl",
     ROOT / "Platform/MacStudio2022Pkg/AcpiTables/DSDT.asl",
-    ROOT / "Platform/MacBookProLate2025Pkg/AcpiTables/DSDT.asl",
+    ROOT / "Platform/J704BoardPkg/AcpiTables/DSDT.asl",
 ]
 
 LPS0_HOST_HARNESS = r"""
@@ -328,11 +328,20 @@ def prepare_asl_for_iasl(src: Path, workdir: Path) -> Path:
     text = re.sub(r"FixedPcdGet64\s*\([^)]+\)", "0x580000000", text)
     text = re.sub(r"FixedPcdGet32\s*\([^)]+\)", "0x0", text)
     out = workdir / f"{src.parent.parent.name}_{src.name}"
-    if re.search(r"^\s*#(if|ifdef|ifndef)\b", text, flags=re.MULTILINE):
+    if re.search(r"^\s*#(if|ifdef|ifndef|define|include)\b", text, flags=re.MULTILINE):
         raw = workdir / f"{src.parent.parent.name}_{src.stem}_raw.asl"
         raw.write_text(text, encoding="utf-8")
+        stub_inc = workdir / "stub_inc"
+        (stub_inc / "IndustryStandard").mkdir(parents=True, exist_ok=True)
+        (stub_inc / "IndustryStandard" / "Acpi65.h").write_text("", encoding="utf-8")
         pp = subprocess.run(
-            ["clang", "-E", "-x", "c", "-P", "-DNTASI_ENABLE_XHC2=0", str(raw)],
+            [
+                "clang", "-E", "-x", "c", "-P",
+                "-DNTASI_ENABLE_XHC2=0",
+                f"-I{src.parent}",
+                f"-I{stub_inc}",
+                str(raw),
+            ],
             text=True,
             capture_output=True,
         )

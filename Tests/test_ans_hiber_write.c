@@ -244,7 +244,9 @@ typedef struct {
   UINTN                          EspWriteRangeCount;
 } APPLE_ANS_DEVICE;
 
-/* J815 leaves PcdAppleAnsFat32DataWriteVolumeLabel empty. */
+/* J815 leaves PcdAppleAnsAllowEspWrite TRUE and PcdAppleAnsFat32DataWriteVolumeLabel empty. */
+#define PcdAppleAnsAllowEspWrite  TRUE
+#define FixedPcdGetBool(TokenName)  (TokenName)
 #define ANS_FAT_LABEL_LEN  11u
 static BOOLEAN
 AnsFat32DataWriteLabel (OUT CHAR8 Label[ANS_FAT_LABEL_LEN])
