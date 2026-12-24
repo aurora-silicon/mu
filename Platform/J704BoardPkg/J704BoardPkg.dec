@@ -1,0 +1,18 @@
+## @file
+#  J704BoardPkg -- ACPI describing the logic board of the MacBook Pro 14-inch (M5, 2025).
+#
+#  Copyright (c) 2026 Aurora Silicon
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  DEC_SPECIFICATION              = 0x00010005
+  PACKAGE_NAME                   = J704BoardPkg
+  PACKAGE_GUID                   = 8e759ba6-46b7-4da1-a232-39b7eb05d63f
+  PACKAGE_VERSION                = 1.0
+
+[Includes.common]
+  AcpiTables
+
+[Guids.common]
+  gJ704BoardPkgTokenSpaceGuid = { 0xee0b9453, 0x8f2e, 0x40ee, { 0xb8, 0xc0, 0xfe, 0x90, 0x75, 0xcd, 0x98, 0xce } }
