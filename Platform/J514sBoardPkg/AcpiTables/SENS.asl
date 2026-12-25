@@ -217,20 +217,9 @@ DefinitionBlock ("SENS.aml", "SSDT", 2, "AURORA", "J514SENS", 0x00000001)
             Name (_UID, Zero)
             Name (_CCA, One)
 
+            /* AOPA.asl's AppleAopAudio owns the T6030 AOP; sensors are brokered over it. */
             Name (_CRS, ResourceTemplate ()
             {
-                // 0: AOP ASC + RTKit Mailbox (+0x8000)
-                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    0x0000000374400000, 0x000000037440BFFF, 0, 0x0000C000)
-                // 1: AOP SRAM (0x1E0000)
-                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    0x0000000374C00000, 0x0000000374DDFFFF, 0, 0x001E0000)
-                // 2: DART-AOP (dart,t8110, 0x4000)
-                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    0x0000000374818000, 0x000000037481BFFF, 0, 0x00004000)
             })
 
             Method (_STA, 0, NotSerialized)
