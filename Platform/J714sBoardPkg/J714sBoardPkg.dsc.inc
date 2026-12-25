@@ -19,6 +19,11 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieStSysBase|0x280900150
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieSt1SysBase|0
 
+  # USB2 on Type-C ports goes through eUSB2 repeaters (live ADT tunable_USB2PHY_HOST=0x7003):
+  # force VBUSDET (0x03) only and keep the USB2 PHY out of suspend and L1.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsb2HostVbusForce|0x03
+  gAppleSiliconPkgTokenSpaceGuid.PcdApplePowerOffUsb2WhenIdle|FALSE
+
   # J714s DSDT (AUSD/X*EN) and MTP SSDT participate in Aura runtime policies.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsbDisabledAcpiPolicy|TRUE
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpAcpiPolicy|TRUE

@@ -503,9 +503,18 @@ STATIC BOOLEAN AtcPhyNodeIsT8142(IN dt_node_t *PhyNode) {
     return FALSE;
   }
   Compat = dt_node_prop(PhyNode, "compatible", &CompatLen);
-  return (Compat != NULL) && (CompatLen >= 13) &&
-         ((AsciiStrCmp(Compat, "atc-phy,t8142") == 0) ||
-          (AsciiStrCmp(Compat, "atc-phy,t6050") == 0));
+  return (Compat != NULL) && (CompatLen >= 13) && (AsciiStrCmp(Compat, "atc-phy,t8142") == 0);
+}
+
+STATIC BOOLEAN AtcPhyNodeIsT6050(IN dt_node_t *PhyNode) {
+  CHAR8  *Compat;
+  UINTN CompatLen = 0;
+
+  if (PhyNode == NULL) {
+    return FALSE;
+  }
+  Compat = dt_node_prop(PhyNode, "compatible", &CompatLen);
+  return (Compat != NULL) && (CompatLen >= 13) && (AsciiStrCmp(Compat, "atc-phy,t6050") == 0);
 }
 
 STATIC BOOLEAN AtcPhyNodeIsT8122(IN dt_node_t *PhyNode) {
@@ -553,6 +562,7 @@ STATIC EFI_STATUS AtcPhyReleaseDwc3AfterDart(IN UINT32 PortIndex,
                                              OUT UINTN *Usb2PhyOut,
                                              OUT UINTN *Usb2EvtOut,
                                              OUT BOOLEAN *IsT8142Out,
+                                             OUT BOOLEAN *IsT6050Out,
                                              OUT BOOLEAN *IsT8122Out,
                                              OUT BOOLEAN *IsT8020Out) {
   CHAR8      NodeName[31];
@@ -565,7 +575,9 @@ STATIC EFI_STATUS AtcPhyReleaseDwc3AfterDart(IN UINT32 PortIndex,
   UINT32     MuxCtrl;
   UINT32     ExpectedDummy;
   BOOLEAN    IsT8142;
+  BOOLEAN    IsT6050;
   BOOLEAN    IsT8122;
+  BOOLEAN    IsGen4Pipe;
   EFI_STATUS Status;
 
   Status = UsbDartVerifyControllerBypass(PortIndex, IsT8020Out);
@@ -592,8 +604,10 @@ STATIC EFI_STATUS AtcPhyReleaseDwc3AfterDart(IN UINT32 PortIndex,
   }
 
   IsT8142 = AtcPhyNodeIsT8142(PhyNode);
+  IsT6050 = AtcPhyNodeIsT6050(PhyNode);
   IsT8122 = AtcPhyNodeIsT8122(PhyNode);
-  if (IsT8142 || IsT8122) {
+  IsGen4Pipe = IsT8142 || IsT6050;
+  if (IsGen4Pipe || IsT8122) {
     dt_node_reg(PhyNode, ATCPHY_ATC_REG_USB2_EVT, &Usb2EvtBase, NULL);
   }
 
@@ -607,16 +621,16 @@ STATIC EFI_STATUS AtcPhyReleaseDwc3AfterDart(IN UINT32 PortIndex,
     return EFI_NOT_READY;
   }
 
-  ExpectedDummy = IsT8142 ? ATCPHY_PIPEHANDLER_MUX_VALUE_DUMMY_T8142 : ATCPHY_PIPEHANDLER_MUX_VALUE_DUMMY;
+  ExpectedDummy = IsGen4Pipe ? ATCPHY_PIPEHANDLER_MUX_VALUE_DUMMY_T8142 : ATCPHY_PIPEHANDLER_MUX_VALUE_DUMMY;
   MuxCtrl = MmioRead32((UINTN)PipeHandlerBase + ATCPHY_PIPEHANDLER_MUX_CTRL);
-  if ((MuxCtrl & (IsT8142 ? 0x73U : 0x3FU)) != ExpectedDummy) {
+  if ((MuxCtrl & (IsGen4Pipe ? 0x73U : 0x3FU)) != ExpectedDummy) {
     DEBUG((DEBUG_ERROR, "AtcPhyReleaseDwc3AfterDart: port %d PIPE is not DUMMY "
            "(MUX_CTRL=0x%x, expected 0x%x); refusing release\n", PortIndex, MuxCtrl, ExpectedDummy));
     AtcPhyHoldDwc3Reset((UINTN)PipeHandlerBase);
     return EFI_NOT_READY;
   }
 
-  if (IsT8142) {
+  if (IsGen4Pipe) {
     MmioAnd32((UINTN)PipeHandlerBase + ATCPHY_PIPEHANDLER_NONSELECTED_OVERRIDE,
               ~(UINT32)ATCPHY_PIPEHANDLER_NONSELECTED_BOOT_HOLD);
     MmioOr32((UINTN)PipeHandlerBase + ATCPHY_PIPEHANDLER_NONSELECTED_OVERRIDE,
@@ -647,10 +661,11 @@ STATIC EFI_STATUS AtcPhyReleaseDwc3AfterDart(IN UINT32 PortIndex,
   *Usb2PhyOut     = (UINTN)Usb2PhyBase;
   *Usb2EvtOut     = (UINTN)Usb2EvtBase;
   *IsT8142Out     = IsT8142;
+  *IsT6050Out     = IsT6050;
   *IsT8122Out     = IsT8122;
   DEBUG((DEBUG_INFO, "AtcPhyReleaseDwc3AfterDart: port %d DARTs complete; DWC3 "
-                     "released for core init (AON_GEN=0x%x, T8142=%d, T8122=%d)\n",
-                     PortIndex, Aon, IsT8142, IsT8122));
+                     "released for core init (AON_GEN=0x%x, T8142=%d, T6050=%d, T8122=%d)\n",
+                     PortIndex, Aon, IsT8142, IsT6050, IsT8122));
   return EFI_SUCCESS;
 }
 
@@ -1483,6 +1498,7 @@ AppleUsbTypeCBringupDxeInitializeUsbController(IN UINT32 PortIndex,
   BOOLEAN IsT8020 = FALSE;
   UINTN Usb2Evt = 0;
   BOOLEAN IsT8142 = FALSE;
+  BOOLEAN IsT6050 = FALSE;
   BOOLEAN IsT8122 = FALSE;
   //
   // PHY reset/clock is brought up by iBoot, no need to do it here.
@@ -1496,14 +1512,14 @@ AppleUsbTypeCBringupDxeInitializeUsbController(IN UINT32 PortIndex,
   // instances before this helper releases it.  Release happens immediately
   // before generic DWC3 core init and is reasserted if that init fails.
   //
-  Status = AtcPhyReleaseDwc3AfterDart(PortIndex, &PipeHandler, &Usb2Phy, &Usb2Evt, &IsT8142, &IsT8122, &IsT8020);
+  Status = AtcPhyReleaseDwc3AfterDart(PortIndex, &PipeHandler, &Usb2Phy, &Usb2Evt, &IsT8142, &IsT6050, &IsT8122, &IsT8020);
   if (EFI_ERROR(Status)) {
     DEBUG((DEBUG_ERROR, "AppleUsbTypeCBringupDxeInitializeUsbController: port %d "
            "reset/DART handoff failed: %r\n", PortIndex, Status));
     return Status;
   }
 
-  Status = AtcPhyPowerOnUsb2AfterDwc3Release(PortIndex, Usb2Phy, Usb2Evt, (IsT8142 || IsT8122), IsT8020);
+  Status = AtcPhyPowerOnUsb2AfterDwc3Release(PortIndex, Usb2Phy, Usb2Evt, (IsT8142 || IsT6050 || IsT8122), IsT8020);
   if (EFI_ERROR(Status)) {
     DEBUG((DEBUG_ERROR, "AppleUsbTypeCBringupDxeInitializeUsbController: port %d "
            "USB2 PHY power-on failed: %r\n", PortIndex, Status));
@@ -1528,7 +1544,7 @@ AppleUsbTypeCBringupDxeInitializeUsbController(IN UINT32 PortIndex,
   // Asahi's Apple glue selects HOST only after core init/soft reset.
   Dwc3SetMode(Dwc3Controller, DWC3_GCTL_PRTCAP_HOST);
 
-  if (IsT8142 || IsT8122) {
+  if (IsT8142 || IsT6050 || IsT8122) {
     CHAR8      DrdName[31];
     dt_node_t  *DrdNode;
     UINT64     DrdCfgBase = 0;
@@ -1543,6 +1559,11 @@ AppleUsbTypeCBringupDxeInitializeUsbController(IN UINT32 PortIndex,
       Dwc3ApplyCompactTunable(DrdNode, "tunable_LINK_REGS_DEFAULT",     Dwc3ControllerBaseReg + 0xD000, 0x800);
       Dwc3ApplyCompactTunable(DrdNode, "tunable_DRD_USB31_DBG_DEFAULT", Dwc3ControllerBaseReg + 0xD800, 0x800);
       Dwc3ApplyCompactTunable(DrdNode, "tunable_PIPE_HANDLER_DEFAULT",  PipeHandler, 0x4000);
+      if (IsT6050) {
+        Dwc3ApplyCompactTunable(DrdNode, "tunable_DRD_CIO_REGS_DEFAULT", Dwc3ControllerBaseReg + 0xCD00, 0x100);
+        // GCTL.PWRDNSCALE = 0xD (matching t6050-atc0.dtsi apple,tunable-gbl-default).
+        MmioAndThenOr32(Dwc3ControllerBaseReg + 0xC110, ~0xFFF80000U, 0x00680000U);
+      }
       if (dt_node_reg(DrdNode, 1, &DrdCfgBase, NULL) == 0 && DrdCfgBase != 0) {
         Dwc3ApplyCompactTunable(DrdNode, "tunable_DRD_USB31_CFG_HOST", (UINTN)DrdCfgBase, 0x4000);
       }
