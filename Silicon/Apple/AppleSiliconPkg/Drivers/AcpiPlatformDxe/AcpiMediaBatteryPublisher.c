@@ -522,6 +522,9 @@ typedef struct {
 #if defined (SILICON_PLATFORM) && (SILICON_PLATFORM == 6030)
 #include <Platform/NtasiMediaJ514s.h>
 #define NTASI_MEDIA_MCA_OEM_ID  "J514MCA"
+#elif defined (SILICON_PLATFORM) && (SILICON_PLATFORM == 6031)
+#include <Platform/NtasiMediaJ516c.h>
+#define NTASI_MEDIA_MCA_OEM_ID  "J516MCA"
 #else
 #include <Platform/NtasiMediaJ414s.h>
 #define NTASI_MEDIA_MCA_OEM_ID  "J414MCA"
@@ -532,7 +535,11 @@ STATIC CONST NTASI_MEDIA_DEVICE  mNtasiMediaDevices[] = {
   {
     "MCA0", "NTAS0080", NTASI_MEDIA_MCA_OEM_ID,
     mNtasiMcaWindows, ARRAY_SIZE (mNtasiMcaWindows),
+  #if defined (NTASI_MEDIA_MCA_NO_INTERRUPTS)
+    NULL, 0,
+  #else
     mNtasiMcaInterrupts, ARRAY_SIZE (mNtasiMcaInterrupts),
+  #endif
     mNtasiMcaProperties, ARRAY_SIZE (mNtasiMcaProperties)
   },
  #endif
