@@ -76,8 +76,12 @@ class TestT6040AnsContract(unittest.TestCase):
         self.assertNotIn("SILICON_PLATFORM == 8142", controller)
         self.assertIn("hw->secure_io_queue_registers", controller)
         self.assertIn("ntasi_ans_hw_t604x", runtime)
+        self.assertIn("SILICON_PLATFORM == 8132", runtime)
         self.assertIn("SILICON_PLATFORM == 6040", runtime)
         self.assertIn("SILICON_PLATFORM == 6041", runtime)
+        for board_marker in ('"t8132"', '"j604"', '"j713"', '"j715"', '"j773g"', '"j623"', '"j624"', '"j773s"', '"j575c"'):
+            self.assertIn(board_marker, runtime)
+        self.assertIn("SecureQueueMap = T8132 || T604x || T8142;", runtime)
         self.assertIn("Device->NvmeHw->secure_io_queue_registers", runtime)
 
     def test_acpi_appends_reg9_as_range_three(self) -> None:

@@ -1,0 +1,18 @@
+## @file
+#  J713BoardPkg -- ACPI describing the logic board of MacBook Air (13-inch, M4, 2025).
+#
+#  Copyright (c) 2026 Aurora Silicon
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  DEC_SPECIFICATION              = 0x00010005
+  PACKAGE_NAME                   = J713BoardPkg
+  PACKAGE_GUID                   = D310BCDC-E989-4323-9F44-DB3EE7D5BD11
+  PACKAGE_VERSION                = 1.0
+
+[Includes.common]
+  AcpiTables
+
+[Guids.common]
+  gJ713BoardPkgTokenSpaceGuid = { 0xfcfa8649, 0xea0e, 0x43f1, { 0xbf, 0xfd, 0x1f, 0x75, 0x1d, 0x91, 0xda, 0x83 } }

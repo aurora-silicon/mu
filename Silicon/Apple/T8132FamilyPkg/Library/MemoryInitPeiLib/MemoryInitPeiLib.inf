@@ -1,13 +1,6 @@
-#Memory initialization PEI Library INF description file
-#borrowed from ArmPlatformPkg, original copyright notice below.
-
-#/** @file
-#
-#  Copyright (c) 2011-2014, ARM Ltd. All rights reserved.<BR>
-#  Copyright (c) 2026 Aurora Silicon
-#  SPDX-License-Identifier: BSD-2-Clause-Patent
-#
-#**/
+# Copyright (c) 2011-2014, ARM Ltd. All rights reserved.<BR>
+# Copyright (c) 2026 Aurora Silicon
+# SPDX-License-Identifier: BSD-2-Clause-Patent
 
 [Defines]
   INF_VERSION                    = 0x00010005
@@ -20,7 +13,6 @@
 [Sources]
   MemoryInitPeiLib.c
 
-
 [Packages]
   MdePkg/MdePkg.dec
   MdeModulePkg/MdeModulePkg.dec
@@ -31,10 +23,12 @@
   AppleSiliconPkg/AppleSiliconPkg.dec
 
 [LibraryClasses]
+  BaseMemoryLib
   DebugLib
   HobLib
   ArmMmuLib
   AppleDTLib
+  NtasiWirelessReservationLib
   PrintLib
 
 [Guids]
@@ -44,10 +38,11 @@
   gEmbeddedTokenSpaceGuid.PcdPrePiProduceMemoryTypeInformationHob
 
 [FixedPcd]
+  gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer
+  gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase
   gArmTokenSpaceGuid.PcdFdSize
-
   gAppleSiliconPkgTokenSpaceGuid.PcdSystemMemoryUefiRegionSize
-
   gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiACPIReclaimMemory
   gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiACPIMemoryNVS
   gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiReservedMemoryType
@@ -65,5 +60,10 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferAddress
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferSize
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount
+
+[PatchPcd]
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleWirelessDartPageTableBase
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleWirelessDartPageTableSize
+
 [Depex]
   TRUE

@@ -74,6 +74,8 @@ NtasiInstallWirelessDartTable (
   UINTN                        TableHandle;
   UINT64                       ReservationBase;
   UINT32                       ReservationSize;
+  UINT64                       DartApertureBase;
+  UINT64                       DartApertureSize;
 
   RootNode = NULL;
   Table    = NULL;
@@ -283,17 +285,44 @@ NtasiInstallWirelessDartTable (
   // This is belt-and-braces on purpose: if the ACPI build turns out to be
   // 64-bit clean, DRTH/RSVH are simply redundant cross-checks.
   //
-  Status = AmlCodeGenMethodRetInteger ("DRTB", NTASI_WIRELESS_DART_APERTURE_BASE, 0, FALSE, 0, DeviceNode, NULL);
+  //
+  // Resolve the wireless PCIe DART register aperture from the live ADT
+  // (/arm-io/dart-apcie0 reg[0]) so M3/M4/M5 SoCs publish their true DART PA
+  // (e.g. T8132 0x490000000/+0x20000, T6040/T6041 0x410000000/+0x20000,
+  // T6031 0x594000000/+0x4000). Fall back to the legacy constant only when the
+  // ADT node is absent or unreadable.
+  //
+  DartApertureBase = NTASI_WIRELESS_DART_APERTURE_BASE;
+  DartApertureSize = NTASI_WIRELESS_DART_APERTURE_SIZE;
+  {
+    dt_node_t  *DartNode;
+    UINT64     AdtBase;
+    UINT64     AdtSize;
+
+    DartNode = dt_get ("/arm-io/dart-apcie0");
+    if (DartNode != NULL) {
+      AdtBase = 0;
+      AdtSize = 0;
+      if ((dt_node_reg (DartNode, 0, &AdtBase, &AdtSize) == 0) &&
+          (AdtBase != 0) && (AdtSize != 0))
+      {
+        DartApertureBase = AdtBase;
+        DartApertureSize = AdtSize;
+      }
+    }
+  }
+
+  Status = AmlCodeGenMethodRetInteger ("DRTB", DartApertureBase, 0, FALSE, 0, DeviceNode, NULL);
   if (EFI_ERROR (Status)) {
     goto Exit;
   }
 
-  Status = AmlCodeGenMethodRetInteger ("DRTH", NTASI_WIRELESS_DART_APERTURE_BASE >> 32, 0, FALSE, 0, DeviceNode, NULL);
+  Status = AmlCodeGenMethodRetInteger ("DRTH", DartApertureBase >> 32, 0, FALSE, 0, DeviceNode, NULL);
   if (EFI_ERROR (Status)) {
     goto Exit;
   }
 
-  Status = AmlCodeGenMethodRetInteger ("DRTL", NTASI_WIRELESS_DART_APERTURE_SIZE, 0, FALSE, 0, DeviceNode, NULL);
+  Status = AmlCodeGenMethodRetInteger ("DRTL", DartApertureSize, 0, FALSE, 0, DeviceNode, NULL);
   if (EFI_ERROR (Status)) {
     goto Exit;
   }
@@ -336,11 +365,11 @@ NtasiInstallWirelessDartTable (
       DEBUG_INFO,
       "WirelessDART ACPI: DRT0 published, dart-aperture=0x%lx/+0x%lx reservation=0x%lx/+0x%x "
       "(methods DRTB/DRTH=0x%x DRTL RSVB/RSVH=0x%x RSVS, no _CRS)\n",
-      NTASI_WIRELESS_DART_APERTURE_BASE,
-      NTASI_WIRELESS_DART_APERTURE_SIZE,
+      DartApertureBase,
+      DartApertureSize,
       ReservationBase,
       ReservationSize,
-      (UINT32)(NTASI_WIRELESS_DART_APERTURE_BASE >> 32),
+      (UINT32)(DartApertureBase >> 32),
       (UINT32)(ReservationBase >> 32)
       ));
   }

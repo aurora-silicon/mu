@@ -1,0 +1,80 @@
+/** @file
+  Multiple APIC Description Table for T6040 / T6041 (Apple M4 Pro / M4 Max).
+
+  16 die slots (4E + 6P + 6P across 3 clusters), with bootstrap CPU cpu4
+  (cluster 1 P-core 0, GET_MPIDR(0, 1, 1, 0), UID 4) listed FIRST per
+  ACPI 6.3 section 5.2.12.14 and live J616s Aura bring-up.
+
+  Binned SKUs (e.g. 14-core J616s/J616c with slots 9 and 15 absent) are trimmed
+  at runtime by AcpiPlatformDxe's NtasiMadtTrim() against the live ADT /cpus.
+
+  Copyright (c) 2026 Aurora Silicon
+  SPDX-License-Identifier: BSD-2-Clause-Patent OR MIT
+**/
+
+#include <Library/AcpiLib.h>
+#include <Library/ArmLib.h>
+#include <Library/PcdLib.h>
+#include <IndustryStandard/Acpi63.h>
+#include <Acpi/AcpiHeader.h>
+#include "T6040Topology.h"
+
+#define MADT_GICR_INIT()  {                                            \
+  EFI_ACPI_6_4_GICR,                        /* Type */                 \
+  sizeof (EFI_ACPI_6_4_GICR_STRUCTURE),     /* Length */               \
+  EFI_ACPI_RESERVED_WORD,                   /* Reserved */             \
+  FixedPcdGet64 (PcdGicRedistributorsBase), /* DiscoveryRangeBase */   \
+  0x20000 * FixedPcdGet32 (PcdCoreCount)    /* DiscoveryRangeLength */ \
+}
+
+#define T6040_PMU_IRQ 23
+
+#pragma pack (1)
+typedef struct {
+  EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER  Header;
+  EFI_ACPI_6_3_GIC_STRUCTURE                           GicInterfaces[T6040_CPU_COUNT];
+  EFI_ACPI_6_0_GIC_DISTRIBUTOR_STRUCTURE               GicDistributor;
+  EFI_ACPI_6_4_GICR_STRUCTURE                          GicRedistributor;
+} MULTIPLE_APIC_DESCRIPTION_TABLE;
+#pragma pack ()
+
+MULTIPLE_APIC_DESCRIPTION_TABLE  Madt = {
+  {
+    __ACPI_HEADER (
+      EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_SIGNATURE,
+      MULTIPLE_APIC_DESCRIPTION_TABLE,
+      EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_REVISION
+      ),
+    0,
+    0,
+  },
+  {
+    // Bootstrap CPU: cluster 1 P-core 0 (cpu4, UID 4).
+    EFI_ACPI_6_3_GICC_STRUCTURE_INIT (4,  4,  GET_MPIDR (0, 1, 1, 0), EFI_ACPI_6_3_GIC_ENABLED, T6040_PMU_IRQ, 0, 0, 0, 25, 0, T6040_P_EFFICIENCY_CLASS, 0),
+
+    // Cluster 0: 4 E-cores (Aff2=0, Aff1=0, Aff0=0..3).
+    EFI_ACPI_6_3_GICC_STRUCTURE_INIT (0,  0,  GET_MPIDR (0, 0, 0, 0), EFI_ACPI_6_3_GIC_ENABLED, T6040_PMU_IRQ, 0, 0, 0, 25, 0, T6040_E_EFFICIENCY_CLASS, 0),
+    EFI_ACPI_6_3_GICC_STRUCTURE_INIT (1,  1,  GET_MPIDR (0, 0, 0, 1), EFI_ACPI_6_3_GIC_ENABLED, T6040_PMU_IRQ, 0, 0, 0, 25, 0, T6040_E_EFFICIENCY_CLASS, 0),
+    EFI_ACPI_6_3_GICC_STRUCTURE_INIT (2,  2,  GET_MPIDR (0, 0, 0, 2), EFI_ACPI_6_3_GIC_ENABLED, T6040_PMU_IRQ, 0, 0, 0, 25, 0, T6040_E_EFFICIENCY_CLASS, 0),
+    EFI_ACPI_6_3_GICC_STRUCTURE_INIT (3,  3,  GET_MPIDR (0, 0, 0, 3), EFI_ACPI_6_3_GIC_ENABLED, T6040_PMU_IRQ, 0, 0, 0, 25, 0, T6040_E_EFFICIENCY_CLASS, 0),
+
+    // Cluster 1 remaining: P0-cores 1..5 (Aff2=1, Aff1=1, Aff0=1..5).
+    EFI_ACPI_6_3_GICC_STRUCTURE_INIT (5,  5,  GET_MPIDR (0, 1, 1, 1), EFI_ACPI_6_3_GIC_ENABLED, T6040_PMU_IRQ, 0, 0, 0, 25, 0, T6040_P_EFFICIENCY_CLASS, 0),
+    EFI_ACPI_6_3_GICC_STRUCTURE_INIT (6,  6,  GET_MPIDR (0, 1, 1, 2), EFI_ACPI_6_3_GIC_ENABLED, T6040_PMU_IRQ, 0, 0, 0, 25, 0, T6040_P_EFFICIENCY_CLASS, 0),
+    EFI_ACPI_6_3_GICC_STRUCTURE_INIT (7,  7,  GET_MPIDR (0, 1, 1, 3), EFI_ACPI_6_3_GIC_ENABLED, T6040_PMU_IRQ, 0, 0, 0, 25, 0, T6040_P_EFFICIENCY_CLASS, 0),
+    EFI_ACPI_6_3_GICC_STRUCTURE_INIT (8,  8,  GET_MPIDR (0, 1, 1, 4), EFI_ACPI_6_3_GIC_ENABLED, T6040_PMU_IRQ, 0, 0, 0, 25, 0, T6040_P_EFFICIENCY_CLASS, 0),
+    EFI_ACPI_6_3_GICC_STRUCTURE_INIT (9,  9,  GET_MPIDR (0, 1, 1, 5), EFI_ACPI_6_3_GIC_ENABLED, T6040_PMU_IRQ, 0, 0, 0, 25, 0, T6040_P_EFFICIENCY_CLASS, 0),
+
+    // Cluster 2: 6 P1-cores (Aff2=1, Aff1=2, Aff0=0..5).
+    EFI_ACPI_6_3_GICC_STRUCTURE_INIT (10, 10, GET_MPIDR (0, 1, 2, 0), EFI_ACPI_6_3_GIC_ENABLED, T6040_PMU_IRQ, 0, 0, 0, 25, 0, T6040_P_EFFICIENCY_CLASS, 0),
+    EFI_ACPI_6_3_GICC_STRUCTURE_INIT (11, 11, GET_MPIDR (0, 1, 2, 1), EFI_ACPI_6_3_GIC_ENABLED, T6040_PMU_IRQ, 0, 0, 0, 25, 0, T6040_P_EFFICIENCY_CLASS, 0),
+    EFI_ACPI_6_3_GICC_STRUCTURE_INIT (12, 12, GET_MPIDR (0, 1, 2, 2), EFI_ACPI_6_3_GIC_ENABLED, T6040_PMU_IRQ, 0, 0, 0, 25, 0, T6040_P_EFFICIENCY_CLASS, 0),
+    EFI_ACPI_6_3_GICC_STRUCTURE_INIT (13, 13, GET_MPIDR (0, 1, 2, 3), EFI_ACPI_6_3_GIC_ENABLED, T6040_PMU_IRQ, 0, 0, 0, 25, 0, T6040_P_EFFICIENCY_CLASS, 0),
+    EFI_ACPI_6_3_GICC_STRUCTURE_INIT (14, 14, GET_MPIDR (0, 1, 2, 4), EFI_ACPI_6_3_GIC_ENABLED, T6040_PMU_IRQ, 0, 0, 0, 25, 0, T6040_P_EFFICIENCY_CLASS, 0),
+    EFI_ACPI_6_3_GICC_STRUCTURE_INIT (15, 15, GET_MPIDR (0, 1, 2, 5), EFI_ACPI_6_3_GIC_ENABLED, T6040_PMU_IRQ, 0, 0, 0, 25, 0, T6040_P_EFFICIENCY_CLASS, 0),
+  },
+  EFI_ACPI_6_0_GIC_DISTRIBUTOR_INIT (0, FixedPcdGet64 (PcdGicDistributorBase), 0, 3),
+  MADT_GICR_INIT ()
+};
+
+VOID *CONST  ReferenceAcpiTable = &Madt;
