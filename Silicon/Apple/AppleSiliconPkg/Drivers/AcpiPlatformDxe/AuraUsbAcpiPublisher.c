@@ -142,8 +142,9 @@ typedef struct {
 } AURA_USB_BOARD_DESC;
 
 /* ATCPHY tunable table matching Aura src/kboot_atc.c atc_tunables_t8122[]. */
-STATIC CONST TUNABLE_SPEC  mAtcPhyLioaTunable = {
-  "tunable_ATCAXI2AF_LIOA_IOA", AURA_USBC_SEC_ATCPHY_LIOA, 0x00000U, 0x04000U, FALSE
+STATIC CONST TUNABLE_SPEC  mAtcPhyLioaTunables[] = {
+  { "tunable_ATCAXI2AF_LIOA_IOA", AURA_USBC_SEC_ATCPHY_LIOA, 0x00000U, 0x04000U, FALSE },
+  { "tunable_ATC0AXI2AF_LIOA",    AURA_USBC_SEC_ATCPHY_LIOA, 0x00000U, 0x04000U, FALSE },
 };
 
 STATIC CONST TUNABLE_SPEC  mAtcPhyTunables[] = {
@@ -1675,8 +1676,13 @@ BuildDynamicUsbBoardFromAdt (
       continue;
     }
 
-    if ((dt_node_reg (PhyNode, 3, &CoreBase, &CoreSz) != 0) ||
-        (dt_node_reg (PhyNode, 0, &Usb2PhyBase, &Usb2PhySz) != 0) ||
+    if (((dt_node_reg (PhyNode, 2, &CoreBase, &CoreSz) != 0) ||
+         ((CoreBase & 0xFFFFFULL) != 0ULL)) &&
+        (dt_node_reg (PhyNode, 3, &CoreBase, &CoreSz) != 0))
+    {
+      continue;
+    }
+    if ((dt_node_reg (PhyNode, 0, &Usb2PhyBase, &Usb2PhySz) != 0) ||
         (dt_node_reg (PhyNode, 1, &PhyReg1Base, &PhyReg1Sz) != 0))
     {
       continue;
@@ -1684,7 +1690,7 @@ BuildDynamicUsbBoardFromAdt (
 
     /* Locate axi2af aperture: last reg[] entry on atc-phy{p} whose base sits
      * below CoreBase and is 1 MiB aligned (covers both 0x1000000 and 0x8000 sizes). */
-    for (RegIdx = 31; RegIdx >= 4; RegIdx--) {
+    for (RegIdx = 63; RegIdx >= 4; RegIdx--) {
       UINT64  Rb = 0, Rs = 0;
       if ((dt_node_reg (PhyNode, (UINT32)RegIdx, &Rb, &Rs) == 0) &&
           (Rb < CoreBase) && ((Rb & 0xFFFFFULL) == 0ULL))
@@ -1733,7 +1739,9 @@ BuildDynamicUsbBoardFromAdt (
       DrdReg1Base = Axi2afBase + 0x02200000ULL;
     }
 
-    if (dt_node_prop (PhyNode, "tunable_ATCAXI2AF_LIOA_IOA", &LioaLen) != NULL) {
+    if ((dt_node_prop (PhyNode, "tunable_ATCAXI2AF_LIOA_IOA", &LioaLen) != NULL) ||
+        (dt_node_prop (PhyNode, "tunable_ATC0AXI2AF_LIOA", &LioaLen) != NULL))
+    {
       AnyLioa = TRUE;
     }
 
@@ -1810,7 +1818,9 @@ BuildDynamicUsbBoardFromAdt (
   OutBoard->MaxSections           = 128U;
   OutBoard->TypecOemTableId       = "ADTTYPC0";
   OutBoard->TypecHid              = "AURAUSBC";
-  OutBoard->TypecCid              = AnyLioa ? "AURA8158" : "AURA6038";
+  OutBoard->TypecCid              = (OutBoard->TypecIrqCount >= 2U)
+                                      ? "AURA6038"
+                                      : (AnyLioa ? "AURA8158" : "AURA6038");
   OutBoard->Axi2afAliasPort       = 0xFFU;
   OutBoard->HasLioaTunable        = AnyLioa;
   OutBoard->UseDynamicPortWindows = TRUE;
@@ -2096,6 +2106,13 @@ AuraInstallUsbTables (
   if ((Prop == NULL) || (Len != sizeof (BoardId))) { return EFI_NOT_FOUND; }
   CopyMem (&BoardId, Prop, sizeof (BoardId));
 
+  /* T6050 uses apple,t6050-combo-phy; AppleTypeC's T8142 ATCPHY_POWER_CTRL
+   * probe (+0x20000) faults at 0x2AB020000 until a T6050 PHY backend lands. */
+  if (ChipId == 0x6050U) {
+    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura USB-C/USB4 ACPI: deferring T6050 (chip=0x%x) until t6050-combo-phy backend is ready\n", ChipId));
+    return EFI_NOT_FOUND;
+  }
+
   /* Respect explicit USB-disabled policy before probing dynamic ADT boards. */
   Prop = dt_get_prop ("/chosen", "aura,windows-usb-disabled", &Len);
   if (Prop != NULL) {
@@ -2182,7 +2199,7 @@ AuraInstallUsbTables (
     Node = dt_get (NodeName);
     BuilderExtractFromNode (&TypecBuilder, Node, (UINT16)p, mAtcPhyTunables, ARRAY_SIZE (mAtcPhyTunables));
     if (Board->HasLioaTunable) {
-      BuilderExtractFromNode (&TypecBuilder, Node, (UINT16)p, &mAtcPhyLioaTunable, 1);
+      BuilderExtractFromNode (&TypecBuilder, Node, (UINT16)p, mAtcPhyLioaTunables, ARRAY_SIZE (mAtcPhyLioaTunables));
     }
     BuilderAppendTriple (
       &TypecBuilder, AURA_USBC_SEC_ATCPHY_LANE0_CIO, (UINT16)p,

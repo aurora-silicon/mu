@@ -3231,6 +3231,13 @@ ReportAnsPmgrDomains (
                     "APCIE_SYS_ST0",
                     &SystemStorageDomain,
                     &DomainAddress
+                    )) ||
+      !EFI_ERROR (AppleAnsPmgrSelectDomain (
+                    Tag,
+                    "APCIE_SYS_ST0_O",
+                    "APCIE_SYS_ST0_O",
+                    &SystemStorageDomain,
+                    &DomainAddress
                     )))
   {
     Domains[DomainCount].Name     = SystemStorageDomain;
@@ -3482,15 +3489,18 @@ DiscoverHardware (
            (PropertyContains (RootNode, "compatible", "j514") ||
             PropertyContains (RootNode, "compatible", "j516")));
 #endif
-#if defined (SILICON_PLATFORM) && (SILICON_PLATFORM == 8142)
+#if defined (SILICON_PLATFORM) && \
+    ((SILICON_PLATFORM == 8142) || (SILICON_PLATFORM == 6050))
   // The J813 ADT identifies /arm-io/ans only as iop,ascwrap-v6, and the
   // AppleDTLib path walker historically does not resolve "/" to the root
-  // node.  Never let a platform-sealed T8142 build silently select the T8103
-  // register map just because either runtime identity hint is unavailable.
+  // node.  Never let a platform-sealed T8142/T6050 build silently select the
+  // T8103 register map just because either runtime identity hint is unavailable.
   T8142 = TRUE;
 #else
   T8142 = PropertyContains (AnsNode, "compatible", "t8142") ||
-          ((RootNode != NULL) && PropertyContains (RootNode, "compatible", "j813"));
+          ((ArmIoNode != NULL) && PropertyContains (ArmIoNode, "compatible", "t6050")) ||
+          ((RootNode != NULL) && (PropertyContains (RootNode, "compatible", "j813") ||
+                                  PropertyContains (RootNode, "compatible", "j714")));
 #endif
 #if defined (SILICON_PLATFORM) && \
     ((SILICON_PLATFORM == 6040) || (SILICON_PLATFORM == 6041))

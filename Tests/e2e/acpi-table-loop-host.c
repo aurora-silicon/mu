@@ -616,6 +616,18 @@ AppleApplyPcieHandoffPolicy (IN OUT EFI_ACPI_COMMON_HEADER **Table)
   return EFI_SUCCESS;
 }
 
+static __attribute__((unused)) VOID
+AppleAcpiPatchCpuSsdtMask (
+  IN OUT EFI_ACPI_COMMON_HEADER  **Table,
+  IN OUT UINTN                   *TableSize,
+  IN     UINT64                  LiveCpuUidMask
+  )
+{
+  (void)Table;
+  (void)TableSize;
+  (void)LiveCpuUidMask;
+}
+
 /* The production policy rewrites the J813 DSDT through AmlLib and hands back a
  * new pool buffer, freeing the old one; failure leaves *Table untouched. */
 static EFI_STATUS
@@ -656,12 +668,16 @@ RunDeviceTableLoop (EFI_ACPI_TABLE_PROTOCOL *AcpiTable, EFI_FIRMWARE_VOLUME2_PRO
   BOOLEAN                 BoardFadtInstalled = FALSE;
   BOOLEAN                 Nv2Armed = FALSE;
   BOOLEAN                 StaticGpuTableInstalled = FALSE;
+  UINT64                  LiveCpuUidMask = 0ULL;
+  BOOLEAN                 HasLiveCpuMask = FALSE;
 
   (void)TableHandle;
   (void)Signature;
   (void)BoardFadtInstalled;
   (void)Nv2Armed;
   (void)StaticGpuTableInstalled;
+  (void)LiveCpuUidMask;
+  (void)HasLiveCpuMask;
 #include "loop.inc"
   return Status;
 }

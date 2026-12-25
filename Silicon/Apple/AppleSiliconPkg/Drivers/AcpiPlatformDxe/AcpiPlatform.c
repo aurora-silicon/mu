@@ -511,7 +511,8 @@ AppleAcpiPatchCpuSsdtMask (
   EFI_STATUS                   Status;
 
   if ((Header == NULL) ||
-      (Header->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')))
+      ((Header->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')) &&
+       (Header->Signature != SIGNATURE_32 ('D', 'S', 'D', 'T'))))
   {
     return;
   }
@@ -522,6 +523,12 @@ AppleAcpiPatchCpuSsdtMask (
   }
 
   Status = AmlFindNode (Root, "\\_SB.DIE0.CMAS", &MaskNode);
+  if (EFI_ERROR (Status) || (MaskNode == NULL)) {
+    Status = AmlFindNode (Root, "\\_SB.SOC_.CMAS", &MaskNode);
+  }
+  if (EFI_ERROR (Status) || (MaskNode == NULL)) {
+    Status = AmlFindNode (Root, "\\_SB.SOC.CMAS", &MaskNode);
+  }
   if (EFI_ERROR (Status) || (MaskNode == NULL)) {
     goto Done;
   }
@@ -1318,6 +1325,16 @@ AcpiPlatformEntryPoint (
   // Read tables from the storage file.
   //
   Nv2Armed = AuroraNv2IsArmed ();
+  UINT64   LiveCpuUidMask = 0ULL;
+  BOOLEAN  HasLiveCpuMask = FALSE;
+  {
+    EFI_FIRMWARE_VOLUME2_PROTOCOL  *SocFwVol = NULL;
+    if (!EFI_ERROR (LocateFvInstanceWithTables ((EFI_GUID *)PcdGetPtr (PcdSocAcpiTableStorageFile), &SocFwVol)) &&
+        (SocFwVol != NULL))
+    {
+      HasLiveCpuMask = AppleAcpiBuildLiveCpuUidMask (SocFwVol, &LiveCpuUidMask);
+    }
+  }
   while (Status == EFI_SUCCESS) {
     Status = FwVol->ReadSection (
                       FwVol,
@@ -1393,6 +1410,14 @@ AcpiPlatformEntryPoint (
         return EFI_ABORTED;
       }
       TableSize = ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Length;
+      if (HasLiveCpuMask &&
+          ((((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
+            SIGNATURE_32 ('S', 'S', 'D', 'T')) ||
+           (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
+            SIGNATURE_32 ('D', 'S', 'D', 'T'))))
+      {
+        AppleAcpiPatchCpuSsdtMask (&CurrentTable, &TableSize, LiveCpuUidMask);
+      }
       AppleApplyS0ixPolicy ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable);
 
       //
@@ -1458,8 +1483,6 @@ AcpiPlatformEntryPoint (
   //
   Nv2Armed = AuroraNv2IsArmed ();
   {
-    UINT64   LiveCpuUidMask = 0ULL;
-    BOOLEAN  HasLiveCpuMask = AppleAcpiBuildLiveCpuUidMask (FwVol2, &LiveCpuUidMask);
 
   while (Status == EFI_SUCCESS) {
     Status = FwVol2->ReadSection (
@@ -1511,8 +1534,10 @@ AcpiPlatformEntryPoint (
           AppleAcpiStripMadtGicMsiFrames ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, &TableSize);
         }
       } else if (HasLiveCpuMask &&
-                 (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
-                  SIGNATURE_32 ('S', 'S', 'D', 'T')))
+                 ((((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
+                   SIGNATURE_32 ('S', 'S', 'D', 'T')) ||
+                  (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
+                   SIGNATURE_32 ('D', 'S', 'D', 'T'))))
       {
         AppleAcpiPatchCpuSsdtMask (&CurrentTable, &TableSize, LiveCpuUidMask);
       } else if (HasLiveCpuMask &&

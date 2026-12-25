@@ -513,7 +513,8 @@
       "platforms": [
         "MacBookAir15M5.fdf",
         "MacBookAir2026.fdf",
-        "MacBookPro14M3Pro.fdf"
+        "MacBookPro14M3Pro.fdf",
+        "MacBookPro14M5Pro.fdf"
       ],
       "modules": [
         "INF AppleSiliconPkg/Override/Generated/MdeModulePkg/Core/Dxe/DxeMain.inf",
