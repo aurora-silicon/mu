@@ -609,6 +609,13 @@ IsStaticGpuSsdt (IN CONST EFI_ACPI_DESCRIPTION_HEADER *Table)
   return FALSE;
 }
 
+static __attribute__((unused)) BOOLEAN
+IsStaticMesaSsdt (IN CONST EFI_ACPI_DESCRIPTION_HEADER *Table)
+{
+  (void)Table;
+  return FALSE;
+}
+
 static __attribute__((unused)) EFI_STATUS
 AppleApplyPcieHandoffPolicy (IN OUT EFI_ACPI_COMMON_HEADER **Table)
 {
@@ -668,6 +675,7 @@ RunDeviceTableLoop (EFI_ACPI_TABLE_PROTOCOL *AcpiTable, EFI_FIRMWARE_VOLUME2_PRO
   BOOLEAN                 BoardFadtInstalled = FALSE;
   BOOLEAN                 Nv2Armed = FALSE;
   BOOLEAN                 StaticGpuTableInstalled = FALSE;
+  BOOLEAN                 StaticMesaTableInstalled = FALSE;
   UINT64                  LiveCpuUidMask = 0ULL;
   BOOLEAN                 HasLiveCpuMask = FALSE;
 
@@ -676,6 +684,7 @@ RunDeviceTableLoop (EFI_ACPI_TABLE_PROTOCOL *AcpiTable, EFI_FIRMWARE_VOLUME2_PRO
   (void)BoardFadtInstalled;
   (void)Nv2Armed;
   (void)StaticGpuTableInstalled;
+  (void)StaticMesaTableInstalled;
   (void)LiveCpuUidMask;
   (void)HasLiveCpuMask;
 #include "loop.inc"
