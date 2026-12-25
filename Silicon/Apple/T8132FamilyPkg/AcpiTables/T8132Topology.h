@@ -52,12 +52,12 @@
 #define T8132_AIC3_EVENT_BASE            0x0000000381040000ULL
 #define T8132_AIC3_EVENT_SIZE            0x0000000000004000ULL
 
-#define T8132_AIC3_NR_IRQ                1792U
+#define T8132_AIC3_NR_IRQ                2048U
 #define T8132_AIC3_MAX_IRQ               4096U
 #define T8132_AIC3_NR_DIE                1U
 #define T8132_AIC3_MAX_DIE               2U
-#define T8132_AIC3_M1N1_SWIRQ_BASE       1744U
-#define T8132_AIC3_M1N1_SWIRQ_LIMIT      1792U
+#define T8132_AIC3_M1N1_SWIRQ_BASE       2000U
+#define T8132_AIC3_M1N1_SWIRQ_LIMIT      2048U
 
 // Canonical AIC3 ALI2 aliases (32 entries, matching CSRT.aslc & Aura).
 #define T8132_GSIV_MTP                   981U
