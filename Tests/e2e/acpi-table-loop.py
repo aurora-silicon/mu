@@ -66,8 +66,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 SOURCE = pathlib.Path('Silicon/Apple/AppleSiliconPkg/Drivers/AcpiPlatformDxe/AcpiPlatform.c')
 DXE = SOURCE.parent
 UNITS = {'g17': 'AuraG17GpuDevice.c', 'disp': 'AuraJ813DisplayDevice.c',
-         'unified': 'AuraJ813UnifiedDisplay.c', 'j516c': 'AuraJ516cGpuDevice.c',
-         'j313': 'AuraJ313GpuDevice.c', 'lps0': 'AuraLps0Publisher.c'}
+         'unified': 'AuraJ813UnifiedDisplay.c', 'generic_gpu': 'AuraGenericGpuDevice.c',
+         'lps0': 'AuraLps0Publisher.c'}
 ASL = pathlib.Path('Platform/J813BoardPkg/AcpiTables')
 HOST = pathlib.Path('Tests/e2e/acpi-table-loop-host.c')
 HOST_H = pathlib.Path('Tests/e2e/acpi-table-loop-host.h')
@@ -262,6 +262,8 @@ def extract(source):
     assert 'AppleG17GpuTableAdmitted' in loop and 'AppleJ813DisplayTableAdmitted' in loop
     helpers = []
     names = ['AppleCpuFreqTableAdmitted', 'AppleMtpTableAdmitted', 'AppleAcpiPlatformChecksum']
+    if '\nIsStaticGpuSsdt (\n' in source:
+        names.append('IsStaticGpuSsdt')
     if '\nAppleApplyS0ixPolicy (\n' in source:
         # Every install loop must set the flag before it checksums the table.
         call = 'AppleApplyS0ixPolicy ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable);'
@@ -314,7 +316,11 @@ def build(out, label, sources, loop_override=None):
             path.write_text('#include "acpi-table-loop-host.h"\n' + flatten(sources[name], sources))
             units.append(str(path))
     binary = out / label / 'loop'
-    extra_defs = ['-DHOST_HAS_LPS0_PUBLISHER=1'] if 'AuraLps0Publisher.c' in sources else []
+    extra_defs = []
+    if 'AuraLps0Publisher.c' in sources:
+        extra_defs.append('-DHOST_HAS_LPS0_PUBLISHER=1')
+    if '\nIsStaticGpuSsdt (\n' in sources['AcpiPlatform.c']:
+        extra_defs.append('-DHOST_HAS_IS_STATIC_GPU_SSDT=1')
     command = ['clang', '-std=c17', '-D_GNU_SOURCE', '-O1', '-g', '-Wall', '-Wextra', '-Werror',
                '-Wno-unused-parameter', '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
                '-I', str(inc)] + extra_defs + [str(ROOT / HOST)] + units + ['-o', str(binary)]
@@ -366,7 +372,7 @@ def verify_lps0_aml(out, label, name, aml_bytes):
     return problems
 
 
-def run_case(binary, out, label, name, rows, unified_aware, has_lps0=False):
+def run_case(binary, out, label, name, rows, unified_aware, has_lps0=False, has_static_gpu_seen=False):
     cpuf_last, flags, expected, log_kind, modes = CASES[name]
     if name in FADT_PRESET:
         rows = preset_fadt_rows(rows)
@@ -451,6 +457,12 @@ def run_case(binary, out, label, name, rows, unified_aware, has_lps0=False):
         if any('Missing DeviceTree prop: aura,windows-s0ix' in t or
                'Missing DeviceTree prop: aura,windows-psci' in t for _, t in got['log']):
             problems.append('an absent S0ix marker printed a Missing DeviceTree warning')
+    if has_static_gpu_seen and name != 'usb-fail':
+        want_installed = any(lab in ('GPU', 'GPUF', 'GPUP') for lab in expected)
+        if not got.get('static_gpu_seen'):
+            problems.append('StaticGpuTableSeen was FALSE despite static GPU SSDTs in storage (fail-closed bypass)')
+        if got.get('static_gpu_installed') != want_installed:
+            problems.append(f'StaticGpuTableInstalled {got.get("static_gpu_installed")} != {want_installed}')
     if unified_aware:
         log = got['log']
         unified_warn = [t for lvl, t in log if lvl & 0x2 and 'unified' in t]
@@ -506,6 +518,8 @@ def main():
     assert 'AuraLps0Publisher.c' in current, 'AuraLps0Publisher.c missing from working tree'
     assert 'AuraInstallLps0Table (AcpiTable)' in current['AcpiPlatform.c'], (
         'AcpiPlatformEntryPoint must call AuraInstallLps0Table (AcpiTable)')
+    assert 'if (!StaticGpuTableSeen && !StaticGpuTableInstalled)' in current['AcpiPlatform.c'], (
+        'AcpiPlatformEntryPoint must guard AuraInstallGenericGpuTable with !StaticGpuTableSeen && !StaticGpuTableInstalled')
     plans = [('current', current, None, rows, list(CASES), True),
              ('quiet-7ad68eb', revision_sources(QUIET), None, quiet_rows, KEY_OFF, False),
              ('baseline-45087b59', revision_sources(BASELINE), None, quiet_rows, list(CASES)[:11], False)]
@@ -516,9 +530,11 @@ def main():
     for label, sources, override, table_rows, case_names, aware in plans:
         binary, command, loop_sha, units = build(out, label, sources, override)
         has_lps0 = 'AuraLps0Publisher.c' in sources
+        has_static_gpu_seen = 'StaticGpuTableSeen' in sources['AcpiPlatform.c']
         results = []
         for name in case_names:
-            record, hexes = run_case(binary, out, label, name, table_rows, aware, has_lps0=has_lps0)
+            record, hexes = run_case(binary, out, label, name, table_rows, aware,
+                                     has_lps0=has_lps0, has_static_gpu_seen=has_static_gpu_seen)
             results.append(record)
             installs[(label, name)] = hexes
         summary['runs'][label] = {'loop_sha256': loop_sha, 'units': [pathlib.Path(u).name for u in units],

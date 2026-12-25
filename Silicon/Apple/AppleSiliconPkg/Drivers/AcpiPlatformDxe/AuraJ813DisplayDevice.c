@@ -16,28 +16,9 @@
 #include <Library/DebugLib.h>
 #include <Library/PcdLib.h>
 
+#include "AuraAcpiPatchHelpers.h"
 #include "AuraJ813DisplayDevice.h"
 #include "AuraJ813UnifiedDisplay.h"
-
-STATIC
-BOOLEAN
-ReadU32 (
-  IN  CONST CHAR8  *Node,
-  IN  CONST CHAR8  *Name,
-  OUT UINT32       *Value
-  )
-{
-  CONST VOID  *Property;
-  UINTN      Length;
-
-  Property = dt_get_prop (Node, Name, &Length);
-  if ((Property == NULL) || (Length != sizeof (*Value))) {
-    return FALSE;
-  }
-
-  CopyMem (Value, Property, sizeof (*Value));
-  return TRUE;
-}
 
 STATIC
 BOOLEAN
@@ -76,7 +57,7 @@ AppleJ813DisplayTableAdmitted (
   }
 
   Value = 0;
-  if (!ReadU32 ("/chosen", "chip-id", &Value) || (Value != 0x8142)) {
+  if (!AuraDtReadU32 ("/chosen", "chip-id", &Value) || (Value != 0x8142)) {
     DEBUG ((DEBUG_ERROR, "Aura J813 display: not T8142 (chip-id 0x%x); AURA8180 withheld\n", Value));
     return FALSE;
   }

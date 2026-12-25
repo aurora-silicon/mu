@@ -43,11 +43,13 @@ typedef struct { UINT32 a; UINT16 b, c; UINT8 d[8]; } EFI_GUID;
 #define EFI_SUCCESS                0
 #define EFI_WARN_BUFFER_TOO_SMALL  4
 #define EFI_INVALID_PARAMETER      ENCODE_ERROR (2)
+#define EFI_UNSUPPORTED            ENCODE_ERROR (3)
 #define EFI_OUT_OF_RESOURCES       ENCODE_ERROR (9)
 #define EFI_NOT_FOUND              ENCODE_ERROR (14)
 #define EFI_ABORTED                ENCODE_ERROR (21)
 #define EFI_COMPROMISED_DATA       ENCODE_ERROR (33)
 #define EFI_ERROR(s)               ((INTN)(s) < 0)
+#define MAX_UINT64                 UINT64_MAX
 #define EFI_SECTION_RAW            0x19
 #define SIGNATURE_32(a, b, c, d)   ((UINT32)(a) | ((UINT32)(b) << 8) | ((UINT32)(c) << 16) | ((UINT32)(d) << 24))
 #define EFI_ACPI_1_0_FIXED_ACPI_DESCRIPTION_TABLE_SIGNATURE       SIGNATURE_32 ('F', 'A', 'C', 'P')
@@ -56,6 +58,7 @@ typedef struct { UINT32 a; UINT16 b, c; UINT8 d[8]; } EFI_GUID;
 #define ARRAY_SIZE(a)              (sizeof (a) / sizeof ((a)[0]))
 #define CompareMem(a, b, n)        memcmp ((a), (b), (n))
 #define CopyMem(d, s, n)           memcpy ((d), (s), (n))
+#define ZeroMem(d, n)              memset ((d), 0, (n))
 
 #define DEBUG_INIT     0x00000001
 #define DEBUG_WARN     0x00000002
@@ -76,6 +79,7 @@ extern BOOLEAN  HostPcd_PcdAppleN1BusHandoff;
 extern BOOLEAN  HostPcd_PcdAppleJ813GpuLocalPool;
 extern BOOLEAN  HostPcd_PcdAppleJ516cUnifiedDisplay;
 extern BOOLEAN  HostPcd_PcdAppleJ313UnifiedDisplay;
+extern BOOLEAN  HostPcd_PcdAppleJ804UnifiedDisplay;
 extern BOOLEAN  HostPcd_PcdAppleUsbDisabledAcpiPolicy;
 extern BOOLEAN  HostPcd_PcdAppleCpuFreqAcpiPolicy;
 extern BOOLEAN  HostPcd_PcdAppleMtpAcpiPolicy;
@@ -105,7 +109,9 @@ VOID  *GetNextGuidHob (CONST EFI_GUID *Guid, CONST VOID *HobStart);
 typedef struct HOST_DT_NODE dt_node_t;
 dt_node_t  *dt_get (const char *Name);
 void       *dt_prop (dt_node_t *Node, const char *Key, size_t *Length);
+void       *dt_node_prop (dt_node_t *Node, const char *Key, size_t *Length);
 void       *dt_get_prop (const char *Device, const char *Prop, size_t *Size);
+int        dt_node_reg (dt_node_t *Node, int Index, UINT64 *Base, UINT64 *Size);
 
 /* MemoryAllocationLib / BaseLib / PrintLib / DXE services used by helpers. */
 VOID   *AllocatePool (UINTN AllocationSize);
@@ -167,14 +173,39 @@ struct EFI_ACPI_TABLE_PROTOCOL {
   EFI_STATUS (EFIAPI *InstallAcpiTable)(EFI_ACPI_TABLE_PROTOCOL *, VOID *, UINTN, UINTN *);
 };
 
+/* Minimal AmlLib declarations so AuraGenericGpuDevice.c compiles verbatim. */
+typedef VOID  *AML_ROOT_NODE_HANDLE;
+typedef VOID  *AML_OBJECT_NODE_HANDLE;
+typedef enum {
+  AmlMemoryNonCacheable,
+  AmlMemoryCacheable
+} AML_MEMORY_ATTRIBUTES_MEM;
+typedef enum {
+  AmlAddressRangeMemory
+} AML_MEMORY_ATTRIBUTES_MTP;
+EFI_STATUS AmlCodeGenDefinitionBlock (CONST CHAR8 *, CONST CHAR8 *, CONST CHAR8 *, UINT32, AML_ROOT_NODE_HANDLE *);
+EFI_STATUS AmlCodeGenScope (CONST CHAR8 *, AML_ROOT_NODE_HANDLE, AML_OBJECT_NODE_HANDLE *);
+EFI_STATUS AmlCodeGenDevice (CONST CHAR8 *, AML_OBJECT_NODE_HANDLE, AML_OBJECT_NODE_HANDLE *);
+EFI_STATUS AmlCodeGenNameString (CONST CHAR8 *, CONST CHAR8 *, AML_OBJECT_NODE_HANDLE, AML_OBJECT_NODE_HANDLE *);
+EFI_STATUS AmlCodeGenNameInteger (CONST CHAR8 *, UINT64, AML_OBJECT_NODE_HANDLE, AML_OBJECT_NODE_HANDLE *);
+EFI_STATUS AmlCodeGenNameResourceTemplate (CONST CHAR8 *, AML_OBJECT_NODE_HANDLE, AML_OBJECT_NODE_HANDLE *);
+EFI_STATUS AmlCodeGenRdQWordMemory (BOOLEAN, BOOLEAN, BOOLEAN, BOOLEAN, AML_MEMORY_ATTRIBUTES_MEM, BOOLEAN, UINT64, UINT64, UINT64, UINT64, UINT64, UINT8, CONST CHAR8 *, AML_MEMORY_ATTRIBUTES_MTP, BOOLEAN, AML_OBJECT_NODE_HANDLE, AML_OBJECT_NODE_HANDLE *);
+EFI_STATUS AmlCodeGenRdInterrupt (BOOLEAN, BOOLEAN, BOOLEAN, BOOLEAN, UINT32 *, UINT8, AML_OBJECT_NODE_HANDLE, AML_OBJECT_NODE_HANDLE *);
+EFI_STATUS AmlCodeGenNamePackage (CONST CHAR8 *, AML_OBJECT_NODE_HANDLE, AML_OBJECT_NODE_HANDLE *);
+EFI_STATUS AmlAddDeviceDataDescriptorPackage (CONST EFI_GUID *, AML_OBJECT_NODE_HANDLE, AML_OBJECT_NODE_HANDLE *);
+EFI_STATUS AmlAddNameIntegerPackage (CONST CHAR8 *, UINT64, AML_OBJECT_NODE_HANDLE);
+EFI_STATUS AmlSerializeDefinitionBlock (AML_ROOT_NODE_HANDLE, EFI_ACPI_DESCRIPTION_HEADER **);
+EFI_STATUS AmlDeleteTree (AML_ROOT_NODE_HANDLE);
+
 /* The admission and dynamic-publisher helpers outside AcpiPlatform.c, compiled
- * from the revision under test.  AppleJ813UnifiedDisplaySelected and
- * AuraInstallLps0Table exist only in revisions that carry them. */
+ * from the revision under test.  AppleJ813UnifiedDisplaySelected,
+ * AuraBoardGpuTableAdmitted, and AuraInstallLps0Table exist only in revisions
+ * that carry them. */
 BOOLEAN AppleG17GpuTableAdmitted (IN OUT EFI_ACPI_DESCRIPTION_HEADER *Table, IN UINTN Size);
 BOOLEAN AppleJ813DisplayTableAdmitted (IN CONST EFI_ACPI_DESCRIPTION_HEADER *Table, IN UINTN Size);
 BOOLEAN AppleJ813UnifiedDisplaySelected (VOID);
-BOOLEAN AppleJ516cGpuTableAdmitted (IN OUT EFI_ACPI_DESCRIPTION_HEADER *Table, IN UINTN Size);
-BOOLEAN AppleJ313GpuTableAdmitted (IN OUT EFI_ACPI_DESCRIPTION_HEADER *Table, IN UINTN Size);
+BOOLEAN AuraBoardGpuTableAdmitted (IN OUT EFI_ACPI_DESCRIPTION_HEADER *Table, IN UINTN Size);
+EFI_STATUS AuraInstallGenericGpuTable (IN EFI_ACPI_TABLE_PROTOCOL *AcpiTable);
 EFI_STATUS AuraInstallLps0Table (IN EFI_ACPI_TABLE_PROTOCOL *AcpiTable);
 
 #endif

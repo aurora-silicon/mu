@@ -1,11 +1,14 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * Generic live-ADT unified Apple Silicon GPU + Display ACPI publisher.
- *
- * Synthesizes \_SB.GPU0 (_HID "AURAAGX0", SoC-specific _CID) directly from the
- * live iBoot ADT (/chosen/chip-id, /chosen/board-id, /arm-io/sgx,
- * /arm-io/gfx-asc, optional /arm-io/gfx1-asc, /arm-io/disp0, /arm-io/dcp,
- * /arm-io/dart-disp0, /arm-io/dart-dcp).
+ * Unified Apple Silicon GPU + Display ACPI admission and live-ADT publisher:
+ *   1. AuraBoardGpuTableAdmitted(): table-driven static board GPU SSDT
+ *      admission and carveout patching for J313 ("AURA810F"),
+ *      J516c/J514s ("AURA603F"), and J804/J873 ("AURA815F"/"AURA815G").
+ *   2. AuraInstallGenericGpuTable(): synthesizes \_SB.GPU0 (_HID "AURAAGX0",
+ *      SoC-specific _CID) directly from the live iBoot ADT (/chosen/chip-id,
+ *      /chosen/board-id, /arm-io/sgx, /arm-io/gfx-asc, optional
+ *      /arm-io/gfx1-asc, /arm-io/disp0, /arm-io/dcp, /arm-io/dart-disp0,
+ *      /arm-io/dart-dcp).
  *
  * Produces the exact 16-entry QWordMemory _CRS shape validated by Glass
  * agxw_multi_unified_resources():
@@ -20,6 +23,7 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/MemoryAllocationLib.h>
+#include <Library/PcdLib.h>
 #include <Library/PrintLib.h>
 
 #include "AuraAcpiPatchHelpers.h"
@@ -29,6 +33,122 @@
 #define AURA_GEN_GPU_CARVEOUT_MAX_LO  0x1000000ULL /* 16 MiB (handoff/ttbat/pt/l2) */
 #define AURA_GEN_GPU_CARVEOUT_MAX_FW  0x2000000ULL /* 32 MiB (fw text/data/ro) */
 #define AURA_GEN_GPU_MMIO_CAP         0x2000000ULL /* 32 MiB sgx cap (< 64 MiB KMD limit) */
+
+#define AURA_STATIC_GPU_MAX_REGIONS   7U
+#define AURA_STATIC_GPU_MAX_CHIPS     3U
+
+#define AURA_BOARD_GPU_FLAG_REQUIRE_BOARD_ID  (1U << 0)
+#define AURA_BOARD_GPU_FLAG_REQUIRE_IOP_NUB   (1U << 1)
+#define AURA_BOARD_GPU_FLAG_DUAL_ASC          (1U << 2)
+#define AURA_BOARD_GPU_FLAG_SEGMENT_TEXT      (1U << 3)
+#define AURA_BOARD_GPU_FLAG_STRICT_SEGMENTS   (1U << 4)
+
+typedef enum {
+  AuraBoardGpuPcdJ313,
+  AuraBoardGpuPcdJ516c,
+  AuraBoardGpuPcdJ804
+} AURA_BOARD_GPU_PCD_ID;
+
+typedef struct {
+  CONST CHAR8            *Name;
+  CONST CHAR8            *UnifiedOemId;
+  CONST CHAR8            *RenderOemId;
+  CONST CHAR8            *UnifiedHid;
+  CONST CHAR8            *RenderHid;
+  AURA_BOARD_GPU_PCD_ID  PcdId;
+  UINT32                 ChipIds[AURA_STATIC_GPU_MAX_CHIPS];
+  UINTN                  ChipCount;
+  UINT32                 Flags;
+  UINT64                 DramBase;
+  UINT64                 PhysLimit;
+  UINT64                 PlaceholderBase;
+  UINTN                  RegionCount;
+  CONST CHAR8            *RegionNames[AURA_STATIC_GPU_MAX_REGIONS];
+  UINT64                 MinLength[AURA_STATIC_GPU_MAX_REGIONS];
+  UINT64                 MaxLength[AURA_STATIC_GPU_MAX_REGIONS];
+} AURA_STATIC_GPU_BOARD;
+
+STATIC CONST AURA_STATIC_GPU_BOARD  mStaticGpuBoards[] = {
+  {
+    /* J313 (T8103 / MacBookAir10,1): G13G 27.2 unified GPU+Display */
+    "J313",
+    "AURA810F",
+    NULL,
+    "AURA8101",
+    NULL,
+    AuraBoardGpuPcdJ313,
+    { 0x8103U, 0U, 0U },
+    1U,
+    AURA_BOARD_GPU_FLAG_REQUIRE_BOARD_ID |
+    AURA_BOARD_GPU_FLAG_REQUIRE_IOP_NUB |
+    AURA_BOARD_GPU_FLAG_SEGMENT_TEXT |
+    AURA_BOARD_GPU_FLAG_STRICT_SEGMENTS,
+    0x800000000ULL,
+    (1ULL << 40),
+    0xA810000000000000ULL,
+    7U,
+    {
+      "gfx-handoff", "gpu-region", "gfx-shared-region",
+      "gfx-shared-l2-region", NULL, "gfx-data", "gfx-data-shared-ro"
+    },
+    { 0x648ULL, 0x400ULL, 0x40000ULL, AURA_GPU_PAGE_SIZE, 0x50000ULL, 0x9C000ULL, 0x8000ULL },
+    {
+      AURA_GPU_UNIFIED_MAXIMUM, AURA_GPU_UNIFIED_MAXIMUM, AURA_GPU_UNIFIED_MAXIMUM,
+      AURA_GPU_UNIFIED_MAXIMUM, 0x50000ULL, 0x9C000ULL, 0x8000ULL
+    }
+  },
+  {
+    /* J516c / J514s (T6030 / T6031 / T6034): G15S/G15C unified GPU+Display */
+    "G15",
+    "AURA603F",
+    NULL,
+    "AURA603F",
+    NULL,
+    AuraBoardGpuPcdJ516c,
+    { 0x6030U, 0x6031U, 0x6034U },
+    3U,
+    AURA_BOARD_GPU_FLAG_REQUIRE_BOARD_ID |
+    AURA_BOARD_GPU_FLAG_SEGMENT_TEXT,
+    AURA_GPU_DRAM_BASE,
+    AURA_GPU_PHYS_LIMIT,
+    0xA603000000000000ULL,
+    7U,
+    {
+      "gfx-handoff", "gpu-region", "gfx-shared-region",
+      "gfx-shared-l2-region", NULL, "gfx-data", "gfx-data-shared-ro"
+    },
+    { 0x648ULL, 0x400ULL, 0x40000ULL, AURA_GPU_PAGE_SIZE, 0x60000ULL, 0x12C000ULL, 0x8000ULL },
+    {
+      AURA_GPU_UNIFIED_MAXIMUM, AURA_GPU_UNIFIED_MAXIMUM, AURA_GPU_UNIFIED_MAXIMUM,
+      AURA_GPU_UNIFIED_MAXIMUM, 0x60000ULL, 0x12C000ULL, 0x8000ULL
+    }
+  },
+  {
+    /* J804 / J873 (T8152 / Apple M6, G18G): mutually exclusive unified / render-only */
+    "J804",
+    "AURA815F",
+    "AURA815G",
+    "AURA8151",
+    "AURA8152",
+    AuraBoardGpuPcdJ804,
+    { 0x8152U, 0U, 0U },
+    1U,
+    AURA_BOARD_GPU_FLAG_DUAL_ASC,
+    AURA_GPU_DRAM_BASE,
+    AURA_GPU_PHYS_LIMIT,
+    0xA815000000000000ULL,
+    6U,
+    {
+      "gfx-handoff", "gpu-region", "gfx-shared-region",
+      "gfx-shared-l2-region", "gfx-data", "gfx1-data", NULL
+    },
+    { 0x648ULL, 0x400ULL, 0x44000ULL, AURA_GPU_PAGE_SIZE, 0x4000ULL, 0x4000ULL, 0ULL },
+    {
+      AURA_GPU_UNIFIED_MAXIMUM, AURA_GPU_UNIFIED_MAXIMUM, AURA_GPU_UNIFIED_MAXIMUM,
+      AURA_GPU_UNIFIED_MAXIMUM, 0x400000ULL, 0x400000ULL, 0ULL
+    }
+  }
+};
 
 STATIC CONST EFI_GUID  mGenericGpuDsdGuid = {
   0xdaffd814, 0x6eba, 0x4d8c,
@@ -107,24 +227,309 @@ SelectGenericGpuSocInfo (
   }
 }
 
+/*
+ * Apple ASC v4/v6 mailbox nodes (gfx-asc, gfx1-asc, dcp) list their four
+ * interrupt lines in ADT as [send-not-empty, send-empty, recv-not-empty,
+ * recv-empty] (optionally followed by an exclave/secondary mailbox quartet on
+ * T6041/T6050 dcp). Select index 2 (recv-not-empty) for mailbox nodes, or
+ * index 0 only for single-IRQ post-office/legacy nodes. Unaliased lines
+ * >= 1020 (above Windows' GSIV arbiter ceiling) and non-standard counts (such
+ * as 2- or 3-IRQ nodes) are omitted so the driver falls back to polling.
+ */
 STATIC
 BOOLEAN
-ReadValidIrq0 (
+ReadValidAscRecvIrq (
   IN  dt_node_t  *Node,
   OUT UINT32     *IrqOut
   )
 {
-  CONST UINT32  *Irqs;
-  UINTN         Len = 0;
+  CONST UINT8  *Raw;
+  UINTN        Len = 0;
+  UINTN        Index;
+  UINT32       Irq = 0;
 
   if ((Node == NULL) || (IrqOut == NULL)) {
     return FALSE;
   }
-  Irqs = (CONST UINT32 *)dt_node_prop (Node, "interrupts", &Len);
-  if ((Irqs == NULL) || (Len < sizeof (UINT32)) || (Irqs[0] == 0U) || (Irqs[0] >= 1020U)) {
+
+  Raw = (CONST UINT8 *)dt_node_prop (Node, "interrupts", &Len);
+  if ((Raw == NULL) || ((Len % sizeof (UINT32)) != 0U)) {
     return FALSE;
   }
-  *IrqOut = Irqs[0];
+
+  if (Len >= 4U * sizeof (UINT32)) {
+    Index = 2U; /* recv-not-empty */
+  } else if (Len == sizeof (UINT32)) {
+    Index = 0U; /* single-IRQ post-office / legacy node */
+  } else {
+    return FALSE;
+  }
+
+  CopyMem (&Irq, Raw + Index * sizeof (UINT32), sizeof (Irq));
+  if ((Irq == 0U) || (Irq >= 1020U)) {
+    return FALSE;
+  }
+
+  *IrqOut = Irq;
+  return TRUE;
+}
+
+STATIC
+BOOLEAN
+BoardGpuPcdEnabled (
+  IN AURA_BOARD_GPU_PCD_ID  PcdId
+  )
+{
+  switch (PcdId) {
+    case AuraBoardGpuPcdJ313:  return FixedPcdGetBool (PcdAppleJ313UnifiedDisplay);
+    case AuraBoardGpuPcdJ516c: return FixedPcdGetBool (PcdAppleJ516cUnifiedDisplay);
+    case AuraBoardGpuPcdJ804:  return FixedPcdGetBool (PcdAppleJ804UnifiedDisplay);
+    default:                   return FALSE;
+  }
+}
+
+STATIC
+BOOLEAN
+HasGpuFirmwareReceipt (
+  VOID
+  )
+{
+  dt_node_t   *Chosen;
+  CONST VOID  *Property;
+  UINTN       Length;
+
+  Chosen   = dt_get ("/chosen");
+  Length   = 0;
+  Property = (Chosen != NULL) ?
+             dt_prop (Chosen, AURA_GPU_FW_MARKER, &Length) : NULL;
+  return (BOOLEAN)((Property != NULL) && (Length >= 16U));
+}
+
+BOOLEAN
+AuraBoardGpuTableAdmitted (
+  IN OUT EFI_ACPI_DESCRIPTION_HEADER  *Table,
+  IN     UINTN                        Size
+  )
+{
+  CONST AURA_STATIC_GPU_BOARD  *Board          = NULL;
+  BOOLEAN                      IsUnifiedTable  = FALSE;
+  BOOLEAN                      IsRenderTable   = FALSE;
+  BOOLEAN                      UnifiedSelected;
+  BOOLEAN                      ChipMatched     = FALSE;
+  CONST CHAR8                  *Hid;
+  UINT32                       Chip            = 0;
+  UINT32                       BoardId         = 0;
+  dt_node_t                    *SgxNode;
+  AURA_GEN_ADT_SEG_RANGE       Seg[3];
+  UINT64                       Base[AURA_STATIC_GPU_MAX_REGIONS];
+  UINT64                       Length[AURA_STATIC_GPU_MAX_REGIONS];
+  CHAR8                        PropName[40];
+  UINTN                        Index;
+  UINTN                        FailedIndex     = 0;
+
+  if ((Table == NULL) || (Size < sizeof (*Table)) || (Table->Length > Size)) {
+    return TRUE;
+  }
+
+  if (Table->Signature != EFI_ACPI_6_3_SECONDARY_SYSTEM_DESCRIPTION_TABLE_SIGNATURE) {
+    return TRUE;
+  }
+
+  for (Index = 0; Index < ARRAY_SIZE (mStaticGpuBoards); Index++) {
+    if (CompareMem (&Table->OemTableId, mStaticGpuBoards[Index].UnifiedOemId, 8) == 0) {
+      Board          = &mStaticGpuBoards[Index];
+      IsUnifiedTable = TRUE;
+      break;
+    }
+
+    if ((mStaticGpuBoards[Index].RenderOemId != NULL) &&
+        (CompareMem (&Table->OemTableId, mStaticGpuBoards[Index].RenderOemId, 8) == 0))
+    {
+      Board         = &mStaticGpuBoards[Index];
+      IsRenderTable = TRUE;
+      break;
+    }
+  }
+
+  if (Board == NULL) {
+    return TRUE;
+  }
+
+  Hid = IsUnifiedTable ? Board->UnifiedHid : Board->RenderHid;
+
+  if (!BoardGpuPcdEnabled (Board->PcdId)) {
+    DEBUG ((DEBUG_INFO, "Aura %a GPU: board PCD disabled; withholding %a\n", Board->Name, Hid));
+    return FALSE;
+  }
+
+  UnifiedSelected = AuraDtReadUnifiedMarker () &&
+                    (dt_get ("/arm-io/dcp") != NULL) &&
+                    (dt_get ("/arm-io/disp0") != NULL);
+
+  if (IsUnifiedTable && !UnifiedSelected) {
+    DEBUG ((DEBUG_INFO, "Aura %a GPU: unified marker or dcp/disp0 absent; withholding %a\n", Board->Name, Hid));
+    return FALSE;
+  }
+
+  if (IsRenderTable && UnifiedSelected) {
+    DEBUG ((DEBUG_INFO, "Aura %a GPU: unified %a selected; withholding render-only %a\n",
+            Board->Name, Board->UnifiedHid, Hid));
+    return FALSE;
+  }
+
+  if (IsRenderTable && !HasGpuFirmwareReceipt ()) {
+    DEBUG ((DEBUG_INFO, "Aura %a GPU: firmware receipt absent; withholding render-only %a\n", Board->Name, Hid));
+    return FALSE;
+  }
+
+  if (!AuraDtReadU32 ("/chosen", "chip-id", &Chip) ||
+      (((Board->Flags & AURA_BOARD_GPU_FLAG_REQUIRE_BOARD_ID) != 0U) &&
+       !AuraDtReadU32 ("/chosen", "board-id", &BoardId)))
+  {
+    DEBUG ((DEBUG_WARN, "Aura %a GPU: chip/board id missing; withholding %a\n", Board->Name, Hid));
+    return FALSE;
+  }
+
+  for (Index = 0; Index < Board->ChipCount; Index++) {
+    if (Chip == Board->ChipIds[Index]) {
+      ChipMatched = TRUE;
+      break;
+    }
+  }
+
+  if (!ChipMatched) {
+    DEBUG ((DEBUG_WARN, "Aura %a GPU: chip/board mismatch (0x%x/0x%x); withholding %a\n",
+            Board->Name, Chip, BoardId, Hid));
+    return FALSE;
+  }
+
+  SgxNode = dt_get ("/arm-io/sgx");
+  if ((SgxNode == NULL) ||
+      (dt_get ("/arm-io/gfx-asc") == NULL) ||
+      (((Board->Flags & AURA_BOARD_GPU_FLAG_DUAL_ASC) != 0U) &&
+       (dt_get ("/arm-io/gfx1-asc") == NULL)) ||
+      (((Board->Flags & AURA_BOARD_GPU_FLAG_REQUIRE_IOP_NUB) != 0U) &&
+       (dt_get ("/arm-io/gfx-asc/iop-gfx-nub") == NULL)))
+  {
+    DEBUG ((DEBUG_WARN, "Aura %a GPU: missing required GPU ADT nodes; withholding %a\n", Board->Name, Hid));
+    return FALSE;
+  }
+
+  ZeroMem (Seg, sizeof (Seg));
+  if ((Board->Flags & AURA_BOARD_GPU_FLAG_SEGMENT_TEXT) != 0U) {
+    CONST VOID  *SegProp;
+    UINTN       SegLen = 0;
+
+    SegProp = dt_get_prop ("/arm-io/gfx-asc", "segment-ranges", &SegLen);
+    if ((SegProp == NULL) || (SegLen < sizeof (Seg))) {
+      DEBUG ((DEBUG_WARN, "Aura %a GPU: /arm-io/gfx-asc segment-ranges missing or short (%u bytes)\n",
+              Board->Name, (UINT32)SegLen));
+      return FALSE;
+    }
+
+    CopyMem (Seg, SegProp, sizeof (Seg));
+
+    if ((Board->Flags & AURA_BOARD_GPU_FLAG_STRICT_SEGMENTS) != 0U) {
+      CONST VOID  *RwProp;
+      UINTN       RwLen  = 0;
+      UINT64      RwSize = 0;
+
+      for (Index = 0; Index < 3U; Index++) {
+        if ((Seg[Index].Phys == 0ULL) ||
+            (Seg[Index].Phys != Seg[Index].Remap) ||
+            (Seg[Index].Size == 0U))
+        {
+          DEBUG ((DEBUG_WARN, "Aura %a GPU: /arm-io/gfx-asc segment %u invalid; withholding %a\n",
+                  Board->Name, (UINT32)Index, Hid));
+          return FALSE;
+        }
+      }
+
+      RwProp = dt_prop (SgxNode, "gfx-data-shared-rw-size", &RwLen);
+      if ((RwProp != NULL) && (RwLen == sizeof (RwSize))) {
+        CopyMem (&RwSize, RwProp, sizeof (RwSize));
+        if (RwSize != 0ULL) {
+          DEBUG ((DEBUG_WARN, "Aura %a GPU: non-zero gfx-data-shared-rw (0x%lx); withholding %a\n",
+                  Board->Name, RwSize, Hid));
+          return FALSE;
+        }
+      }
+    }
+  }
+
+  ZeroMem (Base, sizeof (Base));
+  ZeroMem (Length, sizeof (Length));
+
+  for (Index = 0; Index < Board->RegionCount; Index++) {
+    if (Board->RegionNames[Index] == NULL) {
+      Base[Index]   = Seg[0].Phys;
+      Length[Index] = (UINT64)Seg[0].Size;
+    } else {
+      AsciiSPrint (PropName, sizeof (PropName), "%a-base", Board->RegionNames[Index]);
+      if (!AuraDtReadU64 ("/arm-io/sgx", PropName, &Base[Index])) {
+        DEBUG ((DEBUG_WARN, "Aura %a GPU: missing /arm-io/sgx/%a; withholding %a\n",
+                Board->Name, PropName, Hid));
+        return FALSE;
+      }
+
+      AsciiSPrint (PropName, sizeof (PropName), "%a-size", Board->RegionNames[Index]);
+      if (!AuraDtReadU64 ("/arm-io/sgx", PropName, &Length[Index])) {
+        DEBUG ((DEBUG_WARN, "Aura %a GPU: missing /arm-io/sgx/%a; withholding %a\n",
+                Board->Name, PropName, Hid));
+        return FALSE;
+      }
+    }
+
+    if ((Board->Flags & AURA_BOARD_GPU_FLAG_STRICT_SEGMENTS) != 0U) {
+      if ((Index == 5U) &&
+          ((Base[Index] != Seg[1].Phys) || (Length[Index] != (UINT64)Seg[1].Size)))
+      {
+        DEBUG ((DEBUG_WARN, "Aura %a GPU: gfx-data disagrees with segment-ranges[1]; withholding %a\n",
+                Board->Name, Hid));
+        return FALSE;
+      }
+
+      if ((Index == 6U) &&
+          ((Base[Index] != Seg[2].Phys) || (Length[Index] != (UINT64)Seg[2].Size) ||
+           (Seg[2].Phys != Seg[1].Phys + (UINT64)Seg[1].Size)))
+      {
+        DEBUG ((DEBUG_WARN, "Aura %a GPU: gfx-data-shared-ro disagrees with segment-ranges[2]; withholding %a\n",
+                Board->Name, Hid));
+        return FALSE;
+      }
+    }
+  }
+
+  if (!AuraGpuValidateAndPatchCarveouts (
+         Table,
+         Base,
+         Length,
+         Board->MinLength,
+         Board->MaxLength,
+         Board->RegionCount,
+         Board->DramBase,
+         Board->PhysLimit,
+         Board->PlaceholderBase,
+         &FailedIndex
+         ))
+  {
+    DEBUG ((
+      DEBUG_WARN,
+      "Aura %a GPU: region %u (0x%lx + 0x%lx) failed validation or patch; withholding %a\n",
+      Board->Name,
+      (UINT32)FailedIndex,
+      Base[FailedIndex],
+      Length[FailedIndex],
+      Hid
+      ));
+    return FALSE;
+  }
+
+  DEBUG ((
+    DEBUG_INIT | DEBUG_INFO,
+    "Aura %a GPU: %a admitted (handoff=0x%lx ttbat=0x%lx pt=0x%lx l2=0x%lx r4=0x%lx+0x%lx r5=0x%lx+0x%lx)\n",
+    Board->Name, Hid, Base[0], Base[1], Base[2], Base[3], Base[4], Length[4], Base[5], Length[5]
+    ));
   return TRUE;
 }
 
@@ -163,10 +568,6 @@ AuraInstallGenericGpuTable (
   IN EFI_ACPI_TABLE_PROTOCOL  *AcpiTable
   )
 {
-  dt_node_t                    *Chosen;
-  CONST VOID                   *MarkerProp;
-  UINTN                        MarkerLen = 0;
-  UINT32                       MarkerVal = 0;
   UINT32                       ChipId    = 0;
   UINT32                       BoardId   = 0;
   BOOLEAN                      HasBoardId;
@@ -195,13 +596,8 @@ AuraInstallGenericGpuTable (
     return EFI_INVALID_PARAMETER;
   }
 
-  Chosen = dt_get ("/chosen");
-  MarkerProp = (Chosen != NULL) ? dt_prop (Chosen, AURA_GENERIC_UNIFIED_DISPLAY_MARKER, &MarkerLen) : NULL;
-  if ((MarkerProp == NULL) || (MarkerLen != sizeof (MarkerVal))) {
-    return EFI_NOT_FOUND;
-  }
-  CopyMem (&MarkerVal, MarkerProp, sizeof (MarkerVal));
-  if (MarkerVal != 1U) {
+  /* Gate generic fallback on /chosen/AURA_GENERIC_UNIFIED_DISPLAY_MARKER == 1. */
+  if (!AuraDtReadUnifiedMarker ()) {
     return EFI_NOT_FOUND;
   }
 
@@ -390,14 +786,14 @@ AuraInstallGenericGpuTable (
     }
   }
 
-  /* 5. Collect optional <1020 hardware IRQs (polling works when omitted). */
-  if (ReadValidIrq0 (GfxAsc, &Irqs[IrqCount])) {
+  /* 5. Collect optional <1020 ASC recv-not-empty IRQs (polling works when omitted). */
+  if (ReadValidAscRecvIrq (GfxAsc, &Irqs[IrqCount])) {
     IrqCount++;
   }
-  if (!SingleAsc && (IrqCount < 3U) && ReadValidIrq0 (Gfx1Asc, &Irqs[IrqCount])) {
+  if (!SingleAsc && (IrqCount < 3U) && ReadValidAscRecvIrq (Gfx1Asc, &Irqs[IrqCount])) {
     IrqCount++;
   }
-  if ((IrqCount < (SingleAsc ? 2U : 3U)) && ReadValidIrq0 (Dcp, &Irqs[IrqCount])) {
+  if ((IrqCount < (SingleAsc ? 2U : 3U)) && ReadValidAscRecvIrq (Dcp, &Irqs[IrqCount])) {
     IrqCount++;
   }
 

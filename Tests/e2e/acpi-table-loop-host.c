@@ -306,6 +306,7 @@ BOOLEAN  HostPcd_PcdAppleN1BusHandoff          = TRUE;
 BOOLEAN  HostPcd_PcdAppleJ813GpuLocalPool      = FALSE;
 BOOLEAN  HostPcd_PcdAppleJ516cUnifiedDisplay   = FALSE;
 BOOLEAN  HostPcd_PcdAppleJ313UnifiedDisplay    = FALSE;
+BOOLEAN  HostPcd_PcdAppleJ804UnifiedDisplay    = FALSE;
 BOOLEAN  HostPcd_PcdAppleUsbDisabledAcpiPolicy = TRUE;
 BOOLEAN  HostPcd_PcdAppleCpuFreqAcpiPolicy     = TRUE;
 BOOLEAN  HostPcd_PcdAppleMtpAcpiPolicy         = TRUE;
@@ -481,6 +482,49 @@ dt_prop (dt_node_t *Node, const char *Key, size_t *Length)
   return &UnifiedValue;
 }
 
+void *
+dt_node_prop (dt_node_t *Node, const char *Key, size_t *Length)
+{
+  return dt_prop (Node, Key, Length);
+}
+
+int
+dt_node_reg (dt_node_t *Node, int Index, UINT64 *Base, UINT64 *Size)
+{
+  (void)Node;
+  (void)Index;
+  (void)Base;
+  (void)Size;
+  return -1;
+}
+
+EFI_STATUS AmlCodeGenDefinitionBlock (CONST CHAR8 *a, CONST CHAR8 *b, CONST CHAR8 *c, UINT32 d, AML_ROOT_NODE_HANDLE *e)
+{ (void)a; (void)b; (void)c; (void)d; (void)e; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlCodeGenScope (CONST CHAR8 *a, AML_ROOT_NODE_HANDLE b, AML_OBJECT_NODE_HANDLE *c)
+{ (void)a; (void)b; (void)c; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlCodeGenDevice (CONST CHAR8 *a, AML_OBJECT_NODE_HANDLE b, AML_OBJECT_NODE_HANDLE *c)
+{ (void)a; (void)b; (void)c; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlCodeGenNameString (CONST CHAR8 *a, CONST CHAR8 *b, AML_OBJECT_NODE_HANDLE c, AML_OBJECT_NODE_HANDLE *d)
+{ (void)a; (void)b; (void)c; (void)d; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlCodeGenNameInteger (CONST CHAR8 *a, UINT64 b, AML_OBJECT_NODE_HANDLE c, AML_OBJECT_NODE_HANDLE *d)
+{ (void)a; (void)b; (void)c; (void)d; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlCodeGenNameResourceTemplate (CONST CHAR8 *a, AML_OBJECT_NODE_HANDLE b, AML_OBJECT_NODE_HANDLE *c)
+{ (void)a; (void)b; (void)c; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlCodeGenRdQWordMemory (BOOLEAN a, BOOLEAN b, BOOLEAN c, BOOLEAN d, AML_MEMORY_ATTRIBUTES_MEM e, BOOLEAN f, UINT64 g, UINT64 h, UINT64 i, UINT64 j, UINT64 k, UINT8 l, CONST CHAR8 *m, AML_MEMORY_ATTRIBUTES_MTP n, BOOLEAN o, AML_OBJECT_NODE_HANDLE p, AML_OBJECT_NODE_HANDLE *q)
+{ (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m; (void)n; (void)o; (void)p; (void)q; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlCodeGenRdInterrupt (BOOLEAN a, BOOLEAN b, BOOLEAN c, BOOLEAN d, UINT32 *e, UINT8 f, AML_OBJECT_NODE_HANDLE g, AML_OBJECT_NODE_HANDLE *h)
+{ (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlCodeGenNamePackage (CONST CHAR8 *a, AML_OBJECT_NODE_HANDLE b, AML_OBJECT_NODE_HANDLE *c)
+{ (void)a; (void)b; (void)c; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlAddDeviceDataDescriptorPackage (CONST EFI_GUID *a, AML_OBJECT_NODE_HANDLE b, AML_OBJECT_NODE_HANDLE *c)
+{ (void)a; (void)b; (void)c; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlAddNameIntegerPackage (CONST CHAR8 *a, UINT64 b, AML_OBJECT_NODE_HANDLE c)
+{ (void)a; (void)b; (void)c; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlSerializeDefinitionBlock (AML_ROOT_NODE_HANDLE a, EFI_ACPI_DESCRIPTION_HEADER **b)
+{ (void)a; (void)b; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlDeleteTree (AML_ROOT_NODE_HANDLE a)
+{ (void)a; return EFI_SUCCESS; }
+
 static void *
 ChosenProp (const char *Prop, size_t *Size)
 {
@@ -594,20 +638,14 @@ AppleJ804MediaTableAdmitted (IN CONST EFI_ACPI_DESCRIPTION_HEADER *Table, IN UIN
   return TRUE;
 }
 
-static __attribute__((unused)) BOOLEAN
-AppleJ804GpuTableAdmitted (IN CONST EFI_ACPI_DESCRIPTION_HEADER *Table, IN UINTN Size)
-{
-  (void)Table;
-  (void)Size;
-  return TRUE;
-}
-
+#ifndef HOST_HAS_IS_STATIC_GPU_SSDT
 static __attribute__((unused)) BOOLEAN
 IsStaticGpuSsdt (IN CONST EFI_ACPI_DESCRIPTION_HEADER *Table)
 {
   (void)Table;
   return FALSE;
 }
+#endif
 
 static __attribute__((unused)) BOOLEAN
 IsStaticMesaSsdt (IN CONST EFI_ACPI_DESCRIPTION_HEADER *Table)
@@ -661,6 +699,9 @@ AppleApplyUsbDisabledPolicy (IN OUT EFI_ACPI_COMMON_HEADER **Table)
 
 #include "helpers.inc"
 
+static BOOLEAN  LastStaticGpuTableSeen;
+static BOOLEAN  LastStaticGpuTableInstalled;
+
 static EFI_STATUS
 RunDeviceTableLoop (EFI_ACPI_TABLE_PROTOCOL *AcpiTable, EFI_FIRMWARE_VOLUME2_PROTOCOL *FwVol)
 {
@@ -674,6 +715,7 @@ RunDeviceTableLoop (EFI_ACPI_TABLE_PROTOCOL *AcpiTable, EFI_FIRMWARE_VOLUME2_PRO
   UINT32                  Signature    = 0;
   BOOLEAN                 BoardFadtInstalled = FALSE;
   BOOLEAN                 Nv2Armed = FALSE;
+  BOOLEAN                 StaticGpuTableSeen = FALSE;
   BOOLEAN                 StaticGpuTableInstalled = FALSE;
   BOOLEAN                 StaticMesaTableInstalled = FALSE;
   UINT64                  LiveCpuUidMask = 0ULL;
@@ -683,11 +725,14 @@ RunDeviceTableLoop (EFI_ACPI_TABLE_PROTOCOL *AcpiTable, EFI_FIRMWARE_VOLUME2_PRO
   (void)Signature;
   (void)BoardFadtInstalled;
   (void)Nv2Armed;
+  (void)StaticGpuTableSeen;
   (void)StaticGpuTableInstalled;
   (void)StaticMesaTableInstalled;
   (void)LiveCpuUidMask;
   (void)HasLiveCpuMask;
 #include "loop.inc"
+  LastStaticGpuTableSeen      = StaticGpuTableSeen;
+  LastStaticGpuTableInstalled = StaticGpuTableInstalled;
   return Status;
 }
 
@@ -790,9 +835,11 @@ main (int Argc, char **Argv)
   }
 
   printf ("{\"outcome\":\"%s\",\"loop_status\":\"%s\",\"lps0_status\":\"%s\",\"read_calls\":%u,\"allocations\":%u,"
-          "\"live_allocations\":%u,\"marker_reads\":%u,\"installed\":[",
+          "\"live_allocations\":%u,\"marker_reads\":%u,\"static_gpu_seen\":%s,\"static_gpu_installed\":%s,\"installed\":[",
           Outcome, Outcome[0] == 'a' ? "aborted" : StatusName (Status), StatusName (Lps0Status),
-          ReadCalls, PoolCount, Live, MarkerReads);
+          ReadCalls, PoolCount, Live, MarkerReads,
+          LastStaticGpuTableSeen ? "true" : "false",
+          LastStaticGpuTableInstalled ? "true" : "false");
   for (unsigned Index = 0; Index < InstalledCount; Index++) {
     printf ("%s\"%s\"", Index ? "," : "", Installed[Index]);
   }

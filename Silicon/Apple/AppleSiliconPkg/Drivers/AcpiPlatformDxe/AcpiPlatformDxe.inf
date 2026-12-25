@@ -29,12 +29,6 @@
   AcpiMediaBatteryPublisher.c
   AcpiAnsPublisher.c
   AuraAcpiPatchHelpers.h
-  AuraJ516cGpuDevice.c
-  AuraJ516cGpuDevice.h
-  AuraJ313GpuDevice.c
-  AuraJ313GpuDevice.h
-  AuraJ804GpuDevice.c
-  AuraJ804GpuDevice.h
   NtasiGpuReservationGuard.h
   AuraN1Handoff.c
   AuraN1Read.c
