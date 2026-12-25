@@ -721,7 +721,7 @@ STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
     .EcamStride           = 0x0000000010000000ULL,                            \
     .EcamMapSize          = 0x01000000ULL,                                    \
     .Usb4PortIrqs         = {                                                 \
-      { 0U },                                                                 \
+      { 840U, 839U, 1005U, 1006U, 1007U, 1008U, 1009U },                      \
       { 850U, 849U, 991U, 992U, 993U, 994U, 995U },                           \
       { 860U, 859U, 970U, 971U, 972U, 973U, 974U },                           \
       { 0U },                                                                 \

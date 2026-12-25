@@ -25,6 +25,7 @@
   SDXC.asl
   SENS.asl
   SMCG.asl
+  TbtPci1.asl
 
 [Packages]
   ArmPkg/ArmPkg.dec

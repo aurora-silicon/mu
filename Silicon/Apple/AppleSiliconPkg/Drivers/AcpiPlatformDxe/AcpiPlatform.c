@@ -1283,6 +1283,7 @@ AppleN1TableAdmitted (
 #define J804_MEDIA_CAPS_ACK   0x4A384D45444F4BULL   /* "J8MEDOK\0" */
 #define J804_MEDIA_CAP_AUDIO  (1ULL << 0)
 #define J804_MEDIA_CAP_SDXC   (1ULL << 3)
+#define J804_MEDIA_CAP_TBT1   (1ULL << 7)
 
 STATIC
 BOOLEAN
@@ -1316,6 +1317,8 @@ AppleJ804MediaTableAdmitted (
       RequiredCap = J804_MEDIA_CAP_AUDIO;
     } else if (CompareMem (&Table->OemTableId, "J714SDXC", 8) == 0) {
       RequiredCap = J804_MEDIA_CAP_SDXC;
+    } else if (CompareMem (&Table->OemTableId, "J714TBT1", 8) == 0) {
+      RequiredCap = J804_MEDIA_CAP_TBT1;
     } else {
       return TRUE;
     }
