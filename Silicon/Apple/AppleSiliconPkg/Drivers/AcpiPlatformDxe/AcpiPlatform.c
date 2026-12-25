@@ -62,6 +62,7 @@
 #include "AuraPmpPublisher.h"
 #include "AuraSecBootPublisher.h"
 #include "AuraLps0Publisher.h"
+#include "AuraRtcPublisher.h"
 
 #include <AuroraNv2Ctl.h>
 
@@ -1885,6 +1886,13 @@ AcpiPlatformEntryPoint (
   EFI_STATUS  Lps0AcpiStatus = AuraInstallLps0Table (AcpiTable);
   if (EFI_ERROR (Lps0AcpiStatus) && (Lps0AcpiStatus != EFI_NOT_FOUND)) {
     DEBUG ((DEBUG_ERROR, "Aura LPS0 ACPI: SSDT installation failed: %r\n", Lps0AcpiStatus));
+  }
+
+  // Publish universal ACPI Time and Alarm Device (\_SB.AWAC, _HID ACPI000E)
+  // SSDT only when Aura advertises /chosen/aura,rtc-tad-v1 == 1.
+  EFI_STATUS  RtcAcpiStatus = AuraInstallRtcTable (AcpiTable);
+  if (EFI_ERROR (RtcAcpiStatus) && (RtcAcpiStatus != EFI_NOT_FOUND)) {
+    DEBUG ((DEBUG_ERROR, "Aura RTC ACPI: SSDT installation failed: %r\n", RtcAcpiStatus));
   }
 
   //
