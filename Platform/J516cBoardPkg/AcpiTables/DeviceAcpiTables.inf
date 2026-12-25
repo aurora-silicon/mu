@@ -14,6 +14,7 @@
 
 [Sources]
   ANE.asl
+  AOPA.asl
   DBG2.aslc
   DSDT.asl
   FADT.aslc
