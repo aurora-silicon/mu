@@ -54,9 +54,6 @@
 #include <Drivers/NtasiMemoryMapDump.h>
 #include "AuraG17GpuDevice.h"
 #include "AuraJ813DisplayDevice.h"
-#include "AuraJ516cGpuDevice.h"
-#include "AuraJ313GpuDevice.h"
-#include "AuraJ804GpuDevice.h"
 #include "AuraGenericGpuDevice.h"
 #include "AuraUsbAcpiPublisher.h"
 #include "AuraPmpPublisher.h"
@@ -1306,6 +1303,7 @@ AcpiPlatformEntryPoint (
   UINTN                          Size;
   UINT32                         Signature;
   BOOLEAN                        BoardFadtInstalled;
+  BOOLEAN                        StaticGpuTableSeen;
   BOOLEAN                        StaticGpuTableInstalled;
   BOOLEAN                        StaticMesaTableInstalled;
   BOOLEAN                        Nv2Armed;
@@ -1314,6 +1312,7 @@ AcpiPlatformEntryPoint (
   CurrentTable             = NULL;
   TableHandle              = 0;
   BoardFadtInstalled       = FALSE;
+  StaticGpuTableSeen       = FALSE;
   StaticGpuTableInstalled  = FALSE;
   StaticMesaTableInstalled = FALSE;
   Nv2Armed                 = FALSE;
@@ -1393,6 +1392,15 @@ AcpiPlatformEntryPoint (
       ASSERT (Size >= TableSize);
       Signature = ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature;
 
+      // Record before any fail-closed admission gate runs so a board that
+      // ships a static GPU SSDT and intentionally withholds it never falls
+      // back to publishing generic AURAAGX0.
+      if ((Size >= sizeof (EFI_ACPI_DESCRIPTION_HEADER)) &&
+          IsStaticGpuSsdt ((CONST EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable))
+      {
+        StaticGpuTableSeen = TRUE;
+      }
+
       // A withheld table is released and skipped like any other: the next
       // ReadSection must allocate afresh (CurrentTable == NULL) and read the
       // next instance.  Without both it re-read this instance into the freed
@@ -1409,9 +1417,7 @@ AcpiPlatformEntryPoint (
           !AppleMcfgTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
           !AppleG17GpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
           !AppleJ813DisplayTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
-          !AppleJ516cGpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
-          !AppleJ313GpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
-          !AppleJ804GpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size))
+          !AuraBoardGpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size))
       {
         gBS->FreePool (CurrentTable);
         CurrentTable = NULL;
@@ -1833,7 +1839,9 @@ AcpiPlatformEntryPoint (
 
   // Fallback live-ADT unified GPU + Display SSDT (AURAAGX0) for boards that do
   // not ship a board-specific GPU SSDT. Non-fatal and opt-in via Aura marker.
-  if (!StaticGpuTableInstalled) {
+  // Never fall back when a board shipped a static GPU SSDT whose fail-closed
+  // gate intentionally withheld it.
+  if (!StaticGpuTableSeen && !StaticGpuTableInstalled) {
     EFI_STATUS  GenGpuStatus = AuraInstallGenericGpuTable (AcpiTable);
     if (EFI_ERROR (GenGpuStatus) && (GenGpuStatus != EFI_NOT_FOUND)) {
       DEBUG ((DEBUG_ERROR, "Aura Generic GPU ACPI: SSDT installation failed: %r\n", GenGpuStatus));

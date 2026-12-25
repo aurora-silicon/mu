@@ -51,16 +51,10 @@ static bool AppleG17GpuTableAdmitted(EFI_ACPI_DESCRIPTION_HEADER *table, UINTN s
 static bool AppleJ813DisplayTableAdmitted(const EFI_ACPI_DESCRIPTION_HEADER *table, UINTN size) {
     (void)table; (void)size; return true;
 }
-static bool AppleJ516cGpuTableAdmitted(EFI_ACPI_DESCRIPTION_HEADER *table, UINTN size) {
-    (void)table; (void)size; return true;
-}
-static bool AppleJ313GpuTableAdmitted(EFI_ACPI_DESCRIPTION_HEADER *table, UINTN size) {
-    (void)table; (void)size; return true;
-}
 static bool AppleJ804MediaTableAdmitted(const EFI_ACPI_DESCRIPTION_HEADER *table, UINTN size) {
     (void)table; (void)size; return true;
 }
-static bool AppleJ804GpuTableAdmitted(const EFI_ACPI_DESCRIPTION_HEADER *table, UINTN size) {
+static bool AuraBoardGpuTableAdmitted(EFI_ACPI_DESCRIPTION_HEADER *table, UINTN size) {
     (void)table; (void)size; return true;
 }
 static void FreePool(void *p) { (void)p; Freed=true; }

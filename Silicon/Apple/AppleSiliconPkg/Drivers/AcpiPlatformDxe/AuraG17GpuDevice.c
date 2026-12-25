@@ -47,9 +47,10 @@ STATIC CONST CHAR8  *mNames[G17_REGIONS] = {
   "gfx-shared-l2-region", "gfx-data",   "gfx1-data"
 };
 /* Linux m5: handoff >= 0x648, ttbs >= 0x400, pagetables >= 0x44000; DATA exact
- * per firmware generation in mDataLayouts[]. */
-STATIC CONST UINT64   mMinimum[G17_REGIONS] = { 0x648, 0x400, 0x44000, G17_PAGE, 0, 0 };
-STATIC CONST BOOLEAN  mExact[G17_REGIONS]   = { FALSE, FALSE, FALSE, FALSE, TRUE, TRUE };
+ * per firmware generation in mDataLayouts[] (validated via FindDataLayout). */
+STATIC CONST UINT64  mMinimum[G17_REGIONS] = {
+  0x648, 0x400, 0x44000, G17_PAGE, G17_PAGE, G17_PAGE
+};
 
 /* aura-win's measurement of the loaded GPU firmware (windows_esp_boot.c):
  * /chosen/aura,windows-gpu-fw-v1 = build, __TEXT size, __TEXT base, SHA-256.
@@ -80,29 +81,6 @@ typedef struct {
   UINT8   Digest[32];
 } AURA_G17_GPU_FW;
 #pragma pack()
-
-STATIC
-BOOLEAN
-DataRegionSizeValid (
-  IN UINTN   Index,
-  IN UINT64  Size
-  )
-{
-  UINTN  Layout;
-
-  for (Layout = 0; Layout < ARRAY_SIZE (mDataLayouts); Layout++) {
-    UINT64  Expected;
-
-    Expected = (Index == G17_DATA_GFX)
-                 ? mDataLayouts[Layout].GfxDataSize
-                 : mDataLayouts[Layout].Gfx1DataSize;
-    if (Size == Expected) {
-      return TRUE;
-    }
-  }
-
-  return FALSE;
-}
 
 STATIC
 CONST G17_DATA_LAYOUT *
@@ -239,12 +217,13 @@ AppleG17GpuTableAdmitted (
 {
   UINT64                 Base[G17_REGIONS];
   UINT64                 Length[G17_REGIONS];
+  UINT64                 MaxLength[G17_REGIONS];
   UINT64                 PoolBase;
   UINT64                 PoolSize;
   UINT32                 Value;
   UINT32                 FwBuild;
   UINTN                  Index;
-  UINTN                  Other;
+  UINTN                  FailedIndex = 0;
   BOOLEAN                Unified;
   BOOLEAN                Pooled;
   CONST CHAR8            *Hid;
@@ -308,34 +287,29 @@ AppleG17GpuTableAdmitted (
       return FALSE;
     }
 
-    if ((mExact[Index]
-           ? !DataRegionSizeValid (Index, Length[Index])
-           : (Length[Index] < mMinimum[Index])) ||
-        (Unified && !mExact[Index] && (Length[Index] > G17_UNIFIED_MAXIMUM)) ||
-        (((Base[Index] | Length[Index]) & (G17_PAGE - 1)) != 0) ||
-        (Base[Index] < G17_DRAM_BASE) || (Base[Index] >= G17_PHYS_LIMIT) ||
-        (Length[Index] > G17_PHYS_LIMIT - Base[Index]) ||
-        AuraAcpiOverlapsSystemMemory (Base[Index], Length[Index]))
-    {
-      DEBUG ((
-        DEBUG_ERROR,
-        "Aura G17 GPU: %a 0x%lx+0x%lx rejected; %a withheld\n",
-        mNames[Index],
-        Base[Index],
-        Length[Index],
-        Hid
-        ));
-      return FALSE;
-    }
+    MaxLength[Index] = (Unified && (Index < G17_DATA_GFX)) ? G17_UNIFIED_MAXIMUM : 0ULL;
+  }
 
-    for (Other = 0; Other < Index; Other++) {
-      if ((Base[Index] < Base[Other] + Length[Other]) &&
-          (Base[Other] < Base[Index] + Length[Index]))
-      {
-        DEBUG ((DEBUG_ERROR, "Aura G17 GPU: %a overlaps %a\n", mNames[Index], mNames[Other]));
-        return FALSE;
-      }
-    }
+  if (!AuraGpuValidateCarveouts (
+         Base,
+         Length,
+         mMinimum,
+         MaxLength,
+         G17_REGIONS,
+         G17_DRAM_BASE,
+         G17_PHYS_LIMIT,
+         &FailedIndex
+         ))
+  {
+    DEBUG ((
+      DEBUG_ERROR,
+      "Aura G17 GPU: %a 0x%lx+0x%lx rejected; %a withheld\n",
+      mNames[FailedIndex],
+      Base[FailedIndex],
+      Length[FailedIndex],
+      Hid
+      ));
+    return FALSE;
   }
 
   /* Match the DATA region pair against known firmware layouts, and cross-check
