@@ -3435,6 +3435,7 @@ DiscoverHardware (
   BOOLEAN    T603x;
   BOOLEAN    T8142;
   BOOLEAN    T8152;
+  BOOLEAN    T8132;
   BOOLEAN    T604x;
   BOOLEAN    AscV8;
   BOOLEAN    SecureQueueMap;
@@ -3511,6 +3512,19 @@ DiscoverHardware (
           ((RootNode != NULL) && (PropertyContains (RootNode, "compatible", "j813") ||
                                   PropertyContains (RootNode, "compatible", "j714")));
 #endif
+#if defined (SILICON_PLATFORM) && (SILICON_PLATFORM == 8132)
+  T8132 = TRUE;
+#else
+  T8132 = PropertyContains (AnsNode, "compatible", "t8132") ||
+          ((ArmIoNode != NULL) && PropertyContains (ArmIoNode, "compatible", "t8132")) ||
+          ((RootNode != NULL) &&
+           (PropertyContains (RootNode, "compatible", "j604") ||
+            PropertyContains (RootNode, "compatible", "j713") ||
+            PropertyContains (RootNode, "compatible", "j715") ||
+            PropertyContains (RootNode, "compatible", "j773g") ||
+            PropertyContains (RootNode, "compatible", "j623") ||
+            PropertyContains (RootNode, "compatible", "j624")));
+#endif
 #if defined (SILICON_PLATFORM) && \
     ((SILICON_PLATFORM == 6040) || (SILICON_PLATFORM == 6041))
   T604x = TRUE;
@@ -3520,7 +3534,9 @@ DiscoverHardware (
             PropertyContains (ArmIoNode, "compatible", "t6041"))) ||
           ((RootNode != NULL) &&
            (PropertyContains (RootNode, "compatible", "j614") ||
-            PropertyContains (RootNode, "compatible", "j616")));
+            PropertyContains (RootNode, "compatible", "j616") ||
+            PropertyContains (RootNode, "compatible", "j773s") ||
+            PropertyContains (RootNode, "compatible", "j575c")));
 #endif
 #if defined (SILICON_PLATFORM) && (SILICON_PLATFORM == 8152)
   T8152 = TRUE;
@@ -3531,7 +3547,7 @@ DiscoverHardware (
                                   PropertyContains (RootNode, "compatible", "j873")));
 #endif
   AscV8 = T8152 || PropertyContains (AnsNode, "compatible", "ascwrap-v8");
-  SecureQueueMap = T604x || T8142;
+  SecureQueueMap = T8132 || T604x || T8142;
   NvmeStandardBase = NvmeBase;
   NvmeStandardSize = NvmeSize;
   //
@@ -3671,7 +3687,7 @@ DiscoverHardware (
   (VOID)MailboxSize;
   Device->NvmeHw           = Legacy ? &ntasi_ans_hw_t8015 :
                              (T8152 ? &ntasi_ans_hw_t8152 :
-                              (T604x ? &ntasi_ans_hw_t604x :
+                              ((T604x || T8132) ? &ntasi_ans_hw_t604x :
                                (T8142 ? &ntasi_ans_hw_t8142 :
                                 ((T603x || T8103) ? &ntasi_ans_hw_t603x : &ntasi_ans_hw_t8103))));
   *AscHw                   = Legacy ? &ntasi_asc_hw_t8015 :
@@ -3679,7 +3695,7 @@ DiscoverHardware (
 
   ANS_DEBUG ((
     DEBUG_INFO,
-    "AppleANS: cpu=%Lx/%Lx mailbox=%lx nvme=%Lx/%Lx standard=%Lx/%Lx secure=%d sart=%Lx/%Lx legacy=%d t603x=%d t604x=%d t8142=%d t8152=%d ascv8=%d sartv%d\n",
+    "AppleANS: cpu=%Lx/%Lx mailbox=%lx nvme=%Lx/%Lx standard=%Lx/%Lx secure=%d sart=%Lx/%Lx legacy=%d t603x=%d t8132=%d t604x=%d t8142=%d t8152=%d ascv8=%d sartv%d\n",
     CpuBase,
     CpuSize,
     Device->MailboxBase,
@@ -3692,6 +3708,7 @@ DiscoverHardware (
     SartSize,
     Legacy,
     T603x,
+    T8132,
     T604x,
     T8142,
     T8152,
@@ -4032,7 +4049,8 @@ AppleNANDStorageDxeInitialize (
   // A WAKE of iBoot's session finds I2A already enabled, so this is a no-op
   // there.
   //
-  if (Device->NvmeHw == &ntasi_ans_hw_t8142) {
+  if ((Device->NvmeHw == &ntasi_ans_hw_t8142) ||
+      (Device->NvmeHw == &ntasi_ans_hw_t604x)) {
     Device->Rtkit.enable_i2a         = true;
     Device->Rtkit.cold_init_fallback = true;
     Device->Rtkit.cold_drain_stale   = true;

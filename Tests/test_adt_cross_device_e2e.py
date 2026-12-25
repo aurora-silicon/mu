@@ -89,7 +89,7 @@ int main(void) {
 
     def test_usb_publisher_preserves_static_boards_and_adds_dynamic_fallback(self):
         usb_text = (ACPI_DIR / "AuraUsbAcpiPublisher.c").read_text()
-        for board in ("J813", "J815", "J516c", "J514s", "J804"):
+        for board in ("J813", "J815", "J516c", "J514s", "J804", "J714s", "J713", "J773g", "J616s", "J616c"):
             self.assertIn(f'"{board}"', usb_text)
         self.assertIn("BuildDynamicUsbBoardFromAdt", usb_text)
         self.assertIn("PopulateAdtHwDesc", usb_text)
@@ -98,6 +98,11 @@ int main(void) {
         self.assertIn('"AURAUSB4"', usb_text)
         self.assertIn("0x0000000F00000000ULL", usb_text)
         self.assertIn("AppleAnsPmgrResolveDomainEx", usb_text)
+
+    def test_wireless_dart_publisher_reads_live_adt(self):
+        media_text = (ACPI_DIR / "AcpiMediaBatteryPublisher.c").read_text()
+        self.assertIn('dt_get ("/arm-io/dart-apcie0")', media_text)
+        self.assertIn("dt_node_reg", media_text)
 
 
 if __name__ == "__main__":

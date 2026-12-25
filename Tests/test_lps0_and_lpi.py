@@ -46,6 +46,7 @@ SOC_CPUS_ASLS = [
     ROOT / "Silicon/Apple/T6030FamilyPkg/AcpiTables/Cpus.asl",
     ROOT / "Silicon/Apple/T6031FamilyPkg/AcpiTables/Cpus.asl",
     ROOT / "Silicon/Apple/T6032FamilyPkg/AcpiTables/Cpus.asl",
+    ROOT / "Silicon/Apple/T6040FamilyPkg/AcpiTables/Cpus.asl",
     ROOT / "Silicon/Apple/T811XFamilyPkg/AcpiTables/Cpus.asl",
     ROOT / "Silicon/Apple/T8122FamilyPkg/AcpiTables/Cpus.asl",
     ROOT / "Silicon/Apple/T8132FamilyPkg/AcpiTables/Cpus.asl",
@@ -57,6 +58,10 @@ CPUS_PAIRED_DSDTS = [
     ROOT / "Platform/J514sBoardPkg/AcpiTables/DSDT.asl",
     ROOT / "Platform/J516cBoardPkg/AcpiTables/DSDT.asl",
     ROOT / "Platform/J613BoardPkg/AcpiTables/DSDT.asl",
+    ROOT / "Platform/J616cBoardPkg/AcpiTables/DSDT.asl",
+    ROOT / "Platform/J616sBoardPkg/AcpiTables/DSDT.asl",
+    ROOT / "Platform/J713BoardPkg/AcpiTables/DSDT.asl",
+    ROOT / "Platform/J773gBoardPkg/AcpiTables/DSDT.asl",
 ]
 
 BOARD_CPU_DSDTS = [

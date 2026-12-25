@@ -358,6 +358,25 @@ STATIC CONST AURA_USB_MMIO_WINDOW  mJ516cUsb4PortWindows[] = {
   { 0x21008000ULL, 0x004000ULL }, /* 14: dart-apciec (DART v2.0, 16 KiB) */
 };
 
+/* T8132 (J713 / J773g) ACIO v1 layout with 128 KiB T8110 DARTs and +0x040xxxxx apciec. */
+STATIC CONST AURA_USB_MMIO_WINDOW  mT8132Usb4PortWindows[] = {
+  { 0x01F00000ULL, 0x100000ULL }, /* 0: acio NHI (ACIO v1) */
+  { 0x01DB0000ULL, 0x030004ULL }, /* 1: acio PDF */
+  { 0x01AC0000ULL, 0x00C000ULL }, /* 2: acio RC (top + hbw + lbw) */
+  { 0x01E44000ULL, 0x004000ULL }, /* 3: acio pcie_adapter */
+  { 0x01100000ULL, 0x004000ULL }, /* 4: acio-cpu cpu */
+  { 0x01108000ULL, 0x004000ULL }, /* 5: acio-cpu mbox */
+  { 0x01080000ULL, 0x026000ULL }, /* 6: acio SRAM */
+  { 0x01A80000ULL, 0x020000ULL }, /* 7: dart-acio (128 KiB T8110 DART) */
+  { 0x04034000ULL, 0x004000ULL }, /* 8: apciec RC */
+  { 0x04020000ULL, 0x008000ULL }, /* 9: apciec port0 */
+  { 0x04038000ULL, 0x004000ULL }, /* 10: apciec fabric */
+  { 0x04060000ULL, 0x004000ULL }, /* 11: apciec debug */
+  { 0x0402C000ULL, 0x004000ULL }, /* 12: apciec ltssm */
+  { 0x04028000ULL, 0x004000ULL }, /* 13: apciec intr2axi */
+  { 0x04000000ULL, 0x020000ULL }, /* 14: dart-apciec (128 KiB T8110 DART) */
+};
+
 STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
   {
     /* J813 (Mac17,3 / T8142 / M5) */
@@ -692,6 +711,252 @@ STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
     .ApciecTunables       = mApciecV2Tunables,
     .ApciecTunableCount   = ARRAY_SIZE (mApciecV2Tunables),
     .DartTunableRegSize   = 0x0C000U,
+  },
+  {
+    /* J713 (Mac16,12 / T8132 / M4 MacBook Air 13-inch) */
+    .ChipId               = 0x8132U,
+    .BoardId              = 0x2CU,
+    .BoardName            = "J713",
+    .PolicyChosenProp     = NULL,
+    .MaxPorts             = 2U,
+    .MaxSections          = 128U,
+    .TypecOemTableId      = "J713TYPC",
+    .TypecHid             = "AURAUSBC",
+    .TypecCid             = "AURA8158",
+    .Usb4OemTableId       = "J713USB4",
+    .Usb4Hid              = "AURAUSB4",
+    .Usb4Cid              = "AURA6039",
+    .AtcPortBase          = 0x0000000400000000ULL,
+    .AtcPortStride        = 0x0000000008000000ULL,
+    .Axi2afAliasPort      = 0xFFU,
+    .Axi2afAliasIpa       = 0ULL,
+    .TypecPreHandoffMmio  = {
+      { 0x0000000388908000ULL, 0x00004000ULL }, /* NUB_SPMI_A0 */
+      { 0x00000003882800B0ULL, 0x00000040ULL }, /* PMGR_NUB_USBC (ATC0..3_USB_AON/USB) */
+      { 0x0000000380700378ULL, 0x00000028ULL }, /* PMGR_ATC_COMMON (ATC0_COMMON; disjoint from 0x3A0) */
+    },
+    .TypecPostHandoffMmio = { 0x0000000388A08000ULL, 0x00004000ULL }, /* NUB_SPMI_A1 */
+    .TypecPortWindows     = mT8142TypecPortWindows,
+    .TypecPortWindowCount = ARRAY_SIZE (mT8142TypecPortWindows),
+    .TypecIrqs            = { 520U, 522U },
+    .TypecIrqCount        = 2U,
+    .Usb4PreHandoffMmio   = {
+      { 0x0000000380780000ULL, 0x00004000ULL }, /* CIO_RESET (pmgr_cio, reg @ +0x8) */
+      { 0x00000003807003A0ULL, 0x00000080ULL }, /* PMGR_ATC_CIO (0x3A0..0x41F) */
+      { 0x0000000380700420ULL, 0x000000A0ULL }, /* PMGR_ATC_CIO_SUB (0x420..0x4BF) */
+    },
+    .Usb4PostHandoffMmio  = { 0x0000000390824000ULL, 0x00004000ULL }, /* AOP_GPIO0 */
+    .Usb4PortWindows      = mT8132Usb4PortWindows,
+    .Usb4PortWindowCount  = ARRAY_SIZE (mT8132Usb4PortWindows),
+    .EcamBase             = 0x0000001C50000000ULL,
+    .EcamStride           = 0x0000000010000000ULL,
+    .EcamMapSize          = 0x01000000ULL,
+    /* Matched to T8132FamilyPkg/AcpiTables/CSRT.aslc & hv_aic_aliases_t8132[]:
+     *   port 0: mbox=971(1317)/972(1316), rx0=974(1299), tx0=973(1287), dart-acio=968(1314), apciec=969(1267), dart-apciec=960(1268)
+     *   port 1: mbox=961(1379)/962(1378), rx0=957(1361), tx0=956(1349), dart-acio=958(1376), apciec=959(1329), dart-apciec=950(1330) */
+    .Usb4PortIrqs         = {
+      { 971U, 972U, 974U, 973U, 968U, 969U, 960U },
+      { 961U, 962U, 957U, 956U, 958U, 959U, 950U },
+      { 0U },
+      { 0U },
+    },
+    .Apciec0MsiGsivBase   = 0U,
+    .HasLioaTunable       = TRUE,
+    .AcioTunables         = mAcioV1Tunables,
+    .AcioTunableCount     = ARRAY_SIZE (mAcioV1Tunables),
+    .ApciecTunables       = mApciecV1Tunables,
+    .ApciecTunableCount   = ARRAY_SIZE (mApciecV1Tunables),
+    .DartTunableRegSize   = 0x20000U,
+    .HasDynCioReset       = TRUE,
+    .DynCioResetReg       = 0x08U,
+    .DynCioReqStride      = 1U,
+    .DynCioBusyBaseBit    = 16U,
+    .DynCioBusyStride     = 1U,
+    .DynCioPreBusyMask    = 0U,
+  },
+  {
+    /* J773g (Mac16,10 / T8132 / M4 Mac mini: ports 0..3 USB-C, ports 0,1,3 USB4; no nub-spmi-a1, no acio2) */
+    .ChipId               = 0x8132U,
+    .BoardId              = 0x2AU,
+    .BoardName            = "J773g",
+    .PolicyChosenProp     = NULL,
+    .MaxPorts             = 4U,
+    .MaxSections          = 128U,
+    .TypecOemTableId      = "J773TYPC",
+    .TypecHid             = "AURAUSBC",
+    .TypecCid             = "AURA8158",
+    .Usb4OemTableId       = "J773USB4",
+    .Usb4Hid              = "AURAUSB4",
+    .Usb4Cid              = "AURA6039",
+    .AtcPortBase          = 0x0000000400000000ULL,
+    .AtcPortStride        = 0x0000000008000000ULL,
+    .Axi2afAliasPort      = 0xFFU,
+    .Axi2afAliasIpa       = 0ULL,
+    .TypecPreHandoffMmio  = {
+      { 0x0000000388908000ULL, 0x00004000ULL }, /* NUB_SPMI_A0 (only SPMI bus on J773g) */
+      { 0x00000003882800B0ULL, 0x00000040ULL }, /* PMGR_NUB_USBC */
+      { 0x0000000380700378ULL, 0x00000028ULL }, /* PMGR_ATC_COMMON */
+    },
+    .TypecPostHandoffMmio = { 0ULL, 0ULL },
+    .TypecPortWindows     = mT8142TypecPortWindows,
+    .TypecPortWindowCount = ARRAY_SIZE (mT8142TypecPortWindows),
+    .TypecIrqs            = { 520U, 0U },
+    .TypecIrqCount        = 1U,
+    .Usb4PreHandoffMmio   = {
+      { 0x0000000380780000ULL, 0x00004000ULL }, /* CIO_RESET (pmgr_cio, reg @ +0x8) */
+      { 0x00000003807003A0ULL, 0x00000080ULL }, /* PMGR_ATC_CIO */
+      { 0x0000000380700420ULL, 0x000000A0ULL }, /* PMGR_ATC_CIO_SUB */
+    },
+    .Usb4PostHandoffMmio  = { 0x0000000390824000ULL, 0x00004000ULL }, /* AOP_GPIO0 */
+    .Usb4PortWindows      = mT8132Usb4PortWindows,
+    .Usb4PortWindowCount  = ARRAY_SIZE (mT8132Usb4PortWindows),
+    .EcamBase             = 0x0000001C50000000ULL,
+    .EcamStride           = 0x0000000010000000ULL,
+    .EcamMapSize          = 0x01000000ULL,
+    /* Matched to T8132FamilyPkg/AcpiTables/CSRT.aslc & hv_aic_aliases_t8132[]:
+     *   port 0, 1: identical to J713; port 2: USB-C only (no acio2);
+     *   port 3: mbox=951(1503)/952(1502), rx0=954(1485), tx0=953(1473), dart-acio=946(1500), apciec=947(1453), dart-apciec=944(1454) */
+    .Usb4PortIrqs         = {
+      { 971U, 972U, 974U, 973U, 968U, 969U, 960U },
+      { 961U, 962U, 957U, 956U, 958U, 959U, 950U },
+      { 0U },
+      { 951U, 952U, 954U, 953U, 946U, 947U, 944U },
+    },
+    .Apciec0MsiGsivBase   = 0U,
+    .HasLioaTunable       = TRUE,
+    .AcioTunables         = mAcioV1Tunables,
+    .AcioTunableCount     = ARRAY_SIZE (mAcioV1Tunables),
+    .ApciecTunables       = mApciecV1Tunables,
+    .ApciecTunableCount   = ARRAY_SIZE (mApciecV1Tunables),
+    .DartTunableRegSize   = 0x20000U,
+    .HasDynCioReset       = TRUE,
+    .DynCioResetReg       = 0x08U,
+    .DynCioReqStride      = 1U,
+    .DynCioBusyBaseBit    = 16U,
+    .DynCioBusyStride     = 1U,
+    .DynCioPreBusyMask    = 0U,
+  },
+  {
+    /* J616s (Mac16,7 / T6040 / M4 Pro MacBook Pro 16-inch) */
+    .ChipId               = 0x6040U,
+    .BoardId              = 0x06U,
+    .BoardName            = "J616s",
+    .PolicyChosenProp     = NULL,
+    .MaxPorts             = 3U,
+    .MaxSections          = 128U,
+    .TypecOemTableId      = "J616TYPC",
+    .TypecHid             = "AURAUSBC",
+    .TypecCid             = "AURA6038",
+    .Usb4OemTableId       = "J616USB4",
+    .Usb4Hid              = "AURAUSB4",
+    .Usb4Cid              = "AURA8159",
+    .AtcPortBase          = 0x0000000380000000ULL,
+    .AtcPortStride        = 0x0000000008000000ULL,
+    .Axi2afAliasPort      = 0xFFU,
+    .Axi2afAliasIpa       = 0ULL,
+    .TypecPreHandoffMmio  = {
+      { 0x0000000509188000ULL, 0x00004000ULL }, /* NUB_SPMI_A0 */
+      { 0x00000005083000A0ULL, 0x000000D0ULL }, /* PMGR_NUB_USBC (ATC0..3_COMMON_DP/USB_AON/USB/PHYMXWRAP) */
+      { 0x0000000502800390ULL, 0x00000008ULL }, /* PMGR_ATC_COMMON (ATC0_COMMON; disjoint from 0x398) */
+    },
+    .TypecPostHandoffMmio = { 0x0000000509198000ULL, 0x00004000ULL }, /* NUB_SPMI_A1 */
+    .TypecPortWindows     = mT6050TypecPortWindows,
+    .TypecPortWindowCount = ARRAY_SIZE (mT6050TypecPortWindows),
+    .TypecIrqs            = { 866U, 868U },
+    .TypecIrqCount        = 2U,
+    .Usb4PreHandoffMmio   = {
+      { 0x0000000502820000ULL, 0x00004000ULL }, /* CIO_RESET (pmgr reg[44]) */
+      { 0x0000000502800398ULL, 0x00000048ULL }, /* PMGR_ATC_CIO (0x398..0x3DF) */
+      { 0x00000005028003E0ULL, 0x00000060ULL }, /* PMGR_ATC_CIO_SUB (0x3E0..0x43F) */
+    },
+    .Usb4PostHandoffMmio  = { 0x0000000510824000ULL, 0x00004000ULL }, /* AOP_GPIO0 */
+    .Usb4PortWindows      = mT8142Usb4PortWindows,
+    .Usb4PortWindowCount  = ARRAY_SIZE (mT8142Usb4PortWindows),
+    .EcamBase             = 0x0000001C50000000ULL,
+    .EcamStride           = 0x0000000010000000ULL,
+    .EcamMapSize          = 0x01000000ULL,
+    /* Matched to T6040FamilyPkg/AcpiTables/CSRT.aslc & hv_aic_aliases_t6040[]:
+     *   port 0: mbox=935/934, rx0=975(1774), tx0=976(1762), dart-acio=974(1789), apciec=973(1605), dart-apciec=972(1606)
+     *   port 1: mbox=945/944, rx0=966(1822), tx0=967(1810), dart-acio=965(1837), apciec=964(1637), dart-apciec=963(1638)
+     *   port 2: mbox=955/954, rx0=933(1870), tx0=962(1858), dart-acio=932(1885), apciec=931(1669), dart-apciec=930(1670) */
+    .Usb4PortIrqs         = {
+      { 935U, 934U, 975U, 976U, 974U, 973U, 972U },
+      { 945U, 944U, 966U, 967U, 965U, 964U, 963U },
+      { 955U, 954U, 933U, 962U, 932U, 931U, 930U },
+      { 0U },
+    },
+    .Apciec0MsiGsivBase   = 0U,
+    .HasLioaTunable       = TRUE,
+    .AcioTunables         = mAcioV2Tunables,
+    .AcioTunableCount     = ARRAY_SIZE (mAcioV2Tunables),
+    .ApciecTunables       = mApciecV2Tunables,
+    .ApciecTunableCount   = ARRAY_SIZE (mApciecV2Tunables),
+    .DartTunableRegSize   = 0x0C000U,
+    .HasDynCioReset       = TRUE,
+    .DynCioResetReg       = 0x2024U,
+    .DynCioReqStride      = 1U,
+    .DynCioBusyBaseBit    = 16U,
+    .DynCioBusyStride     = 1U,
+    .DynCioPreBusyMask    = 0U,
+  },
+  {
+    /* J616c (Mac16,5 / T6041 / M4 Max MacBook Pro 16-inch) */
+    .ChipId               = 0x6041U,
+    .BoardId              = 0x06U,
+    .BoardName            = "J616c",
+    .PolicyChosenProp     = NULL,
+    .MaxPorts             = 3U,
+    .MaxSections          = 128U,
+    .TypecOemTableId      = "J616TYPC",
+    .TypecHid             = "AURAUSBC",
+    .TypecCid             = "AURA6038",
+    .Usb4OemTableId       = "J616USB4",
+    .Usb4Hid              = "AURAUSB4",
+    .Usb4Cid              = "AURA8159",
+    .AtcPortBase          = 0x0000000380000000ULL,
+    .AtcPortStride        = 0x0000000008000000ULL,
+    .Axi2afAliasPort      = 0xFFU,
+    .Axi2afAliasIpa       = 0ULL,
+    .TypecPreHandoffMmio  = {
+      { 0x0000000509188000ULL, 0x00004000ULL }, /* NUB_SPMI_A0 */
+      { 0x00000005083000A0ULL, 0x000000D0ULL }, /* PMGR_NUB_USBC */
+      { 0x0000000502800390ULL, 0x00000008ULL }, /* PMGR_ATC_COMMON */
+    },
+    .TypecPostHandoffMmio = { 0x0000000509198000ULL, 0x00004000ULL }, /* NUB_SPMI_A1 */
+    .TypecPortWindows     = mT6050TypecPortWindows,
+    .TypecPortWindowCount = ARRAY_SIZE (mT6050TypecPortWindows),
+    .TypecIrqs            = { 866U, 868U },
+    .TypecIrqCount        = 2U,
+    .Usb4PreHandoffMmio   = {
+      { 0x0000000502820000ULL, 0x00004000ULL }, /* CIO_RESET */
+      { 0x0000000502800398ULL, 0x00000048ULL }, /* PMGR_ATC_CIO */
+      { 0x00000005028003E0ULL, 0x00000060ULL }, /* PMGR_ATC_CIO_SUB */
+    },
+    .Usb4PostHandoffMmio  = { 0x0000000510824000ULL, 0x00004000ULL }, /* AOP_GPIO0 */
+    .Usb4PortWindows      = mT8142Usb4PortWindows,
+    .Usb4PortWindowCount  = ARRAY_SIZE (mT8142Usb4PortWindows),
+    .EcamBase             = 0x0000001C50000000ULL,
+    .EcamStride           = 0x0000000010000000ULL,
+    .EcamMapSize          = 0x01000000ULL,
+    .Usb4PortIrqs         = {
+      { 935U, 934U, 975U, 976U, 974U, 973U, 972U },
+      { 945U, 944U, 966U, 967U, 965U, 964U, 963U },
+      { 955U, 954U, 933U, 962U, 932U, 931U, 930U },
+      { 0U },
+    },
+    .Apciec0MsiGsivBase   = 0U,
+    .HasLioaTunable       = TRUE,
+    .AcioTunables         = mAcioV2Tunables,
+    .AcioTunableCount     = ARRAY_SIZE (mAcioV2Tunables),
+    .ApciecTunables       = mApciecV2Tunables,
+    .ApciecTunableCount   = ARRAY_SIZE (mApciecV2Tunables),
+    .DartTunableRegSize   = 0x0C000U,
+    .HasDynCioReset       = TRUE,
+    .DynCioResetReg       = 0x2024U,
+    .DynCioReqStride      = 1U,
+    .DynCioBusyBaseBit    = 16U,
+    .DynCioBusyStride     = 1U,
+    .DynCioPreBusyMask    = 0U,
   },
 };
 
@@ -1861,7 +2126,8 @@ BuildDynamicUsbBoardFromAdt (
 
     /* Populate TYPC per-port window template (LIOA inserted below once AnyLioa finalized). */
     OutBoard->DynTypecPortMmio[p][0].Base = CoreBase;
-    OutBoard->DynTypecPortMmio[p][0].Size = (ChipId == 0x6050U) ? 0x254000ULL : 0x58000ULL;
+    OutBoard->DynTypecPortMmio[p][0].Size =
+      ((ChipId == 0x6050U) || (ChipId == 0x6040U) || (ChipId == 0x6041U)) ? 0x254000ULL : 0x58000ULL;
     OutBoard->DynTypecPortMmio[p][1].Base = Axi2afBase;
     OutBoard->DynTypecPortMmio[p][1].Size = Axi2afSz;
     OutBoard->DynTypecPortMmio[p][2].Base = Axi2afBase + 0x20000ULL; /* lioa slot */
@@ -2187,6 +2453,7 @@ AuraInstallUsbTables (
   UINT32                     BoardId = 0;
   CONST AURA_USB_BOARD_DESC  *Board;
   UINT32                     GuestMask = 0;
+  UINT32                     Usb4GuestMask = 0;
   UINT32                     ProxyUsb4Mask = 0;
   UINT32                     RequestedProxyUsb4Mask = 0;
   UINT32                     p;
@@ -2270,11 +2537,26 @@ AuraInstallUsbTables (
     return EFI_NOT_FOUND;
   }
 
+  /* Filter USB4 ports to those that actually have both an ACIO node in ADT and
+   * configured IRQs (e.g. J773g has USB-C on port 2 without acio2). */
+  if (Board->Usb4OemTableId != NULL) {
+    for (p = 0; p < Board->MaxPorts; p++) {
+      CHAR8  AcioName[16];
+      if ((GuestMask & (1U << p)) == 0U) {
+        continue;
+      }
+      AsciiSPrint (AcioName, sizeof (AcioName), "acio%u", p);
+      if ((dt_get (AcioName) != NULL) && (Board->Usb4PortIrqs[p][0] != 0U)) {
+        Usb4GuestMask |= (1U << p);
+      }
+    }
+  }
+
   if (!BuilderInit (&TypecBuilder, Board->MaxSections)) {
     DEBUG ((DEBUG_ERROR, "Aura USB-C ACPI (%a): failed to allocate reserved handoff table\n", Board->BoardName));
     return EFI_OUT_OF_RESOURCES;
   }
-  if ((Board->Usb4OemTableId != NULL) && !BuilderInit (&Usb4Builder, Board->MaxSections)) {
+  if ((Board->Usb4OemTableId != NULL) && (Usb4GuestMask != 0U) && !BuilderInit (&Usb4Builder, Board->MaxSections)) {
     DEBUG ((DEBUG_ERROR, "Aura USB4 ACPI (%a): failed to allocate reserved handoff table\n", Board->BoardName));
     return EFI_OUT_OF_RESOURCES;
   }
@@ -2290,7 +2572,7 @@ AuraInstallUsbTables (
     /* 1. Extract live ADT ATCPHY tunables + CIO lane RX quirk. */
     AsciiSPrint (NodeName, sizeof (NodeName), "atc-phy%u", p);
     Node = dt_get (NodeName);
-    if (ChipId == 0x6050U) {
+    if ((ChipId == 0x6050U) || (ChipId == 0x6040U) || (ChipId == 0x6041U)) {
       BuilderExtractFromNode (
         &TypecBuilder, Node, (UINT16)p,
         mT6050AtcPhyTunables, ARRAY_SIZE (mT6050AtcPhyTunables)
@@ -2323,7 +2605,7 @@ AuraInstallUsbTables (
     }
 
     /* 3. Extract live ADT acio + DROM + dart-acio + apciec + dart-apciec tunables. */
-    if (Board->Usb4OemTableId != NULL) {
+    if ((Board->Usb4OemTableId != NULL) && ((Usb4GuestMask & (1U << p)) != 0U)) {
       AsciiSPrint (NodeName, sizeof (NodeName), "acio%u", p);
       Node = dt_get (NodeName);
       if (Node != NULL) {
@@ -2364,7 +2646,7 @@ AuraInstallUsbTables (
   BuilderAppendRaw (&TypecBuilder, AURA_USBC_SEC_HW_DESC, 0U, &HwDesc, sizeof (HwDesc));
   BuilderFinalize (&TypecBuilder, Board, GuestMask, ProxyUsb4Mask);
 
-  if (Board->Usb4OemTableId != NULL) {
+  if ((Board->Usb4OemTableId != NULL) && (Usb4GuestMask != 0U)) {
     BuilderAppendRaw (&Usb4Builder, AURA_USBC_SEC_HW_DESC, 0U, &HwDesc, sizeof (HwDesc));
     /* 4. Append Thunderbolt PCIe IOMMU & Resizable BAR policy + live ADT BAR windows. */
     ZeroMem (&mUsb4PolicyState, sizeof (mUsb4PolicyState));
@@ -2374,7 +2656,9 @@ AuraInstallUsbTables (
     mUsb4PolicyState.Policy.DramBase           = dt_get_u64 ("chosen", "dram-base", 0);
     mUsb4PolicyState.Policy.DramSize           = dt_get_u64 ("chosen", "dram-size", 0);
     for (p = 0; (p < Board->MaxPorts) && (p < AURA_USB4_MAX_POLICY_PORTS); p++) {
-      ExtractApciecRanges (p, Board, &mUsb4PolicyState.Policy.Ports[p]);
+      if ((Usb4GuestMask & (1U << p)) != 0U) {
+        ExtractApciecRanges (p, Board, &mUsb4PolicyState.Policy.Ports[p]);
+      }
     }
     {
       UINT32  SecIdxBefore = Usb4Builder.SectionCount;
@@ -2390,17 +2674,17 @@ AuraInstallUsbTables (
       }
     }
 
-    BuilderFinalize (&Usb4Builder, Board, GuestMask, ProxyUsb4Mask);
+    BuilderFinalize (&Usb4Builder, Board, Usb4GuestMask, ProxyUsb4Mask & Usb4GuestMask);
   }
 
   DEBUG ((
     DEBUG_INIT | DEBUG_INFO,
-    "Aura USB-C/USB4 handoff built (%a): guest=0x%x proxy_usb4=0x%x TYPC=%u sections (%u B), USB4=%u sections (%u B)\n",
+    "Aura USB-C/USB4 handoff built (%a): guest=0x%x usb4=0x%x proxy_usb4=0x%x TYPC=%u sections (%u B), USB4=%u sections (%u B)\n",
     Board->BoardName,
-    GuestMask, ProxyUsb4Mask,
+    GuestMask, Usb4GuestMask, ProxyUsb4Mask,
     TypecBuilder.SectionCount, TypecBuilder.PayloadCursor,
-    (Board->Usb4OemTableId != NULL) ? Usb4Builder.SectionCount : 0U,
-    (Board->Usb4OemTableId != NULL) ? Usb4Builder.PayloadCursor : 0U
+    ((Board->Usb4OemTableId != NULL) && (Usb4GuestMask != 0U)) ? Usb4Builder.SectionCount : 0U,
+    ((Board->Usb4OemTableId != NULL) && (Usb4GuestMask != 0U)) ? Usb4Builder.PayloadCursor : 0U
     ));
 
   Status = InstallTypecSsdt (AcpiTable, Board, GuestMask, (UINT64)(UINTN)TypecBuilder.Buffer);
@@ -2408,13 +2692,13 @@ AuraInstallUsbTables (
     DEBUG ((DEBUG_ERROR, "Aura USB-C ACPI (%a): TYPC SSDT install failed: %r\n", Board->BoardName, Status));
   }
 
-  if (Board->Usb4OemTableId != NULL) {
+  if ((Board->Usb4OemTableId != NULL) && (Usb4GuestMask != 0U)) {
     UINTN       Usb4Handle = 0;
     EFI_HANDLE  ProtHandle = NULL;
     Status = InstallUsb4Ssdt (
                AcpiTable,
                Board,
-               GuestMask,
+               Usb4GuestMask,
                (UINT64)(UINTN)Usb4Builder.Buffer,
                &mUsb4PolicyState.Policy,
                &Usb4Handle
@@ -2425,7 +2709,7 @@ AuraInstallUsbTables (
       mUsb4PolicyState.Protocol.UpdatePolicy = AuraUsb4UpdatePolicy;
       mUsb4PolicyState.AcpiTable             = AcpiTable;
       mUsb4PolicyState.Board                 = Board;
-      mUsb4PolicyState.GuestPortMask         = GuestMask;
+      mUsb4PolicyState.GuestPortMask         = Usb4GuestMask;
       mUsb4PolicyState.HandoffBuf            = Usb4Builder.Buffer;
       mUsb4PolicyState.Usb4TableHandle       = Usb4Handle;
       mUsb4PolicyState.Active                = TRUE;

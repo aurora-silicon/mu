@@ -183,8 +183,11 @@ STATIC EFI_STATUS AppleSiliconPciePlatformDxeSetupPciePort(APPLE_PCIE_COMPLEX_IN
     case 0x6020:
     case 0x6021:
     case 0x6022:
+    case 0x8132:
+    case 0x6040:
+    case 0x6041:
       //
-      // no PHY_LANE_CTL on T602X SoCs
+      // no PHY_LANE_CTL on T602X / T8132 / T604x SoCs
       //
       break;
     default:
@@ -239,8 +242,11 @@ STATIC EFI_STATUS AppleSiliconPciePlatformDxeSetupPciePort(APPLE_PCIE_COMPLEX_IN
     case 0x6020:
     case 0x6021:
     case 0x6022:
+    case 0x8132:
+    case 0x6040:
+    case 0x6041:
       //
-      // no PHY_LANE_CTL on T602X SoCs
+      // no PHY_LANE_CTL on T602X / T8132 / T604x SoCs
       //
       break;
     default:
@@ -254,8 +260,11 @@ STATIC EFI_STATUS AppleSiliconPciePlatformDxeSetupPciePort(APPLE_PCIE_COMPLEX_IN
     case 0x6020:
     case 0x6021:
     case 0x6022:
+    case 0x8132:
+    case 0x6040:
+    case 0x6041:
       //
-      // no PORT_REFCLK on T602X SoCs per Asahi driver.
+      // no PORT_REFCLK on T602X / T8132 / T604x SoCs per Asahi driver.
       //
       break;
     default:
@@ -275,6 +284,9 @@ STATIC EFI_STATUS AppleSiliconPciePlatformDxeSetupPciePort(APPLE_PCIE_COMPLEX_IN
     case 0x6020:
     case 0x6021:
     case 0x6022:
+    case 0x8132:
+    case 0x6040:
+    case 0x6041:
       AppleSiliconPcieSetBits(PORT_PERST_OFF, PciePortInfo->DeviceBaseAddress + PORT_T602X_PERST);
       break;
     default:
@@ -327,6 +339,9 @@ STATIC EFI_STATUS AppleSiliconPciePlatformDxeSetupPciePort(APPLE_PCIE_COMPLEX_IN
     case 0x6020:
     case 0x6021:
     case 0x6022:
+    case 0x8132:
+    case 0x6040:
+    case 0x6041:
       AppleSiliconPcieSetBits(PHY_LANE_CFG_REFCLKCGEN, PciePortInfo->DevicePhyBaseAddress + PHY_LANE_CFG);
       break;
     default:

@@ -4,7 +4,6 @@
       "name": "shape-0",
       "platforms": [
         "MacBookAir13M3.fdf",
-        "MacBookAir13M4.fdf",
         "MacBookAir15M2.fdf",
         "MacBookAir15M3.fdf",
         "MacBookAir15M4.fdf",
@@ -26,7 +25,6 @@
         "MacBookProEarly2023.fdf",
         "MacMini2023.fdf",
         "MacMini2023M2.fdf",
-        "MacMini2024.fdf",
         "MacPro2023.fdf",
         "MacStudioMax2023.fdf",
         "MacStudioUltra2022.fdf",
@@ -511,10 +509,14 @@
     {
       "name": "shape-7",
       "platforms": [
+        "MacBookAir13M4.fdf",
         "MacBookAir15M5.fdf",
         "MacBookAir2026.fdf",
         "MacBookPro14M3Pro.fdf",
-        "MacBookPro14M5Pro.fdf"
+        "MacBookPro14M5Pro.fdf",
+        "MacBookPro16M4Max.fdf",
+        "MacBookPro16M4Pro.fdf",
+        "MacMini2024.fdf"
       ],
       "modules": [
         "INF AppleSiliconPkg/Override/Generated/MdeModulePkg/Core/Dxe/DxeMain.inf",

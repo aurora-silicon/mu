@@ -316,9 +316,9 @@ DEVICES = {
     },
     "j713": {
         "platform": "MacBookAir13M4",
-        "description": "MacBook Air (13-inch, M4, 2024)",
+        "description": "MacBook Air (13-inch, M4, 2025)",
         "fd": "MACBOOKAIR13M4_EFI.fd",
-        "on": (),
+        "on": ("storage", "wireless", "battery"),
     },
     "j715": {
         "platform": "MacBookAir15M4",
@@ -330,7 +330,19 @@ DEVICES = {
         "platform": "MacMini2024",
         "description": "Mac mini (M4, 2024)",
         "fd": "MACMINI2024_EFI.fd",
-        "on": (),
+        "on": ("storage", "wireless"),
+    },
+    "j616s": {
+        "platform": "MacBookPro16M4Pro",
+        "description": "MacBook Pro (16-inch, M4 Pro, 2024)",
+        "fd": "MACBOOKPRO16M4PRO_EFI.fd",
+        "on": ("storage", "wireless", "battery"),
+    },
+    "j616c": {
+        "platform": "MacBookPro16M4Max",
+        "description": "MacBook Pro (16-inch, M4 Max, 2024)",
+        "fd": "MACBOOKPRO16M4MAX_EFI.fd",
+        "on": ("storage", "wireless", "battery"),
     },
     "j514s": {
         "platform": "MacBookPro14M3Pro",
