@@ -327,23 +327,20 @@
             }
         }
         //
-        // Die 0, always present.
+        // Die 0, always present. Full 12-core T6020/T6021 layout; AcpiPlatformDxe
+        // patches \_SB.DIE0.CMAS from live ADT so 10-core J414s hides UIDs 7 and 11
+        // while 12-core J416s/J414c/J416c expose all 12 cores.
         //
         Device(DIE0) {
             Name(_HID, "ACPI0010") // all "processor containers" must have this HID
             Name(_UID, Zero) // unique identifier of the container
+            Name(CMAS, 0x0FFF)
             //
             // E-core cluster, present on all variants.
             //
             Device(CLU0) {
                 Name(_HID, "ACPI0010") // all "processor containers" must have this HID
                 Name(_UID, 0x1) // unique identifier of the container
-                // Method (_LPI, 0, NotSerialized) {
-                //     return(CLPI)
-                // }
-                //
-                // Bootstrap cluster, E-core 0
-                //
                 Device(CPU0) {
                     Name(_HID, "ACPI0007")
                     Name(_UID, 0)
@@ -353,12 +350,9 @@
                         Return (PLPI)
                     }
                     Method (_STA) {
-                        Return (0xF)
+                        If (And (\_SB.DIE0.CMAS, 0x001)) { Return (0xF) } Else { Return (0x0) }
                     }
                 }
-                //
-                // Bootstrap cluster, E-core 1
-                //
                 Device(CPU1) {
                     Name(_HID, "ACPI0007")
                     Name(_UID, 1)
@@ -368,12 +362,9 @@
                         Return (PLPI)
                     }
                     Method (_STA) {
-                        Return (0xF)
+                        If (And (\_SB.DIE0.CMAS, 0x002)) { Return (0xF) } Else { Return (0x0) }
                     }
                 }
-                //
-                // Bootstrap cluster, E-core 2
-                //
                 Device(CPU2) {
                     Name(_HID, "ACPI0007")
                     Name(_UID, 2)
@@ -383,12 +374,9 @@
                         Return (PLPI)
                     }
                     Method (_STA) {
-                        Return (0xF)
+                        If (And (\_SB.DIE0.CMAS, 0x004)) { Return (0xF) } Else { Return (0x0) }
                     }
                 }
-                //
-                // Bootstrap cluster, E-core 3
-                //
                 Device(CPU3) {
                     Name(_HID, "ACPI0007")
                     Name(_UID, 3)
@@ -398,7 +386,7 @@
                         Return (PLPI)
                     }
                     Method (_STA) {
-                        Return (0xF)
+                        If (And (\_SB.DIE0.CMAS, 0x008)) { Return (0xF) } Else { Return (0x0) }
                     }
                 }
             }
@@ -411,9 +399,6 @@
                 Method (_STA) {
                     Return (0xF)
                 }
-                // Method (_LPI, 0, NotSerialized) {
-                //     return(CLPI)
-                // }
                 Device(CPU4) {
                     Name(_HID, "ACPI0007")
                     Name(_UID, 0x4)
@@ -423,7 +408,7 @@
                         Return (PLPI)
                     }
                     Method (_STA) {
-                        Return (0xF)
+                        If (And (\_SB.DIE0.CMAS, 0x010)) { Return (0xF) } Else { Return (0x0) }
                     }
                 }
                 Device(CPU5) {
@@ -435,7 +420,7 @@
                         Return (PLPI)
                     }
                     Method (_STA) {
-                        Return (0xF)
+                        If (And (\_SB.DIE0.CMAS, 0x020)) { Return (0xF) } Else { Return (0x0) }
                     }
                 }
                 Device(CPU6) {
@@ -447,22 +432,9 @@
                         Return (PLPI)
                     }
                     Method (_STA) {
-                        Return (0xF)
+                        If (And (\_SB.DIE0.CMAS, 0x040)) { Return (0xF) } Else { Return (0x0) }
                     }
                 }
-            }
-            //
-            // P-core cluster 2, present on all variants
-            //
-            Device(CLU2) {
-                Name(_HID, "ACPI0010") // all "processor containers" must have this HID
-                Name(_UID, 0x3) // unique identifier of the container
-                Method (_STA) {
-                    Return (0xF)
-                }
-                // Method (_LPI, 0, NotSerialized) {
-                //     return(CLPI)
-                // }
                 Device(CPU7) {
                     Name(_HID, "ACPI0007")
                     Name(_UID, 0x7)
@@ -472,8 +444,18 @@
                         Return (PLPI)
                     }
                     Method (_STA) {
-                        Return (0xF)
+                        If (And (\_SB.DIE0.CMAS, 0x080)) { Return (0xF) } Else { Return (0x0) }
                     }
+                }
+            }
+            //
+            // P-core cluster 2, present on all variants.
+            //
+            Device(CLU2) {
+                Name(_HID, "ACPI0010") // all "processor containers" must have this HID
+                Name(_UID, 0x3) // unique identifier of the container
+                Method (_STA) {
+                    Return (0xF)
                 }
                 Device(CPU8) {
                     Name(_HID, "ACPI0007")
@@ -484,7 +466,7 @@
                         Return (PLPI)
                     }
                     Method (_STA) {
-                        Return (0xF)
+                        If (And (\_SB.DIE0.CMAS, 0x100)) { Return (0xF) } Else { Return (0x0) }
                     }
                 }
                 Device(CPU9) {
@@ -496,7 +478,31 @@
                         Return (PLPI)
                     }
                     Method (_STA) {
-                        Return (0xF)
+                        If (And (\_SB.DIE0.CMAS, 0x200)) { Return (0xF) } Else { Return (0x0) }
+                    }
+                }
+                Device(CPUA) {
+                    Name(_HID, "ACPI0007")
+                    Name(_UID, 0xA)
+                    Name(_STR, Unicode ("Apple M2 Pro Performance Core 6"))
+                    Name(_DDN, "Apple M2 Pro Performance Core 6")
+                    Method (_LPI, 0, NotSerialized) {
+                        Return (PLPI)
+                    }
+                    Method (_STA) {
+                        If (And (\_SB.DIE0.CMAS, 0x400)) { Return (0xF) } Else { Return (0x0) }
+                    }
+                }
+                Device(CPUB) {
+                    Name(_HID, "ACPI0007")
+                    Name(_UID, 0xB)
+                    Name(_STR, Unicode ("Apple M2 Pro Performance Core 7"))
+                    Name(_DDN, "Apple M2 Pro Performance Core 7")
+                    Method (_LPI, 0, NotSerialized) {
+                        Return (PLPI)
+                    }
+                    Method (_STA) {
+                        If (And (\_SB.DIE0.CMAS, 0x800)) { Return (0xF) } Else { Return (0x0) }
                     }
                 }
             }

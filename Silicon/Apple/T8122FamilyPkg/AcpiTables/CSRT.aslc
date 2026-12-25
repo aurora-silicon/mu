@@ -1,8 +1,9 @@
 /** @file
-  T8122 / J613 (MacBook Air 13-inch, M3) native AIC3 Core System Resource Table.
+  T8122 (Apple M3: J613 13-inch / J615 15-inch MacBook Air) native AIC3 Core
+  System Resource Table.
 
-  Board-specific (board_id 0x30 and J613's USB interrupt aliases), so it is
-  J613BoardPkg's, not T8122FamilyPkg's, which every other M3 machine includes.
+  SoC-level table shared across T8122 platforms (J613 and J615 have identical
+  AIC3 MMIO, IRQ layout, and USB interrupt aliases).
 
   Byte-for-byte identical to the "t8122-j613" fixture emitted by
   Glass/drivers/AppleAic/emit_aic3_csrt.c
@@ -18,7 +19,7 @@
 #include <Base.h>
 #include <IndustryStandard/Acpi.h>
 
-#include <AcpiTables/T8122Topology.h>
+#include "T8122Topology.h"
 
 STATIC_ASSERT (
   T8122_CPU_COUNT == T8122_CLUSTER0_CORE_COUNT + T8122_CLUSTER1_CORE_COUNT &&

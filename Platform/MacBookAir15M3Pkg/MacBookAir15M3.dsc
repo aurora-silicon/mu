@@ -124,7 +124,7 @@
   BUILD_TARGETS                  = DEBUG|RELEASE
   SKUID_IDENTIFIER               = DEFAULT
   FLASH_DEFINITION               = MacBookAir15M3Pkg/MacBookAir15M3.fdf
-  SECURE_BOOT_ENABLE             = FALSE #disable secure boot for now
+  SECURE_BOOT_ENABLE             = TRUE
   AIC_BUILD                      = TRUE  # Mu uses native AIC; m1n1 supplies only the later Windows startup carrier
   NETWORK_TLS_ENABLE             = TRUE
   # Experimental only. Build with
@@ -158,8 +158,10 @@
   # filesystem that lacks it. Set FALSE to restore stock selection.
   gAppleSiliconPkgTokenSpaceGuid.PcdForceWindowsBootManager|TRUE
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModel|"MacBook Air (15-inch, M3, 2024)"
-  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber|"J615"
-  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku|"MacBook Air (15-inch, M3, 2024) (J615)"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber|"Mac15,13"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku|"MacBook Air (Mac15,13)"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosLiftAdtIdentity|TRUE
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosDisplayProductName|TRUE
   #
   # Finish exactly the deferred USB3 PIPE selected by the sealed build:
   # 0x2 = left boot-volume port for phase-1 no-XHC2 isolation;
@@ -192,10 +194,13 @@
 
 [Components.common]
 
-  GenericBoardPkg/AcpiTables/DeviceAcpiTables.inf
+  J613BoardPkg/AcpiTables/DeviceAcpiTables.inf
 
-!include GenericBoardPkg/GenericBoardPkg.dsc.inc
+!include J613BoardPkg/J613BoardPkg.dsc.inc
 !include MacBookAirFamilyPkg/MacBookAirFamily.dsc.inc
 !include T8122FamilyPkg/T8122FamilyPkg.dsc.inc
 !include AppleSiliconPkg/AppleSiliconPkg.dsc.inc
 !include AppleSiliconPkg/FrontpageDsc.inc
+
+[PcdsFixedAtBuild.common]
+  gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor|2

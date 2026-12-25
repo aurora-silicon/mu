@@ -16,10 +16,7 @@
   VERSION_STRING                 = 1.0
 
 [Sources]
-  #
-  # No CSRT here: it carries a board ID and that board's interrupt aliases, so
-  # it belongs to the board package (Platform/J613BoardPkg), as J514s's does.
-  #
+  CSRT.aslc
   Cpus.asl
   GTDT.aslc
   MADT_Static.aslc

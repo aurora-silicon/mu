@@ -82,6 +82,10 @@ DefinitionBlock ("Cpus.aml", "SSDT", 0x02, "Apple", "T6031CPU", 0x6031) {
     Device (DIE0) {
         Name (_HID, "ACPI0010")
         Name (_UID, 0)
+        // Bitmask of ADT-present processor UIDs (0..15), patched by AcpiPlatformDxe
+        // to match the trimmed MADT so binned dies (e.g. 14-core T6034 J514m/J516m)
+        // never expose phantom ACPI0007 processors with CM_PROB_FAILED_START.
+        Name (CMAS, 0xFFFF)
 
         // 4 efficiency core(s), device-tree cluster 0.
         Device (CL00) {
@@ -94,7 +98,7 @@ DefinitionBlock ("Cpus.aml", "SSDT", 0x02, "Apple", "T6031CPU", 0x6031) {
                 Name (_STR, Unicode ("Apple M3 Max Efficiency Core 0"))
                 Name (_DDN, "Apple M3 Max Efficiency Core 0")
                 Method (_LPI, 0, NotSerialized) { Return (PLPI) }
-                Method (_STA) { Return (0xF) }
+                Method (_STA) { If (And (\_SB.DIE0.CMAS, 0x0001)) { Return (0xF) } Else { Return (0x0) } }
             }
 
             Device (C001) {
@@ -103,7 +107,7 @@ DefinitionBlock ("Cpus.aml", "SSDT", 0x02, "Apple", "T6031CPU", 0x6031) {
                 Name (_STR, Unicode ("Apple M3 Max Efficiency Core 1"))
                 Name (_DDN, "Apple M3 Max Efficiency Core 1")
                 Method (_LPI, 0, NotSerialized) { Return (PLPI) }
-                Method (_STA) { Return (0xF) }
+                Method (_STA) { If (And (\_SB.DIE0.CMAS, 0x0002)) { Return (0xF) } Else { Return (0x0) } }
             }
 
             Device (C002) {
@@ -112,7 +116,7 @@ DefinitionBlock ("Cpus.aml", "SSDT", 0x02, "Apple", "T6031CPU", 0x6031) {
                 Name (_STR, Unicode ("Apple M3 Max Efficiency Core 2"))
                 Name (_DDN, "Apple M3 Max Efficiency Core 2")
                 Method (_LPI, 0, NotSerialized) { Return (PLPI) }
-                Method (_STA) { Return (0xF) }
+                Method (_STA) { If (And (\_SB.DIE0.CMAS, 0x0004)) { Return (0xF) } Else { Return (0x0) } }
             }
 
             Device (C003) {
@@ -121,7 +125,7 @@ DefinitionBlock ("Cpus.aml", "SSDT", 0x02, "Apple", "T6031CPU", 0x6031) {
                 Name (_STR, Unicode ("Apple M3 Max Efficiency Core 3"))
                 Name (_DDN, "Apple M3 Max Efficiency Core 3")
                 Method (_LPI, 0, NotSerialized) { Return (PLPI) }
-                Method (_STA) { Return (0xF) }
+                Method (_STA) { If (And (\_SB.DIE0.CMAS, 0x0008)) { Return (0xF) } Else { Return (0x0) } }
             }
         }
 
@@ -136,7 +140,7 @@ DefinitionBlock ("Cpus.aml", "SSDT", 0x02, "Apple", "T6031CPU", 0x6031) {
                 Name (_STR, Unicode ("Apple M3 Max Performance Core 0"))
                 Name (_DDN, "Apple M3 Max Performance Core 0")
                 Method (_LPI, 0, NotSerialized) { Return (PLPI) }
-                Method (_STA) { Return (0xF) }
+                Method (_STA) { If (And (\_SB.DIE0.CMAS, 0x0010)) { Return (0xF) } Else { Return (0x0) } }
             }
 
             Device (C005) {
@@ -145,7 +149,7 @@ DefinitionBlock ("Cpus.aml", "SSDT", 0x02, "Apple", "T6031CPU", 0x6031) {
                 Name (_STR, Unicode ("Apple M3 Max Performance Core 1"))
                 Name (_DDN, "Apple M3 Max Performance Core 1")
                 Method (_LPI, 0, NotSerialized) { Return (PLPI) }
-                Method (_STA) { Return (0xF) }
+                Method (_STA) { If (And (\_SB.DIE0.CMAS, 0x0020)) { Return (0xF) } Else { Return (0x0) } }
             }
 
             Device (C006) {
@@ -154,7 +158,7 @@ DefinitionBlock ("Cpus.aml", "SSDT", 0x02, "Apple", "T6031CPU", 0x6031) {
                 Name (_STR, Unicode ("Apple M3 Max Performance Core 2"))
                 Name (_DDN, "Apple M3 Max Performance Core 2")
                 Method (_LPI, 0, NotSerialized) { Return (PLPI) }
-                Method (_STA) { Return (0xF) }
+                Method (_STA) { If (And (\_SB.DIE0.CMAS, 0x0040)) { Return (0xF) } Else { Return (0x0) } }
             }
 
             Device (C007) {
@@ -163,7 +167,7 @@ DefinitionBlock ("Cpus.aml", "SSDT", 0x02, "Apple", "T6031CPU", 0x6031) {
                 Name (_STR, Unicode ("Apple M3 Max Performance Core 3"))
                 Name (_DDN, "Apple M3 Max Performance Core 3")
                 Method (_LPI, 0, NotSerialized) { Return (PLPI) }
-                Method (_STA) { Return (0xF) }
+                Method (_STA) { If (And (\_SB.DIE0.CMAS, 0x0080)) { Return (0xF) } Else { Return (0x0) } }
             }
 
             Device (C008) {
@@ -172,7 +176,7 @@ DefinitionBlock ("Cpus.aml", "SSDT", 0x02, "Apple", "T6031CPU", 0x6031) {
                 Name (_STR, Unicode ("Apple M3 Max Performance Core 4"))
                 Name (_DDN, "Apple M3 Max Performance Core 4")
                 Method (_LPI, 0, NotSerialized) { Return (PLPI) }
-                Method (_STA) { Return (0xF) }
+                Method (_STA) { If (And (\_SB.DIE0.CMAS, 0x0100)) { Return (0xF) } Else { Return (0x0) } }
             }
 
             Device (C009) {
@@ -181,7 +185,7 @@ DefinitionBlock ("Cpus.aml", "SSDT", 0x02, "Apple", "T6031CPU", 0x6031) {
                 Name (_STR, Unicode ("Apple M3 Max Performance Core 5"))
                 Name (_DDN, "Apple M3 Max Performance Core 5")
                 Method (_LPI, 0, NotSerialized) { Return (PLPI) }
-                Method (_STA) { Return (0xF) }
+                Method (_STA) { If (And (\_SB.DIE0.CMAS, 0x0200)) { Return (0xF) } Else { Return (0x0) } }
             }
         }
 
@@ -196,7 +200,7 @@ DefinitionBlock ("Cpus.aml", "SSDT", 0x02, "Apple", "T6031CPU", 0x6031) {
                 Name (_STR, Unicode ("Apple M3 Max Performance Core 0"))
                 Name (_DDN, "Apple M3 Max Performance Core 0")
                 Method (_LPI, 0, NotSerialized) { Return (PLPI) }
-                Method (_STA) { Return (0xF) }
+                Method (_STA) { If (And (\_SB.DIE0.CMAS, 0x0400)) { Return (0xF) } Else { Return (0x0) } }
             }
 
             Device (C011) {
@@ -205,7 +209,7 @@ DefinitionBlock ("Cpus.aml", "SSDT", 0x02, "Apple", "T6031CPU", 0x6031) {
                 Name (_STR, Unicode ("Apple M3 Max Performance Core 1"))
                 Name (_DDN, "Apple M3 Max Performance Core 1")
                 Method (_LPI, 0, NotSerialized) { Return (PLPI) }
-                Method (_STA) { Return (0xF) }
+                Method (_STA) { If (And (\_SB.DIE0.CMAS, 0x0800)) { Return (0xF) } Else { Return (0x0) } }
             }
 
             Device (C012) {
@@ -214,7 +218,7 @@ DefinitionBlock ("Cpus.aml", "SSDT", 0x02, "Apple", "T6031CPU", 0x6031) {
                 Name (_STR, Unicode ("Apple M3 Max Performance Core 2"))
                 Name (_DDN, "Apple M3 Max Performance Core 2")
                 Method (_LPI, 0, NotSerialized) { Return (PLPI) }
-                Method (_STA) { Return (0xF) }
+                Method (_STA) { If (And (\_SB.DIE0.CMAS, 0x1000)) { Return (0xF) } Else { Return (0x0) } }
             }
 
             Device (C013) {
@@ -223,7 +227,7 @@ DefinitionBlock ("Cpus.aml", "SSDT", 0x02, "Apple", "T6031CPU", 0x6031) {
                 Name (_STR, Unicode ("Apple M3 Max Performance Core 3"))
                 Name (_DDN, "Apple M3 Max Performance Core 3")
                 Method (_LPI, 0, NotSerialized) { Return (PLPI) }
-                Method (_STA) { Return (0xF) }
+                Method (_STA) { If (And (\_SB.DIE0.CMAS, 0x2000)) { Return (0xF) } Else { Return (0x0) } }
             }
 
             Device (C014) {
@@ -232,7 +236,7 @@ DefinitionBlock ("Cpus.aml", "SSDT", 0x02, "Apple", "T6031CPU", 0x6031) {
                 Name (_STR, Unicode ("Apple M3 Max Performance Core 4"))
                 Name (_DDN, "Apple M3 Max Performance Core 4")
                 Method (_LPI, 0, NotSerialized) { Return (PLPI) }
-                Method (_STA) { Return (0xF) }
+                Method (_STA) { If (And (\_SB.DIE0.CMAS, 0x4000)) { Return (0xF) } Else { Return (0x0) } }
             }
 
             Device (C015) {
@@ -241,7 +245,7 @@ DefinitionBlock ("Cpus.aml", "SSDT", 0x02, "Apple", "T6031CPU", 0x6031) {
                 Name (_STR, Unicode ("Apple M3 Max Performance Core 5"))
                 Name (_DDN, "Apple M3 Max Performance Core 5")
                 Method (_LPI, 0, NotSerialized) { Return (PLPI) }
-                Method (_STA) { Return (0xF) }
+                Method (_STA) { If (And (\_SB.DIE0.CMAS, 0x8000)) { Return (0xF) } Else { Return (0x0) } }
             }
         }
     }

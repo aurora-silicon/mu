@@ -27,11 +27,10 @@
 #include "T6020J414sTopology.h"
 
 //
-// J414s has ten active CPUs: four Blizzard cores followed by two three-core
-// Avalanche clusters.  CPU slots 7 and 11 are absent in the ADT and must not
-// be published.  T6020J414sTopology.h combines the live sparse ADT CPU list
-// with Linux's architectural MPIDR encoding; in particular P cores carry both
-// Aff2=1 and their Aff1 cluster number.
+// Full T6020/T6021 die has twelve CPUs: four Blizzard cores followed by two
+// four-core Avalanche clusters. On binned 10-core J414s parts (where slots 7
+// and 11 are absent in ADT), AcpiPlatformDxe trims MADT at runtime via
+// NtasiMadtTrim and shrinks the GICR range accordingly.
 //
 //
 // ASLC compiles this table outside the normal DXE PCD access path.  PCD-based

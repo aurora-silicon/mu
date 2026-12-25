@@ -33,8 +33,9 @@
 // would hand Windows an audio DMA engine at the wrong physical address.
 //
 STATIC_ASSERT (
-  FixedPcdGet32 (PcdAppleSocIdentifier) == 0x6020,
-  "media publication carries J414s addresses; see Include/Platform/NtasiMediaJ414s.h"
+  (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x6020) ||
+  (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x6021),
+  "media publication carries J414s/T602x addresses; see Include/Platform/NtasiMediaJ414s.h"
   );
 #endif
 

@@ -187,6 +187,12 @@ DEVICES = {
         "fd": "J815MACBOOKAIR15M5_EFI.fd",
         "on": ("storage", "battery"),
     },
+    "j704": {
+        "platform": "MacBookProLate2025",
+        "description": "MacBook Pro (14-inch, M5, 2025)",
+        "fd": "J704MACBOOKPROLATE2025_EFI.fd",
+        "on": ("storage", "battery"),
+    },
     "j804": {
         "platform": "MacBookPro2026",
         "description": "MacBook Pro (14-inch, M6, 2026)",
@@ -197,6 +203,24 @@ DEVICES = {
         "platform": "MacBookPro14M5Pro",
         "description": "MacBook Pro (14-inch, M5 Pro, 2026)",
         "fd": "J714sMacBookPro14M5Pro_EFI.fd",
+        "on": ("storage", "battery"),
+    },
+    "j716s": {
+        "platform": "MacBookPro16M5Pro",
+        "description": "MacBook Pro (16-inch, M5 Pro, 2026)",
+        "fd": "MACBOOKPRO16M5PRO_EFI.fd",
+        "on": ("storage", "battery"),
+    },
+    "j714c": {
+        "platform": "MacBookPro14M5Max",
+        "description": "MacBook Pro (14-inch, M5 Max, 2026)",
+        "fd": "MACBOOKPRO14M5MAX_EFI.fd",
+        "on": ("storage", "battery"),
+    },
+    "j716c": {
+        "platform": "MacBookPro16M5Max",
+        "description": "MacBook Pro (16-inch, M5 Max, 2026)",
+        "fd": "MACBOOKPRO16M5MAX_EFI.fd",
         "on": ("storage", "battery"),
     },
     #
@@ -324,7 +348,7 @@ DEVICES = {
         "platform": "MacBookAir15M4",
         "description": "MacBook Air (15-inch, M4, 2025)",
         "fd": "MACBOOKAIR15M4_EFI.fd",
-        "on": (),
+        "on": ("storage", "wireless", "battery"),
     },
     "j773g": {
         "platform": "MacMini2024",
@@ -332,10 +356,22 @@ DEVICES = {
         "fd": "MACMINI2024_EFI.fd",
         "on": ("storage", "wireless"),
     },
+    "j614s": {
+        "platform": "MacBookPro14M4Pro",
+        "description": "MacBook Pro (14-inch, M4 Pro, 2024)",
+        "fd": "MACBOOKPRO14M4PRO_EFI.fd",
+        "on": ("storage", "wireless", "battery"),
+    },
     "j616s": {
         "platform": "MacBookPro16M4Pro",
         "description": "MacBook Pro (16-inch, M4 Pro, 2024)",
         "fd": "MACBOOKPRO16M4PRO_EFI.fd",
+        "on": ("storage", "wireless", "battery"),
+    },
+    "j614c": {
+        "platform": "MacBookPro14M4Max",
+        "description": "MacBook Pro (14-inch, M4 Max, 2024)",
+        "fd": "MACBOOKPRO14M4MAX_EFI.fd",
         "on": ("storage", "wireless", "battery"),
     },
     "j616c": {
@@ -354,13 +390,13 @@ DEVICES = {
         "platform": "MacBookPro16M3Pro",
         "description": "MacBook Pro (16-inch, M3 Pro, Nov 2023)",
         "fd": "MACBOOKPRO16M3PRO_EFI.fd",
-        "on": (),
+        "on": ("storage", "wireless", "battery", "mca"),
     },
     "j514c": {
         "platform": "MacBookPro14M3Max",
         "description": "MacBook Pro (14-inch, M3 Max, 16 CPU cores, Nov 2023)",
         "fd": "MACBOOKPRO14M3MAX_EFI.fd",
-        "on": (),
+        "on": ("storage", "wireless", "battery", "mca"),
     },
     "j516c": {
         "platform": "MacBookPro16M3Max",
@@ -372,13 +408,13 @@ DEVICES = {
         "platform": "MacBookPro14M3Max14Core",
         "description": "MacBook Pro (14-inch, M3 Max, 14 CPU cores, Nov 2023)",
         "fd": "MACBOOKPRO14M3MAX14CORE_EFI.fd",
-        "on": (),
+        "on": ("storage", "wireless", "battery", "mca"),
     },
     "j516m": {
         "platform": "MacBookPro16M3Max14Core",
         "description": "MacBook Pro (16-inch, M3 Max, 14 CPU cores, Nov 2023)",
         "fd": "MACBOOKPRO16M3MAX14CORE_EFI.fd",
-        "on": (),
+        "on": ("storage", "wireless", "battery", "mca"),
     },
     "j575d": {
         "platform": "MacStudioUltra2025",

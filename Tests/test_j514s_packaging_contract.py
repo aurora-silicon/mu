@@ -8,8 +8,8 @@ unpowered root complex, or J516s reporting J514s's interrupt aliases.
 
 - One FADT: MacBookProFamilyPkg's. A board FADT next to it makes the
   family one (S0ix) depend on install order.
-- The CSRT is J514s data (board ID 0x04, its USB aliases), so it lives in
-  J514sBoardPkg, not in T6030FamilyPkg, which J516s also includes.
+- The CSRT is T6030 SoC data (identical AIC3 MMIO and USB + USB4 aliases across
+  J514s and J516s), so it lives in T6030FamilyPkg, not J514sBoardPkg.
 - PCI0 is gated on \\_SB.PCEN, which AcpiPlatformDxe sets only after PEI
   authenticated Aura's PCIe/DART handoff; that needs the wireless handoff
   built in.
@@ -65,10 +65,11 @@ class J514sPackagingContract(unittest.TestCase):
         fdf = PLATFORM_DSC.with_suffix(".fdf").read_text()
         self.assertRegex(fdf, r"DEFINE PLATFORM_FAMILY_PKG = MacBookProFamilyPkg\b")
 
-    def test_csrt_is_board_data(self) -> None:
-        self.assertIn("CSRT.aslc", sources(BOARD_TABLES_INF))
-        self.assertNotIn("CSRT.aslc", sources(T6030_TABLES_INF))
-        self.assertFalse((T6030_TABLES_INF.parent / "CSRT.aslc").exists())
+    def test_csrt_is_soc_data(self) -> None:
+        self.assertIn("CSRT.aslc", sources(T6030_TABLES_INF))
+        self.assertTrue((T6030_TABLES_INF.parent / "CSRT.aslc").exists())
+        self.assertNotIn("CSRT.aslc", sources(BOARD_TABLES_INF))
+        self.assertFalse((BOARD / "AcpiTables/CSRT.aslc").exists())
 
     def test_pci0_waits_for_aura_pcie_handoff(self) -> None:
         self.assertEqual(pcd_value(BOARD_DSC_INC, PCIE_PCD), "TRUE")

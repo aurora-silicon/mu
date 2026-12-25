@@ -66,6 +66,7 @@ CPUS_PAIRED_DSDTS = [
 
 BOARD_CPU_DSDTS = [
     ROOT / "Platform/J813BoardPkg/AcpiTables/DSDT.asl",
+    ROOT / "Platform/J815BoardPkg/AcpiTables/DSDT.asl",
     ROOT / "Platform/J804BoardPkg/AcpiTables/DSDT.asl",
     ROOT / "Platform/MacBookAirMid2020Pkg/AcpiTables/DSDT.asl",
     ROOT / "Platform/J414sBoardPkg/AcpiTables/DSDT.asl",
@@ -642,6 +643,8 @@ class TestLps0AndLpi(unittest.TestCase):
                     validate_plpi_and_cpu_lpi(self, str(cpus_asl.relative_to(ROOT)), dsl)
                     if cpus_asl.parent.parent.name == "T6030FamilyPkg":
                         self.assertIn("Name (CMAS, 0x0FFF)", dsl)
+                    if cpus_asl.parent.parent.name == "T6031FamilyPkg":
+                        self.assertIn("Name (CMAS, 0xFFFF)", dsl)
         # Ensure no DSDT paired with Cpus.asl defines \_SB.PLPI (AE_ALREADY_EXISTS).
         for dsdt in CPUS_PAIRED_DSDTS:
             with self.subTest(paired_dsdt=str(dsdt.relative_to(ROOT))):

@@ -78,7 +78,8 @@ SelectGenericGpuSocInfo (
     case 0x6022U: *CidOut = "AURA6022"; *OasBitsOut = 42U; return TRUE;
     case 0x8122U: *CidOut = "AURA8122"; *OasBitsOut = 42U; return TRUE;
     case 0x6030U: *CidOut = "AURA6030"; *OasBitsOut = 42U; return TRUE;
-    case 0x6031U: *CidOut = "AURA6031"; *OasBitsOut = 42U; return TRUE;
+    case 0x6031U:
+    case 0x6034U: *CidOut = "AURA6031"; *OasBitsOut = 42U; return TRUE;
     case 0x6032U:
       /* T6032 (M3 Ultra) is explicitly refused. */
       return FALSE;

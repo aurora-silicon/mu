@@ -21,15 +21,15 @@
 #ifndef T6020_J414S_TOPOLOGY_H_
 #define T6020_J414S_TOPOLOGY_H_
 
-#define T6020_J414S_CPU_COUNT              10
+#define T6020_J414S_CPU_COUNT              12
 #define T6020_J414S_CLUSTER_COUNT           3
 #define T6020_J414S_E_CORE_COUNT            4
-#define T6020_J414S_P0_CORE_COUNT           3
-#define T6020_J414S_P1_CORE_COUNT           3
+#define T6020_J414S_P0_CORE_COUNT           4
+#define T6020_J414S_P1_CORE_COUNT           4
 
 #define T6020_J414S_E_UID_BASE              0
 #define T6020_J414S_P0_UID_BASE             4
-#define T6020_J414S_P1_UID_BASE             7
+#define T6020_J414S_P1_UID_BASE             8
 
 #define T6020_J414S_E_L2_SIZE       0x00400000
 #define T6020_J414S_P0_L2_SIZE      0x01000000
@@ -76,20 +76,23 @@
 /*
  * X(LogicalUid, AdtCpuId, Aff2, Aff1, Aff0, EfficiencyClass)
  *
- * ACPI UIDs remain dense for Windows.  AdtCpuId preserves the sparse physical
- * IDs so validation can catch the absent cpu7/cpu11 slots without leaking that
- * sparseness into the OS-visible logical numbering.
+ * Full 12-core T6020/T6021 die topology (4E + 4P + 4P). On binned 10-core
+ * parts (e.g. J414s where slots 7 and 11 are absent in ADT), AcpiPlatformDxe
+ * trims MADT via NtasiMadtTrim, trims PPTT via AppleAcpiTrimPpttToUidMask,
+ * and patches \_SB.DIE0.CMAS in DSDT so absent slots are cleanly hidden.
  */
 #define T6020_J414S_CPU_LIST(X)                                                \
-  X (0,  0, 0, 0, 0, T6020_J414S_E_EFFICIENCY_CLASS)                         \
-  X (1,  1, 0, 0, 1, T6020_J414S_E_EFFICIENCY_CLASS)                         \
-  X (2,  2, 0, 0, 2, T6020_J414S_E_EFFICIENCY_CLASS)                         \
-  X (3,  3, 0, 0, 3, T6020_J414S_E_EFFICIENCY_CLASS)                         \
-  X (4,  4, 1, 1, 0, T6020_J414S_P_EFFICIENCY_CLASS)                         \
-  X (5,  5, 1, 1, 1, T6020_J414S_P_EFFICIENCY_CLASS)                         \
-  X (6,  6, 1, 1, 2, T6020_J414S_P_EFFICIENCY_CLASS)                         \
-  X (7,  8, 1, 2, 0, T6020_J414S_P_EFFICIENCY_CLASS)                         \
-  X (8,  9, 1, 2, 1, T6020_J414S_P_EFFICIENCY_CLASS)                         \
-  X (9, 10, 1, 2, 2, T6020_J414S_P_EFFICIENCY_CLASS)
+  X ( 0,  0, 0, 0, 0, T6020_J414S_E_EFFICIENCY_CLASS)                         \
+  X ( 1,  1, 0, 0, 1, T6020_J414S_E_EFFICIENCY_CLASS)                         \
+  X ( 2,  2, 0, 0, 2, T6020_J414S_E_EFFICIENCY_CLASS)                         \
+  X ( 3,  3, 0, 0, 3, T6020_J414S_E_EFFICIENCY_CLASS)                         \
+  X ( 4,  4, 1, 1, 0, T6020_J414S_P_EFFICIENCY_CLASS)                         \
+  X ( 5,  5, 1, 1, 1, T6020_J414S_P_EFFICIENCY_CLASS)                         \
+  X ( 6,  6, 1, 1, 2, T6020_J414S_P_EFFICIENCY_CLASS)                         \
+  X ( 7,  7, 1, 1, 3, T6020_J414S_P_EFFICIENCY_CLASS)                         \
+  X ( 8,  8, 1, 2, 0, T6020_J414S_P_EFFICIENCY_CLASS)                         \
+  X ( 9,  9, 1, 2, 1, T6020_J414S_P_EFFICIENCY_CLASS)                         \
+  X (10, 10, 1, 2, 2, T6020_J414S_P_EFFICIENCY_CLASS)                         \
+  X (11, 11, 1, 2, 3, T6020_J414S_P_EFFICIENCY_CLASS)
 
 #endif /* T6020_J414S_TOPOLOGY_H_ */

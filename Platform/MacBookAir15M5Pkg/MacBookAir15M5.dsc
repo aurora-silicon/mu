@@ -33,6 +33,9 @@
   DEFINE NTASI_J813_DISPLAY_DEVICE    = FALSE
   DEFINE NTASI_J813_UNIFIED_DISPLAY   = FALSE
   DEFINE NTASI_J813_GPU_LOCAL_POOL    = FALSE
+  # AOP audio (ACPI AURA8157, AppleAopAudio); needs an aura built with WINDOWS_AUDIO=1. Also
+  # makes the AOP sensors device (AURA8156) resource-less: its sensors are brokered over audio.
+  DEFINE NTASI_J813_AUDIO             = FALSE
   DEFINE MTP_HID_BUILD                = TRUE
   DEFINE NTASI_PLATFORM_BOOT_TIMEOUT  = 0
   DEFINE NTASI_DEBUG_PRINT_ERROR_LEVEL = 0xFFFFEF4F
@@ -40,15 +43,11 @@
   AIC_BUILD                      = TRUE
   NETWORK_TLS_ENABLE             = TRUE
 
-[BuildOptions.common]
-!if $(NTASI_ENABLE_CARRIER_AHCI) == TRUE
-  GCC:*_*_AARCH64_ASLPP_FLAGS = -DNTASI_J815_CARRIER_AHCI=1
-!endif
-
 [PcdsFixedAtBuild.common]
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModel|"MacBook Air (15-inch, M5, 2026)"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber|"Mac17,4"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku|"MacBook Air (Mac17,4)"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosDisplayProductName|TRUE
   # Boot Windows deterministically. The J815's internal ESP is shared with Linux,
   # whose \EFI\BOOT\BOOTAA64.EFI (GRUB) MsBootPolicy otherwise reaches first.
   # With this TRUE, the HDD boot element boots \EFI\Microsoft\Boot\bootmgfw.efi
@@ -68,3 +67,19 @@
   MdeModulePkg/Bus/Ata/AtaAtapiPassThru/AtaAtapiPassThru.inf
   MdeModulePkg/Bus/Ata/AtaBusDxe/AtaBusDxe.inf
 !endif
+
+[BuildOptions.common]
+  #
+  # J815 ASL feature switches reach the ASL preprocessor through this one ASLPP_FLAGS line;
+  # a second ASLPP_FLAGS line would replace it rather than append.
+  #
+  DEFINE J815_ASL_BASE = -DNTASI_J815_ASL=1
+  DEFINE J815_ASL_AUDIO = -DNTASI_J815_ASL=1
+!if $(NTASI_J813_AUDIO) == TRUE
+  DEFINE J815_ASL_AUDIO = -DNTASI_J813_AUDIO=1
+!endif
+  DEFINE J815_ASL_AHCI = -DNTASI_J815_ASL=1
+!if $(NTASI_ENABLE_CARRIER_AHCI) == TRUE
+  DEFINE J815_ASL_AHCI = -DNTASI_J815_CARRIER_AHCI=1
+!endif
+  GCC:*_*_AARCH64_ASLPP_FLAGS = $(J815_ASL_BASE) $(J815_ASL_AUDIO) $(J815_ASL_AHCI)

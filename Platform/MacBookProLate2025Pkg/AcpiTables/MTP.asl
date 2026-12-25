@@ -1,0 +1,4 @@
+// Shared T8142 ACPI table (canonical source: J813BoardPkg/AcpiTables/MTP.asl).
+// Copyright (c) 2026 Aurora Silicon
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+#include "../../J813BoardPkg/AcpiTables/MTP.asl"

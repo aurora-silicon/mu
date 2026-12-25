@@ -15,7 +15,6 @@
 [Sources]
   ANE.asl
   AOPA.asl
-  CSRT.aslc
   DBG2.aslc
   DSDT.asl
   GPUF.asl

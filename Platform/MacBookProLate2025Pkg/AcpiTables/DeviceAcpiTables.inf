@@ -1,13 +1,11 @@
 ## @file
-#  Borrowed from edk2-platforms/JunoPkg and AmpereAltraPkg, original header below.
-#  Copyright (c) 2025 AppleWOA authors
-#  ACPI table data and ASL sources required to boot the platform.
+#  ACPI table data and ASL sources for J704 (MacBook Pro 14-inch, M5, 2025).
 #
-#  Copyright (c) 2014-2017, ARM Ltd. All rights reserved.
+#  FADT comes from MacBookProFamilyPkg/AcpiTables/FADT.aslc (single FADT).
+#  No N1.asl: J704 uses Broadcom BCM4388 + GL9755 SDXC on apcie.
 #
 #  Copyright (c) 2026 Aurora Silicon
 #  SPDX-License-Identifier: BSD-2-Clause-Patent
-#
 ##
 
 [Defines]
@@ -18,9 +16,16 @@
   VERSION_STRING                 = 1.0
 
 [Sources]
+  ANE.asl
+  CPUF.asl
   DBG2.aslc
   DSDT.asl
-  FADT.aslc
+  ISP.asl
+  KBL.asl
+  MCFG.aslc
+  MTP.asl
+  SENS.asl
+  SMCG.asl
 
 [Packages]
   ArmPkg/ArmPkg.dec
@@ -29,6 +34,7 @@
   MdePkg/MdePkg.dec
   MdeModulePkg/MdeModulePkg.dec
   AppleSiliconPkg/AppleSiliconPkg.dec
+  J813BoardPkg/J813BoardPkg.dec
 
 [FixedPcd]
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultCreatorId          ## CONSUMES

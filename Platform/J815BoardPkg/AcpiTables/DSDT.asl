@@ -66,58 +66,58 @@
         })
 
         //
-        // Per processor low power states.
+        // Per-processor low power states (PSCI 1.1 FFixedHW).
         //
-        Name(PLPI, Package() {
+        Name (PLPI, Package () {
             0, // Version
             0, // Level Index
             2, // Count
-            Package() { // WFI for CPU
-            1, // Min residency (uS)
-            1, // Wake latency (uS)
-            1, // Flags (Enabled)
-            0, // Arch Context Flags
-            0, // Residency Counter Frequency
-            0, // No parent state
-            ResourceTemplate () {
-                Register (FFixedHW,
-                0x20,               // Bit Width
-                0x00,               // Bit Offset
-                0xFFFFFFFF,         // Architectural WFI
-                4,                  // Access Size (QWord)
-                )
+            Package () { // Architectural WFI
+                1, // Min residency (uS)
+                1, // Wake latency (uS)
+                1, // Flags (Enabled)
+                0, // Arch Context Flags (retention)
+                0, // Residency Counter Frequency
+                0, // No parent state
+                ResourceTemplate () {
+                    Register (FFixedHW,
+                        32,                  // Bit Width
+                        0,                   // Bit Offset
+                        0x00000000FFFFFFFF,  // Architectural WFI
+                        4                    // Access Size (QWord)
+                    )
+                },
+                ResourceTemplate () { // Null Residency Counter
+                    Register (SystemMemory, 0, 0, 0, 0)
+                },
+                ResourceTemplate () { // Null Usage Counter
+                    Register (SystemMemory, 0, 0, 0, 0)
+                },
+                "WFI"
             },
-            ResourceTemplate() { // Null Residency Counter
-                Register (SystemMemory, 0, 0, 0, 0)
-            },
-            ResourceTemplate() { // Null Usage Counter
-                Register (SystemMemory, 0, 0, 0, 0)
-            },
-            "WFI",
-            },
-            Package() { // Retention standby via PSCI CPU_SUSPEND
-            50, // Min residency (uS)
-            25, // Wake latency (uS)
-            1,  // Flags (Enabled)
-            0,  // Arch Context Flags (retention)
-            0,  // Residency Counter Frequency
-            1,  // Parent node can be in any state
-            ResourceTemplate () {
-                Register (FFixedHW,
-                0x20,               // Bit Width
-                0x00,               // Bit Offset
-                0x00000000,         // PSCI CPU_SUSPEND standby retention (StateType=0)
-                4,                  // Access Size (QWord)
-                )
-            },
-            ResourceTemplate() { // Null Residency Counter
-                Register (SystemMemory, 0, 0, 0, 0)
-            },
-            ResourceTemplate() { // Null Usage Counter
-                Register (SystemMemory, 0, 0, 0, 0)
-            },
-            "CoreRetention"
-            },
+            Package () { // PSCI 1.1 CPU_SUSPEND CorePowerDown
+                100, // Min residency (uS)
+                30,  // Wake latency (uS)
+                1,   // Flags (Enabled)
+                0,   // Arch Context Flags (retention)
+                0,   // Residency Counter Frequency
+                0,   // No parent state
+                ResourceTemplate () {
+                    Register (FFixedHW,
+                        32,                  // Bit Width
+                        0,                   // Bit Offset
+                        0x0000000000010000,  // PSCI CPU_SUSPEND power_state
+                        4                    // Access Size (QWord)
+                    )
+                },
+                ResourceTemplate () { // Null Residency Counter
+                    Register (SystemMemory, 0, 0, 0, 0)
+                },
+                ResourceTemplate () { // Null Usage Counter
+                    Register (SystemMemory, 0, 0, 0, 0)
+                },
+                "CorePowerDown"
+            }
         })
 
         //

@@ -130,9 +130,9 @@ AppleJ313GpuTableAdmitted (
 
   if (!AuraDtReadU32 ("/chosen", "chip-id", &Chip) ||
       !AuraDtReadU32 ("/chosen", "board-id", &Board) ||
-      (Chip != 0x8103) || (Board != 0x26))
+      (Chip != 0x8103))
   {
-    DEBUG ((DEBUG_WARN, "Aura J313 GPU: chip/board mismatch; withholding AURA8101\n"));
+    DEBUG ((DEBUG_WARN, "Aura J313 GPU: chip mismatch (0x%x/0x%x); withholding AURA8101\n", Chip, Board));
     return FALSE;
   }
 
