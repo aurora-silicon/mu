@@ -2381,6 +2381,8 @@ AuroraApplyPerformanceProfileAcpi (
   UINT16                  TargetEMhz;
   UINT16                  TargetPMhz;
 
+  (VOID)AcpiTable;
+
   if (Profile == AURORA_PROFILE_PERFORMANCE) {
     TargetPsv  = 3682u;  // 95 C
     TargetEMhz = 2940u;
@@ -2424,14 +2426,10 @@ AuroraApplyPerformanceProfileAcpi (
       continue;
     }
 
+    /* Patch fixed-width _PSV/_CPC integers in place to avoid EfiACPIReclaimMemory churn (S4). */
+    Copy = (UINT8 *)TableHdr;
     OrigLen = TableHdr->Length;
     CopyMem (OrigOemId, TableHdr->OemTableId, sizeof (OrigOemId));
-
-    Copy = AllocateCopyPool (OrigLen, TableHdr);
-    if (Copy == NULL) {
-      Index++;
-      continue;
-    }
 
     for (Off = 36u; Off + 8u <= OrigLen; Off++) {
       if ((Copy[Off] == 0x08u) &&
@@ -2477,28 +2475,21 @@ AuroraApplyPerformanceProfileAcpi (
     }
 
     if ((PsvPatched > 0u) || (CppcPatched > 0u)) {
-      UINTN       NewKey = 0;
-      EFI_STATUS  St     = AcpiTable->UninstallAcpiTable (AcpiTable, TableKey);
-      if (!EFI_ERROR (St)) {
-        Reinstalled = TRUE;
-        St          = AcpiTable->InstallAcpiTable (AcpiTable, Copy, OrigLen, &NewKey);
-      }
+      TableHdr->Checksum = 0u;
+      TableHdr->Checksum = CalculateCheckSum8 ((CONST UINT8 *)TableHdr, OrigLen);
       DEBUG ((
         DEBUG_ERROR,
-        "[Bds] AuroraBios PerformanceProfile=%u -> patched _PSV=%u (%u zones) _CPC (%u cores) in %.8a (%r)\n",
+        "[Bds] AuroraBios PerformanceProfile=%u -> patched _PSV=%u (%u zones) _CPC (%u cores) in place in %.8a\n",
         Profile,
         TargetPsv,
         PsvPatched,
         CppcPatched,
-        OrigOemId,
-        St
+        OrigOemId
         ));
     }
 
-    FreePool (Copy);
-    if (!Reinstalled) {
-      Index++;
-    }
+    (VOID)Reinstalled;
+    Index++;
   }
 }
 
