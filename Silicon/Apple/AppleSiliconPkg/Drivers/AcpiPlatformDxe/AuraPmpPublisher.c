@@ -405,13 +405,16 @@ ClassifyDartType (
   }
   if (AsciiStrStr (Compat, "t8110") != NULL || AsciiStrStr (Compat, "t8122") != NULL ||
       AsciiStrStr (Compat, "t6030") != NULL || AsciiStrStr (Compat, "t6031") != NULL ||
-      AsciiStrStr (Compat, "t8132") != NULL || AsciiStrStr (Compat, "t6041") != NULL ||
+      AsciiStrStr (Compat, "t6034") != NULL || AsciiStrStr (Compat, "t8132") != NULL ||
+      AsciiStrStr (Compat, "t6040") != NULL || AsciiStrStr (Compat, "t6041") != NULL ||
       AsciiStrStr (Compat, "t8140") != NULL || AsciiStrStr (Compat, "t8142") != NULL ||
       AsciiStrStr (Compat, "t6050") != NULL)
   {
     return AURA_PMP_DART_T8110;
   }
-  if (AsciiStrStr (Compat, "t6000") != NULL || AsciiStrStr (Compat, "t6020") != NULL) {
+  if (AsciiStrStr (Compat, "t6000") != NULL || AsciiStrStr (Compat, "t6001") != NULL ||
+      AsciiStrStr (Compat, "t6020") != NULL || AsciiStrStr (Compat, "t6021") != NULL)
+  {
     return AURA_PMP_DART_T6000;
   }
   if (AsciiStrStr (Compat, "t8020") != NULL || AsciiStrStr (Compat, "t8103") != NULL) {

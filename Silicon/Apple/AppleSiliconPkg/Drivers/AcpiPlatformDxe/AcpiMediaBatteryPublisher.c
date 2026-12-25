@@ -551,7 +551,7 @@ typedef struct {
 #if defined (SILICON_PLATFORM) && (SILICON_PLATFORM == 6030)
 #include <Platform/NtasiMediaJ514s.h>
 #define NTASI_MEDIA_MCA_OEM_ID  "J514MCA"
-#elif defined (SILICON_PLATFORM) && (SILICON_PLATFORM == 6031)
+#elif defined (SILICON_PLATFORM) && ((SILICON_PLATFORM == 6031) || (SILICON_PLATFORM == 6034))
 #include <Platform/NtasiMediaJ516c.h>
 #define NTASI_MEDIA_MCA_OEM_ID  "J516MCA"
 #else

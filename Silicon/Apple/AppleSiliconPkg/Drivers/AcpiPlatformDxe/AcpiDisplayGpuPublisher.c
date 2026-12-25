@@ -1824,11 +1824,19 @@ NtasiInstallGpuTable (
     // captured on another boot. Publishing them next to placeholder memory
     // would assert a checksum for data that does not exist.
     //
+    Status = AmlAddNameIntegerPackage (
+               "ntasp,gpu-chip-id",
+               PcdGet32 (PcdAppleSocIdentifier),
+               DsdPackageNode
+               );
+    if (EFI_ERROR (Status)) {
+      goto Exit;
+    }
+
     STATIC CONST struct {
       CONST CHAR8    *Name;
       UINT64         Value;
     } Properties[] = {
-      { "ntasp,gpu-chip-id",              0x6020  },
       { "ntasp,gpu-generation",           14      },
       { "ntasp,gpu-firmware-compat-major", 13     },
       { "ntasp,gpu-firmware-compat-minor", 5      },

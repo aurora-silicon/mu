@@ -1,10 +1,9 @@
 /** @file
-  T6030 / J514s (MacBook Pro 14-inch, M3 Pro) native AIC3 Core System Resource
-  Table.
+  T6030 (Apple M3 Pro: J514s 14-inch / J516s 16-inch) native AIC3 Core System
+  Resource Table.
 
-  Board-specific (board_id 0x04 and J514s's USB + USB4 interrupt aliases), so it
-  is J514sBoardPkg's, not T6030FamilyPkg's: J516s, which shares the SoC package,
-  gets no J514s CSRT.
+  SoC-level table shared by T6030 platforms (J514s and J516s have identical
+  AIC3 MMIO, IRQ layout, and USB + USB4 interrupt aliases).
 
   Byte-for-byte identical to the "t6030-j514s" fixture emitted by
   Glass/drivers/AppleAic/emit_aic3_csrt.c
@@ -20,7 +19,7 @@
 #include <Base.h>
 #include <IndustryStandard/Acpi.h>
 
-#include <AcpiTables/T6030Topology.h>
+#include "T6030Topology.h"
 
 STATIC_ASSERT (
   T6030_CPU_COUNT == T6030_CLUSTER0_CORE_COUNT + T6030_CLUSTER1_CORE_COUNT &&

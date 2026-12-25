@@ -17,7 +17,7 @@ DefinitionBlock ("AUDIO.aml", "SSDT", 0x02, "Apple", "J815AUD0", 0x00000001)
 {
     Scope (\_SB)
     {
-        Device (AUD0)
+        Device (AOPA)
         {
             Name (_HID, "AURA8157")
             Name (_UID, Zero)

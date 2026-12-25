@@ -122,8 +122,7 @@ AppleJ516cGpuTableAdmitted (
 
   if (!AuraDtReadU32 ("/chosen", "chip-id", &Chip) ||
       !AuraDtReadU32 ("/chosen", "board-id", &Board) ||
-      !(((Chip == 0x6031) && (Board == 0x46)) ||
-        ((Chip == 0x6030) && (Board == 0x04))))
+      !((Chip == 0x6030) || (Chip == 0x6031) || (Chip == 0x6034)))
   {
     DEBUG ((DEBUG_WARN, "Aura G15 GPU: chip/board mismatch (0x%x/0x%x); withholding AURA603F\n", Chip, Board));
     return FALSE;

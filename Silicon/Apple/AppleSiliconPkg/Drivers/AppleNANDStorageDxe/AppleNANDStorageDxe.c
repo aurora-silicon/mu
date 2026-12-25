@@ -3508,9 +3508,17 @@ DiscoverHardware (
   T8142 = TRUE;
 #else
   T8142 = PropertyContains (AnsNode, "compatible", "t8142") ||
-          ((ArmIoNode != NULL) && PropertyContains (ArmIoNode, "compatible", "t6050")) ||
-          ((RootNode != NULL) && (PropertyContains (RootNode, "compatible", "j813") ||
-                                  PropertyContains (RootNode, "compatible", "j714")));
+          ((ArmIoNode != NULL) &&
+           (PropertyContains (ArmIoNode, "compatible", "t8142") ||
+            PropertyContains (ArmIoNode, "compatible", "t6050"))) ||
+          ((RootNode != NULL) &&
+           (PropertyContains (RootNode, "compatible", "j813") ||
+            PropertyContains (RootNode, "compatible", "j815") ||
+            PropertyContains (RootNode, "compatible", "j704") ||
+            PropertyContains (RootNode, "compatible", "j714") ||
+            PropertyContains (RootNode, "compatible", "j716") ||
+            PropertyContains (RootNode, "compatible", "k114") ||
+            PropertyContains (RootNode, "compatible", "k116")));
 #endif
 #if defined (SILICON_PLATFORM) && (SILICON_PLATFORM == 8132)
   T8132 = TRUE;

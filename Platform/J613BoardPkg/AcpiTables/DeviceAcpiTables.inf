@@ -16,7 +16,6 @@
   VERSION_STRING                 = 1.0
 
 [Sources]
-  CSRT.aslc
   DBG2.aslc
   MCFG.aslc
   DSDT.asl

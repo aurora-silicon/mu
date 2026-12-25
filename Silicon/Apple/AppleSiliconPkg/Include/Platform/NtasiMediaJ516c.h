@@ -17,8 +17,9 @@
 
 #if NTASI_ENABLE_MCA_PUBLICATION
 STATIC_ASSERT (
-  FixedPcdGet32 (PcdAppleSocIdentifier) == 0x6031,
-  "media publication carries J516c (T6031) addresses; see Include/Platform/NtasiMediaJ516c.h"
+  (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x6031) ||
+  (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x6034),
+  "media publication carries J516c (T6031/T6034) addresses; see Include/Platform/NtasiMediaJ516c.h"
   );
 #endif
 

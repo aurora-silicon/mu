@@ -1087,42 +1087,66 @@ MtpLoadTrackpadFirmware (
   *OutLen = 0u;
   AsciiStrCpyS (SourceOut, SourceCap, "NONE");
 
-  // 1. Fast path: FAT ESP (\EFI\Aurora\tpmtfw.bin)
+  // 1. Fast path: FAT ESP (\EFI\Aurora\tpmtfw-<target>.bin, then \EFI\Aurora\tpmtfw.bin)
+  //    Never cross-load another board's suffixed blob on a shared ESP.
   if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &Count, &Handles)) &&
       (Handles != NULL))
   {
-    BOOLEAN      IsJ514s = FALSE;
-    dt_node_t    *DtRoot = dt_get ("/");
+    CHAR16       BoardPath[64];
+    CONST CHAR16 *EspPaths[2];
+    UINTN        PathCount = 0u;
+    dt_node_t    *DtRoot   = dt_get ("/");
+
     if (DtRoot != NULL) {
       UINTN        TargetLen = 0u;
       CONST CHAR8  *Target   = (CONST CHAR8 *)dt_node_prop (DtRoot, "target-type", &TargetLen);
-      if ((Target != NULL) && (TargetLen >= 4u) && (AsciiStrnCmp (Target, "J514", 4u) == 0)) {
-        IsJ514s = TRUE;
+      if ((Target != NULL) && (TargetLen > 0u)) {
+        STATIC CONST CHAR16  Prefix[] = L"\\EFI\\Aurora\\tpmtfw-";
+        STATIC CONST CHAR16  Suffix[] = L".bin";
+        UINTN                Pos      = 0u;
+        UINTN                TIdx;
+        UINTN                Added    = 0u;
+
+        for (TIdx = 0u; Prefix[TIdx] != L'\0'; TIdx++) {
+          BoardPath[Pos++] = Prefix[TIdx];
+        }
+        for (TIdx = 0u; (TIdx < TargetLen) && (Target[TIdx] != '\0') && (Added < 24u); TIdx++) {
+          CHAR8  Ch = Target[TIdx];
+          if ((Ch >= 'A') && (Ch <= 'Z')) {
+            Ch = (CHAR8)(Ch - 'A' + 'a');
+          }
+          if (((Ch >= 'a') && (Ch <= 'z')) || ((Ch >= '0') && (Ch <= '9')) || (Ch == '-') || (Ch == '_')) {
+            BoardPath[Pos++] = (CHAR16)(UINT8)Ch;
+            Added++;
+          } else {
+            Added = 0u;
+            break;
+          }
+        }
+        if (Added > 0u) {
+          for (TIdx = 0u; Suffix[TIdx] != L'\0'; TIdx++) {
+            BoardPath[Pos++] = Suffix[TIdx];
+          }
+          BoardPath[Pos]         = L'\0';
+          EspPaths[PathCount++] = BoardPath;
+        }
       }
     }
-    STATIC CONST CHAR16 *CONST  EspPaths[] = {
-      L"\\EFI\\Aurora\\tpmtfw.bin",
-      L"\\EFI\\Aurora\\tpmtfw-j813.bin",
-      L"\\EFI\\Aurora\\tpmtfw-j514s.bin",
-      L"\\EFI\\Aurora\\tpmtfw-j516c.bin"
-    };
-    for (I = 0u; I < Count; I++) {
-      EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs   = NULL;
-      EFI_FILE_PROTOCOL                *Root = NULL;
-      UINTN                            P;
+    EspPaths[PathCount++] = L"\\EFI\\Aurora\\tpmtfw.bin";
 
-      if (EFI_ERROR (gBS->HandleProtocol (Handles[I], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs)) ||
-          (Fs == NULL) || EFI_ERROR (Fs->OpenVolume (Fs, &Root)) || (Root == NULL))
-      {
-        continue;
-      }
+    for (UINTN P = 0u; P < PathCount; P++) {
+      for (I = 0u; I < Count; I++) {
+        EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs   = NULL;
+        EFI_FILE_PROTOCOL                *Root = NULL;
+        EFI_FILE_PROTOCOL                *File = NULL;
+        UINTN                            ReadSz = MaxBytes;
 
-      for (P = 0u; P < ARRAY_SIZE (EspPaths); P++) {
-        EFI_FILE_PROTOCOL  *File  = NULL;
-        UINTN              ReadSz = MaxBytes;
-        if ((P == 2u) && !IsJ514s) {
+        if (EFI_ERROR (gBS->HandleProtocol (Handles[I], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs)) ||
+            (Fs == NULL) || EFI_ERROR (Fs->OpenVolume (Fs, &Root)) || (Root == NULL))
+        {
           continue;
         }
+
         if (!EFI_ERROR (Root->Open (Root, &File, (CHAR16 *)EspPaths[P], EFI_FILE_MODE_READ, 0)) && (File != NULL)) {
           if (!EFI_ERROR (File->Read (File, &ReadSz, OutBuf)) &&
               (ReadSz >= APPLE_MTP_FW_HDR_SIZE) &&
@@ -1138,9 +1162,9 @@ MtpLoadTrackpadFirmware (
 
           File->Close (File);
         }
-      }
 
-      Root->Close (Root);
+        Root->Close (Root);
+      }
     }
 
     FreePool (Handles);
