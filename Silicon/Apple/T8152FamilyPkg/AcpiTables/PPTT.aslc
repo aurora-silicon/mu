@@ -2,9 +2,16 @@
   T8152 (Apple M6) Processor Properties Topology Table (PPTT).
 
   12 cores in 3 asymmetric clusters matching DSDT.asl and MADT_Static.aslc:
-    CLU0 (_UID 0x100): 6 E-cores (ACPI UIDs 0..5)
-    CLU1 (_UID 0x101): 2 P-cores (ACPI UIDs 6..7)
-    CLU2 (_UID 0x102): 4 M-cores (ACPI UIDs 8..11)
+    CLU0 (_UID 0x100): 6 E-cores (ACPI UIDs 0..5),  128K L1I / 64K L1D,  8 MiB shared L2
+    Shared PM L2 domain (cluster-id 1 in live T8152 ADT, 20 MiB shared L2):
+      CLU1 (_UID 0x101): 2 P-cores (ACPI UIDs 6..7),  192K L1I / 128K L1D
+      CLU2 (_UID 0x102): 4 M-cores (ACPI UIDs 8..11), 128K L1I / 64K L1D
+
+  Live T8152 hardware ADT reports l2-cache-size = 8388608 (8 MiB) on cluster-id 0
+  (cpu0..5) and l2-cache-size = 20971520 (20 MiB) shared across cluster-id 1
+  (cpu6..11, both P and M cores). Modeling the shared 20 MiB L2 on a non-ID
+  heterogeneous parent container preserves CLU1/CLU2 DSDT _UID correlation while
+  exposing the exact 6-core L2 sharing boundary to Windows and Linux.
 
   Copyright (c) 2026 Aurora Silicon
   SPDX-License-Identifier: BSD-2-Clause-Patent OR MIT
@@ -15,7 +22,7 @@
 #include <Library/PcdLib.h>
 #include <IndustryStandard/Acpi64.h>
 #include <Acpi/AcpiHeader.h>
-#include <Acpi/SgiAcpiHeader.h>
+#include <Acpi/ApplePpttCache.h>
 #include "T8152J804Topology.h"
 
 #define T8152_CLU0_UID  0x100
@@ -23,48 +30,77 @@
 #define T8152_CLU2_UID  0x102
 
 #pragma pack (1)
-typedef struct {
-  EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR  Core;
-} T8152_PPTT_CORE;
 
 typedef struct {
   EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR  Cluster;
-  T8152_PPTT_CORE                        Cores[T8152_J804_E_CORE_COUNT];
+  UINT32                                 PrivateResources[1];
+  EFI_ACPI_6_4_PPTT_STRUCTURE_CACHE      L2;
+  APPLE_PPTT_CORE                        Cores[T8152_J804_E_CORE_COUNT];
 } T8152_PPTT_ECORE_CLUSTER;
 
 typedef struct {
   EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR  Cluster;
-  T8152_PPTT_CORE                        Cores[T8152_J804_P_CORE_COUNT];
+  APPLE_PPTT_CORE                        Cores[T8152_J804_P_CORE_COUNT];
 } T8152_PPTT_PCORE_CLUSTER;
 
 typedef struct {
   EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR  Cluster;
-  T8152_PPTT_CORE                        Cores[T8152_J804_M_CORE_COUNT];
+  APPLE_PPTT_CORE                        Cores[T8152_J804_M_CORE_COUNT];
 } T8152_PPTT_MCORE_CLUSTER;
+
+typedef struct {
+  EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR  Domain;
+  UINT32                                 PrivateResources[1];
+  EFI_ACPI_6_4_PPTT_STRUCTURE_CACHE      L2;
+  T8152_PPTT_PCORE_CLUSTER               PCoreCluster;
+  T8152_PPTT_MCORE_CLUSTER               MCoreCluster;
+} T8152_PPTT_PM_DOMAIN;
 
 typedef struct {
   EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR  Package;
   T8152_PPTT_ECORE_CLUSTER               ECoreCluster;
-  T8152_PPTT_PCORE_CLUSTER               PCoreCluster;
-  T8152_PPTT_MCORE_CLUSTER               MCoreCluster;
+  T8152_PPTT_PM_DOMAIN                   PMDomain;
 } T8152_PPTT_PACKAGE;
 
 typedef struct {
   EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE_HEADER  Header;
   T8152_PPTT_PACKAGE                                       Pkg;
 } T8152_PPTT;
+
 #pragma pack ()
 
-#define T8152_CORE_INIT(ClusterField, AcpiUid)                                 \
-  {                                                                            \
-    EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR_INIT (                               \
-      sizeof (EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR),                          \
-      PPTT_PROCESSOR_CORE_FLAGS,                                               \
-      OFFSET_OF (T8152_PPTT, Pkg.ClusterField),                                \
-      (AcpiUid),                                                               \
-      0                                                                        \
-      )                                                                        \
-  }
+#define T8152_ECORE_INIT(CoreIdx, AcpiUid)                                     \
+  APPLE_PPTT_ECORE_INIT (                                                      \
+    T8152_PPTT,                                                                \
+    Pkg.ECoreCluster.Cluster,                                                  \
+    Pkg.ECoreCluster.Cores[CoreIdx],                                           \
+    (AcpiUid),                                                                 \
+    0,                                                                         \
+    0,                                                                         \
+    (CoreIdx)                                                                  \
+    )
+
+#define T8152_PCORE_INIT(CoreIdx, AcpiUid)                                     \
+  APPLE_PPTT_PCORE_INIT (                                                      \
+    T8152_PPTT,                                                                \
+    Pkg.PMDomain.PCoreCluster.Cluster,                                         \
+    Pkg.PMDomain.PCoreCluster.Cores[CoreIdx],                                  \
+    (AcpiUid),                                                                 \
+    0,                                                                         \
+    1,                                                                         \
+    (CoreIdx)                                                                  \
+    )
+
+#define T8152_MCORE_INIT(CoreIdx, AcpiUid)                                     \
+  APPLE_PPTT_MCORE_INIT (                                                      \
+    T8152_PPTT,                                                                \
+    Pkg.PMDomain.MCoreCluster.Cluster,                                         \
+    Pkg.PMDomain.MCoreCluster.Cores[CoreIdx],                                  \
+    (AcpiUid),                                                                 \
+    0,                                                                         \
+    2,                                                                         \
+    (CoreIdx)                                                                  \
+    )
 
 T8152_PPTT  Pptt = {
   {
@@ -76,55 +112,72 @@ T8152_PPTT  Pptt = {
   },
   {
     EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR_INIT (
-      OFFSET_OF (T8152_PPTT_PACKAGE, ECoreCluster),
-      PPTT_PROCESSOR_PACKAGE_FLAGS,
+      APPLE_PPTT_PROC_NODE_LENGTH (0),
+      APPLE_PPTT_PACKAGE_FLAGS,
       0,
       0,
       0
       ),
     {
       EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR_INIT (
-        OFFSET_OF (T8152_PPTT_ECORE_CLUSTER, Cores),
-        PPTT_PROCESSOR_CLUSTER_FLAGS,
+        APPLE_PPTT_PROC_NODE_LENGTH (1),
+        APPLE_PPTT_CLUSTER_FLAGS,
         OFFSET_OF (T8152_PPTT, Pkg.Package),
         T8152_CLU0_UID,
-        0
+        1
         ),
       {
-        T8152_CORE_INIT (ECoreCluster, 0),
-        T8152_CORE_INIT (ECoreCluster, 1),
-        T8152_CORE_INIT (ECoreCluster, 2),
-        T8152_CORE_INIT (ECoreCluster, 3),
-        T8152_CORE_INIT (ECoreCluster, 4),
-        T8152_CORE_INIT (ECoreCluster, 5),
+        OFFSET_OF (T8152_PPTT, Pkg.ECoreCluster.L2)
+      },
+      APPLE_PPTT_L2_8MB_INIT (0, 0),
+      {
+        T8152_ECORE_INIT (0, 0),
+        T8152_ECORE_INIT (1, 1),
+        T8152_ECORE_INIT (2, 2),
+        T8152_ECORE_INIT (3, 3),
+        T8152_ECORE_INIT (4, 4),
+        T8152_ECORE_INIT (5, 5)
       }
     },
     {
       EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR_INIT (
-        OFFSET_OF (T8152_PPTT_PCORE_CLUSTER, Cores),
-        PPTT_PROCESSOR_CLUSTER_FLAGS,
+        APPLE_PPTT_PROC_NODE_LENGTH (1),
+        APPLE_PPTT_SHARED_DOMAIN_FLAGS,
         OFFSET_OF (T8152_PPTT, Pkg.Package),
-        T8152_CLU1_UID,
-        0
+        0,
+        1
         ),
       {
-        T8152_CORE_INIT (PCoreCluster, 6),
-        T8152_CORE_INIT (PCoreCluster, 7),
-      }
-    },
-    {
-      EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR_INIT (
-        OFFSET_OF (T8152_PPTT_MCORE_CLUSTER, Cores),
-        PPTT_PROCESSOR_CLUSTER_FLAGS,
-        OFFSET_OF (T8152_PPTT, Pkg.Package),
-        T8152_CLU2_UID,
-        0
-        ),
+        OFFSET_OF (T8152_PPTT, Pkg.PMDomain.L2)
+      },
+      APPLE_PPTT_L2_20MB_INIT (0, 1),
       {
-        T8152_CORE_INIT (MCoreCluster, 8),
-        T8152_CORE_INIT (MCoreCluster, 9),
-        T8152_CORE_INIT (MCoreCluster, 10),
-        T8152_CORE_INIT (MCoreCluster, 11),
+        EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR_INIT (
+          APPLE_PPTT_PROC_NODE_LENGTH (0),
+          APPLE_PPTT_CLUSTER_FLAGS,
+          OFFSET_OF (T8152_PPTT, Pkg.PMDomain.Domain),
+          T8152_CLU1_UID,
+          0
+          ),
+        {
+          T8152_PCORE_INIT (0, 6),
+          T8152_PCORE_INIT (1, 7)
+        }
+      },
+      {
+        EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR_INIT (
+          APPLE_PPTT_PROC_NODE_LENGTH (0),
+          APPLE_PPTT_CLUSTER_FLAGS,
+          OFFSET_OF (T8152_PPTT, Pkg.PMDomain.Domain),
+          T8152_CLU2_UID,
+          0
+          ),
+        {
+          T8152_MCORE_INIT (0, 8),
+          T8152_MCORE_INIT (1, 9),
+          T8152_MCORE_INIT (2, 10),
+          T8152_MCORE_INIT (3, 11)
+        }
       }
     }
   }

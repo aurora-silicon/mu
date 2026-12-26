@@ -1,7 +1,15 @@
 /** @file
   Processor Properties Topology Table for the T6050 family (Apple M5 Pro / Max).
 
-  1 die, 3 clusters of 6 cores (UIDs 0..5, 6..11, 12..17).
+  1 die, 3 clusters of 6 cores (UIDs 0..5, 6..11, 12..17):
+    Cluster 0: 6 M-cores (Performance), 128K L1I / 64K L1D,  8 MiB shared L2
+    Cluster 1: 6 M-cores (Performance), 128K L1I / 64K L1D,  8 MiB shared L2
+    Cluster 2: 6 P-cores (Super),       192K L1I / 128K L1D, 16 MiB shared L2
+
+  Cache geometry verified from live T6050 IODeviceTree (/cpus l2-cache-size
+  0x800000 / 0x1000000), macOS sysctl hw.perflevel0/1, and CCSIDR_EL1.
+  Binned 15-core parts (e.g. J714s with slots 5, 11, 17 absent) are trimmed at
+  runtime by AcpiPlatformDxe's AppleAcpiTrimPpttToUidMask().
 
   Copyright (c) 2026 Aurora Silicon
   SPDX-License-Identifier: BSD-2-Clause-Patent OR MIT
@@ -12,83 +20,123 @@
 #include <Library/PcdLib.h>
 #include <IndustryStandard/Acpi64.h>
 #include <Acpi/AcpiHeader.h>
-#include <Acpi/SgiAcpiHeader.h>
+#include <Acpi/ApplePpttCache.h>
 
-#define DIE_COUNT               1
-#define CLUSTER_COUNT           3
-#define CORES_PER_CLUSTER       6
+#define DIE_COUNT          1
+#define CORES_PER_CLUSTER  6
 
 #define CORE_UID(ClusterId, CoreId)  (((ClusterId) * CORES_PER_CLUSTER) + (CoreId))
 
 #pragma pack (1)
-typedef struct {
-  EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR  Core;
-} PPTT_CORE;
 
 typedef struct {
   EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR  Cluster;
-  PPTT_CORE                              Cores[CORES_PER_CLUSTER];
+  UINT32                                 PrivateResources[1];
+  EFI_ACPI_6_4_PPTT_STRUCTURE_CACHE      L2;
+  APPLE_PPTT_CORE                        Cores[CORES_PER_CLUSTER];
 } PPTT_CLUSTER;
 
 typedef struct {
   EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR  Die;
-  PPTT_CLUSTER                           Clusters[CLUSTER_COUNT];
+  PPTT_CLUSTER                           Cluster0;
+  PPTT_CLUSTER                           Cluster1;
+  PPTT_CLUSTER                           Cluster2;
 } PPTT_DIE;
 
 typedef struct {
   EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE_HEADER  Header;
   PPTT_DIE                                                 Dies[DIE_COUNT];
 } EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE;
+
 #pragma pack ()
 
-#define CORE_INIT(DieId, ClusterId, CoreId)                                     \
-{                                                                               \
-  EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR_INIT (                                  \
-    0x14,                                                                       \
-    PPTT_PROCESSOR_CORE_FLAGS,                                                  \
-    OFFSET_OF (EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE,                \
-               Dies[DieId].Clusters[ClusterId]),                                \
-    CORE_UID (ClusterId, CoreId),                                               \
-    0                                                                           \
-    ),                                                                          \
-}
+#define MCORE_INIT(DieId, ClusterIdx, CoreId)                                  \
+  APPLE_PPTT_MCORE_INIT (                                                      \
+    EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE,                          \
+    Dies[DieId].Cluster ## ClusterIdx.Cluster,                                 \
+    Dies[DieId].Cluster ## ClusterIdx.Cores[CoreId],                           \
+    CORE_UID ((ClusterIdx), (CoreId)),                                         \
+    (DieId),                                                                   \
+    (ClusterIdx),                                                              \
+    (CoreId)                                                                   \
+    )
 
-#define CLUSTER_INIT(DieId, ClusterId)                                          \
-{                                                                               \
-  EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR_INIT (                                  \
-    OFFSET_OF (PPTT_CLUSTER, Cores),                                            \
-    PPTT_PROCESSOR_CLUSTER_FLAGS,                                               \
-    OFFSET_OF (EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE, Dies[DieId].Die),\
-    (((DieId) << 4) | (ClusterId)),                                             \
-    0                                                                           \
-    ),                                                                          \
-  {                                                                             \
-    CORE_INIT (DieId, ClusterId, 0),                                            \
-    CORE_INIT (DieId, ClusterId, 1),                                            \
-    CORE_INIT (DieId, ClusterId, 2),                                            \
-    CORE_INIT (DieId, ClusterId, 3),                                            \
-    CORE_INIT (DieId, ClusterId, 4),                                            \
-    CORE_INIT (DieId, ClusterId, 5),                                            \
-  },                                                                            \
-}
+#define PCORE_INIT(DieId, ClusterIdx, CoreId)                                  \
+  APPLE_PPTT_PCORE_INIT (                                                      \
+    EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE,                          \
+    Dies[DieId].Cluster ## ClusterIdx.Cluster,                                 \
+    Dies[DieId].Cluster ## ClusterIdx.Cores[CoreId],                           \
+    CORE_UID ((ClusterIdx), (CoreId)),                                         \
+    (DieId),                                                                   \
+    (ClusterIdx),                                                              \
+    (CoreId)                                                                   \
+    )
 
-#define DIE_INIT(DieId)                                                         \
-{                                                                               \
-  EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR_INIT (                                  \
-    OFFSET_OF (PPTT_DIE, Clusters),                                             \
-    PPTT_PROCESSOR_PACKAGE_FLAGS,                                               \
-    0,                                                                          \
-    DieId,                                                                      \
-    0                                                                           \
-    ),                                                                          \
-  {                                                                             \
-    CLUSTER_INIT (DieId, 0),                                                    \
-    CLUSTER_INIT (DieId, 1),                                                    \
-    CLUSTER_INIT (DieId, 2),                                                    \
-  },                                                                            \
-}
+#define MCLUSTER_INIT(DieId, ClusterIdx)                                       \
+  {                                                                            \
+    EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR_INIT (                               \
+      APPLE_PPTT_PROC_NODE_LENGTH (1),                                         \
+      APPLE_PPTT_CLUSTER_FLAGS,                                                \
+      OFFSET_OF (EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE,             \
+        Dies[DieId].Die),                                                      \
+      (((DieId) << 4) | (ClusterIdx)),                                         \
+      1                                                                        \
+      ),                                                                       \
+    {                                                                          \
+      OFFSET_OF (EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE,             \
+        Dies[DieId].Cluster ## ClusterIdx.L2)                                  \
+    },                                                                         \
+    APPLE_PPTT_L2_8MB_INIT ((DieId), (ClusterIdx)),                            \
+    {                                                                          \
+      MCORE_INIT (DieId, ClusterIdx, 0),                                       \
+      MCORE_INIT (DieId, ClusterIdx, 1),                                       \
+      MCORE_INIT (DieId, ClusterIdx, 2),                                       \
+      MCORE_INIT (DieId, ClusterIdx, 3),                                       \
+      MCORE_INIT (DieId, ClusterIdx, 4),                                       \
+      MCORE_INIT (DieId, ClusterIdx, 5)                                        \
+    }                                                                          \
+  }
 
-EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE Pptt = {
+#define PCLUSTER_INIT(DieId, ClusterIdx)                                       \
+  {                                                                            \
+    EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR_INIT (                               \
+      APPLE_PPTT_PROC_NODE_LENGTH (1),                                         \
+      APPLE_PPTT_CLUSTER_FLAGS,                                                \
+      OFFSET_OF (EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE,             \
+        Dies[DieId].Die),                                                      \
+      (((DieId) << 4) | (ClusterIdx)),                                         \
+      1                                                                        \
+      ),                                                                       \
+    {                                                                          \
+      OFFSET_OF (EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE,             \
+        Dies[DieId].Cluster ## ClusterIdx.L2)                                  \
+    },                                                                         \
+    APPLE_PPTT_L2_16MB_INIT ((DieId), (ClusterIdx)),                           \
+    {                                                                          \
+      PCORE_INIT (DieId, ClusterIdx, 0),                                       \
+      PCORE_INIT (DieId, ClusterIdx, 1),                                       \
+      PCORE_INIT (DieId, ClusterIdx, 2),                                       \
+      PCORE_INIT (DieId, ClusterIdx, 3),                                       \
+      PCORE_INIT (DieId, ClusterIdx, 4),                                       \
+      PCORE_INIT (DieId, ClusterIdx, 5)                                        \
+    }                                                                          \
+  }
+
+#define DIE_INIT(DieId)                                                        \
+  {                                                                            \
+    EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR_INIT (                               \
+      APPLE_PPTT_PROC_NODE_LENGTH (0),                                         \
+      APPLE_PPTT_PACKAGE_FLAGS,                                                \
+      0,                                                                       \
+      (DieId),                                                                 \
+      0                                                                        \
+      ),                                                                       \
+    MCLUSTER_INIT (DieId, 0),                                                  \
+    MCLUSTER_INIT (DieId, 1),                                                  \
+    PCLUSTER_INIT (DieId, 2)                                                   \
+  }
+
+EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE  Pptt = {
   {
     __ACPI_HEADER (
       EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE_STRUCTURE_SIGNATURE,
@@ -97,8 +145,8 @@ EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE Pptt = {
       )
   },
   {
-    DIE_INIT (0),
+    DIE_INIT (0)
   }
 };
 
-VOID *CONST ReferenceAcpiTable = &Pptt;
+VOID  *CONST  ReferenceAcpiTable = &Pptt;
