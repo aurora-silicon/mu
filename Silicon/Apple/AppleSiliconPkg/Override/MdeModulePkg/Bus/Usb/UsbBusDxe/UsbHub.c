@@ -991,12 +991,17 @@ UsbRootHubInit (
   // illegal TPL lowering (e.g. when called from TPL_CALLBACK) and permanent
   // deadlocks if periodic timer ticks are delayed or masked on Apple Silicon,
   // while keeping the periodic HubNotify timer armed for subsequent hotplug.
+  // Run them at TPL_CALLBACK, as the timer does: UsbConnectDriver() restores to
+  // TPL_CALLBACK around ConnectController() and asserts from TPL_APPLICATION.
   //
   {
-    UINTN  Attempt;
+    UINTN    Attempt;
+    EFI_TPL  OldTpl;
 
     for (Attempt = 0; Attempt < USB_ENUM_POLL_MINIMUM_ATTEMPTS; Attempt++) {
+      OldTpl = gBS->RaiseTPL (TPL_CALLBACK);
       UsbRootHubEnumeration (NULL, HubIf);
+      gBS->RestoreTPL (OldTpl);
       if ((Attempt + 1) < USB_ENUM_POLL_MINIMUM_ATTEMPTS) {
         gBS->Stall (20000); // 20 ms settle interval (~100 ms total worst-case)
       }
