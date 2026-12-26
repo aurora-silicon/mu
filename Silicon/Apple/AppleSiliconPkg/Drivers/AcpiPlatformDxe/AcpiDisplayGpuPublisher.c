@@ -50,6 +50,59 @@ NtasiAddCacheableMemoryResource (
 }
 #endif
 
+#if NTASI_ENABLE_DISPLAY_ACPI_PUBLICATION || NTASI_GPU_RESOURCE_PROFILE
+STATIC
+BOOLEAN
+NtasiIsT600xChip (
+  IN UINT32  ChipId
+  )
+{
+  return (BOOLEAN)((ChipId == 0x6000U) || (ChipId == 0x6001U) || (ChipId == 0x6002U));
+}
+#endif
+
+#if NTASI_ENABLE_DISPLAY_ACPI_PUBLICATION && NTASI_ENABLE_DISPLAY_INTERRUPTS
+STATIC
+UINT32
+NtasiT600xDcpRecvIrq (
+  VOID
+  )
+{
+  dt_node_t    *DcpNode;
+  CONST UINT8  *Raw;
+  UINTN        Length;
+  UINTN        Index;
+  UINT32       Irq;
+
+  DcpNode = dt_get ("/arm-io/dcp");
+  if (DcpNode == NULL) {
+    DcpNode = dt_get ("/arm-io/dcp0");
+  }
+
+  if (DcpNode != NULL) {
+    Length = 0;
+    Raw    = (CONST UINT8 *)dt_node_prop (DcpNode, "interrupts", &Length);
+    if ((Raw != NULL) && ((Length % sizeof (UINT32)) == 0U)) {
+      if (Length >= 4U * sizeof (UINT32)) {
+        Index = 2U; /* recv-not-empty */
+      } else if (Length == sizeof (UINT32)) {
+        Index = 0U;
+      } else {
+        return 845U;
+      }
+
+      Irq = 0;
+      CopyMem (&Irq, Raw + Index * sizeof (UINT32), sizeof (Irq));
+      if ((Irq != 0U) && (Irq < 1020U)) {
+        return Irq;
+      }
+    }
+  }
+
+  return 845U;
+}
+#endif
+
 #if NTASI_ENABLE_DISPLAY_ACPI_PUBLICATION
 
 typedef struct {
@@ -67,6 +120,36 @@ STATIC CONST NTASI_DISPLAY_WINDOW  mNtasiDisplayWindows[] = {
   { 0x389344000ULL, 0x00004000ULL },
   { 0x389800000ULL, 0x00800000ULL },
 };
+
+//
+// J316s/T6000 DCP windows, from this Mac's live IODeviceTree:
+// disp0@8A000000, dart-dcp@8B30C000, dart-disp0@8B304000,
+// disp0 reg[1] 0x38B320000, reg[2] 0x38B344000, reg[3] 0x38B800000.
+// The order matches the T6020 table above and AppleDisplayDcpResourceCore.
+//
+STATIC CONST NTASI_DISPLAY_WINDOW  mNtasiDisplayWindowsT6000[] = {
+  { 0x38A000000ULL, 0x03000000ULL },
+  { 0x38B30C000ULL, 0x00004000ULL },
+  { 0x38B304000ULL, 0x00004000ULL },
+  { 0x38B320000ULL, 0x00004000ULL },
+  { 0x38B344000ULL, 0x00004000ULL },
+  { 0x38B800000ULL, 0x00800000ULL },
+};
+
+STATIC
+CONST NTASI_DISPLAY_WINDOW *
+NtasiDisplayWindowsForChip (
+  IN  UINT32  ChipId,
+  OUT UINTN   *Count
+  )
+{
+  if (NtasiIsT600xChip (ChipId)) {
+    *Count = ARRAY_SIZE (mNtasiDisplayWindowsT6000);
+    return mNtasiDisplayWindowsT6000;
+  }
+  *Count = ARRAY_SIZE (mNtasiDisplayWindows);
+  return mNtasiDisplayWindows;
+}
 
 STATIC
 EFI_STATUS
@@ -170,16 +253,19 @@ NtasiInstallDisplayTable (
   UINT64                       Disp0Base;
   UINTN                        TableHandle;
   UINTN                        Index;
+  UINTN                        DisplayCount;
+  CONST NTASI_DISPLAY_WINDOW   *DisplayWindows;
 
   if (AcpiTable == NULL) {
     return EFI_INVALID_PARAMETER;
   }
 
   //
-  // mNtasiDisplayWindows[] hardcodes T6020/T6021 (M2 Pro/Max) disp0/DCP MMIO
-  // windows starting at 0x388000000. Gate strictly on live ADT identity so
-  // non-T602X Macs never suffer cross-Mac MMIO collisions and unified display
-  // boots (aura,windows-unified-display-v1 == 1) never double-publish display
+  // mNtasiDisplayWindows[] covers T6020/T6021 (0x388000000) and
+  // mNtasiDisplayWindowsT6000[] covers T6000/T6001/T6002 (0x38A000000).
+  // Gate strictly on live ADT identity and disp0 reg[0] base so unsupported
+  // Macs never suffer cross-Mac MMIO collisions and unified display boots
+  // (aura,windows-unified-display-v1 == 1) never double-publish display
   // ownership.
   //
   if (AuraDtReadUnifiedMarker ()) {
@@ -189,11 +275,11 @@ NtasiInstallDisplayTable (
 
   ChipId = 0;
   if (!AuraDtReadU32 ("/chosen", "chip-id", &ChipId) ||
-      ((ChipId != 0x6020U) && (ChipId != 0x6021U)))
+      (!NtasiIsT600xChip (ChipId) && (ChipId != 0x6020U) && (ChipId != 0x6021U)))
   {
     DEBUG ((
       DEBUG_INFO,
-      "AppleDisplay ACPI: chip-id 0x%x is not T6020/T6021; legacy NTAS0070 withheld\n",
+      "AppleDisplay ACPI: chip-id 0x%x is not T600x/T6020/T6021; legacy NTAS0070 withheld\n",
       ChipId
       ));
     return EFI_NOT_FOUND;
@@ -210,15 +296,17 @@ NtasiInstallDisplayTable (
     return EFI_NOT_FOUND;
   }
 
+  DisplayWindows = NtasiDisplayWindowsForChip (ChipId, &DisplayCount);
+
   Disp0Base = 0;
   if ((dt_node_reg (Disp0Node, 0, &Disp0Base, NULL) != 0) ||
-      (Disp0Base != mNtasiDisplayWindows[0].Base))
+      (Disp0Base != DisplayWindows[0].Base))
   {
     DEBUG ((
       DEBUG_INFO,
       "AppleDisplay ACPI: /arm-io/disp0 reg[0] base 0x%lx != 0x%lx; legacy NTAS0070 withheld\n",
       Disp0Base,
-      mNtasiDisplayWindows[0].Base
+      DisplayWindows[0].Base
       ));
     return EFI_NOT_FOUND;
   }
@@ -270,11 +358,11 @@ NtasiInstallDisplayTable (
   if (EFI_ERROR (Status)) {
     goto Exit;
   }
-  for (Index = 0; Index < ARRAY_SIZE (mNtasiDisplayWindows); Index++) {
+  for (Index = 0; Index < DisplayCount; Index++) {
     Status = AppleAnsAddMemoryResource (
                CrsNode,
-               mNtasiDisplayWindows[Index].Base,
-               mNtasiDisplayWindows[Index].Length
+               DisplayWindows[Index].Base,
+               DisplayWindows[Index].Length
                );
     if (EFI_ERROR (Status)) {
       goto Exit;
@@ -289,8 +377,20 @@ NtasiInstallDisplayTable (
 
 #if NTASI_ENABLE_DISPLAY_INTERRUPTS
   {
-    UINT32  Interrupts[] = { 911, 932, 933, 934, 935 };
+    UINT32  InterruptsDefault[] = { 911, 932, 933, 934, 935 };
+    UINT32  InterruptsT600x[1];
+    UINT32  *Interrupts;
+    UINTN   IrqCount;
     UINTN   IrqIndex;
+
+    if (NtasiIsT600xChip (ChipId)) {
+      InterruptsT600x[0] = NtasiT600xDcpRecvIrq ();
+      Interrupts         = InterruptsT600x;
+      IrqCount           = ARRAY_SIZE (InterruptsT600x);
+    } else {
+      Interrupts = InterruptsDefault;
+      IrqCount   = ARRAY_SIZE (InterruptsDefault);
+    }
 
     //
     // One single-vector Extended Interrupt descriptor per vector.
@@ -298,7 +398,7 @@ NtasiInstallDisplayTable (
     // mu_silicon_arm_tiano and mu_basecore) builds a one-vector descriptor on
     // the stack, so any IrqCount above 1 overruns it.
     //
-    for (IrqIndex = 0; IrqIndex < ARRAY_SIZE (Interrupts); IrqIndex++) {
+    for (IrqIndex = 0; IrqIndex < IrqCount; IrqIndex++) {
       Status = AmlCodeGenRdInterrupt (
                  TRUE, FALSE, FALSE, FALSE,
                  &Interrupts[IrqIndex], 1,
@@ -388,6 +488,26 @@ Exit:
 
 #if NTASI_GPU_RESOURCE_PROFILE
 #include "NtasiGpuReservationGuard.h"
+
+STATIC
+UINT32
+NtasiGpuChipId (
+  VOID
+  )
+{
+  dt_node_t  *Chosen;
+  VOID       *Raw;
+  UINTN      Length;
+
+  Chosen = dt_get ("/chosen");
+  if (Chosen != NULL) {
+    Raw = dt_node_prop (Chosen, "chip-id", &Length);
+    if ((Raw != NULL) && (Length >= sizeof (UINT32))) {
+      return *(UINT32 *)Raw;
+    }
+  }
+  return FixedPcdGet32 (PcdAppleSocIdentifier);
+}
 
 //
 // The Vulkan and WDDM front ends deliberately bind different IDs so Windows
@@ -526,6 +646,8 @@ typedef struct {
   BOOLEAN             PrebootHandoffPresent;
   BOOLEAN             PlaceholdersAllocated;
   BOOLEAN             BackingPoolPresent;
+  UINT32              ChipId;
+  UINT64              GlobalsSize;
   NTASI_GPU_BACKING_POOL_V1  BackingPool;
 } NTASI_GPU_HANDOFF;
 
@@ -788,6 +910,56 @@ NtasiGpuDtNodeU64 (
 }
 
 //
+// The AGX max frequency is the last/highest perf-states entry on this Mac.
+// J316s (/arm-io/sgx perf-states) reports 1296000000 Hz; 1296000 kHz is the
+// fallback. G14X keeps its 1398000 kHz DSD contract.
+//
+STATIC
+UINT64
+NtasiGpuMaxFrequencyKhz (
+  IN  UINT32  ChipId
+  )
+{
+  dt_node_t  *Sgx;
+  VOID       *Raw;
+  UINTN      Length;
+  UINT32     *Words;
+  UINT64     MaxHz;
+  UINTN      Index;
+
+  if ((ChipId != 0x6000U) && (ChipId != 0x6001U) && (ChipId != 0x6002U)) {
+    return 1398000ULL;
+  }
+
+  MaxHz = 0;
+  Sgx   = dt_get ("/arm-io/sgx");
+  if (Sgx != NULL) {
+    Raw = dt_node_prop (Sgx, "perf-states", &Length);
+    if ((Raw != NULL) && (Length >= 2 * sizeof (UINT32)) &&
+        ((Length % (2 * sizeof (UINT32))) == 0)) {
+      Words = (UINT32 *)Raw;
+      for (Index = 0; Index < Length / (2 * sizeof (UINT32)); Index++) {
+        if (Words[Index * 2] > MaxHz) {
+          MaxHz = Words[Index * 2];
+        }
+      }
+    }
+  }
+
+  return (MaxHz != 0) ? (MaxHz / 1000ULL) : 1296000ULL;
+}
+
+STATIC
+UINT64
+NtasiGpuMailboxAic (
+  IN  UINT32  ChipId
+  )
+{
+  return ((ChipId == 0x6000U) || (ChipId == 0x6001U) || (ChipId == 0x6002U))
+           ? 1062ULL : NTASI_GPU_PHYSICAL_AIC;
+}
+
+//
 // uat_ttbs / uat_pagetables / uat_handoff: fixed silicon carveouts read
 // live from the "/arm-io/sgx" ADT node, using exactly the property names
 // m1n1's dt_set_region() (src/kboot_gpu.c) reads for the same three
@@ -1028,6 +1200,8 @@ NtasiResolveAndReserveGpuCarveouts (
   Total    = 6;
 
   ZeroMem (Handoff, sizeof (*Handoff));
+  Handoff->ChipId     = NtasiGpuChipId ();
+  Handoff->GlobalsSize = NtasiGpuGlobalsSizeForChip (Handoff->ChipId);
 
 #if NTASI_GPU_ACPI_HID == 24
   {
@@ -1151,7 +1325,9 @@ NtasiResolveAndReserveGpuCarveouts (
   if (Handoff->Resources[NTASI_GPU_RES_HWDATA_A].Resolved &&
       Handoff->Resources[NTASI_GPU_RES_HWDATA_B].Resolved &&
       Handoff->Resources[NTASI_GPU_RES_GLOBALS].Resolved &&
-      !NtasiGpuHandoffGeometryIsCanonical (
+      !NtasiGpuHandoffGeometryIsValidForChip (
+         Handoff->ChipId,
+         SystemMemoryTop,
          DramWindowTop,
          Handoff->Resources[NTASI_GPU_RES_HWDATA_A].Base,
          Handoff->Resources[NTASI_GPU_RES_HWDATA_A].Size,
@@ -1384,7 +1560,14 @@ NtasiGpuAllocatePlaceholderHandoff (
   VOID    *Block;
   UINT64  Base;
 
-  Total = NTASI_GPU_HWDATA_A_SIZE + NTASI_GPU_HWDATA_B_SIZE + NTASI_GPU_GLOBALS_SIZE;
+  if ((Handoff->GlobalsSize == 0) ||
+      ((Handoff->GlobalsSize & (NTASI_GPU_PAGE_SIZE - 1)) != 0)) {
+    DEBUG ((DEBUG_ERROR, "AppleAgxGpu: invalid Globals aperture size 0x%lx; NTAS0023 withheld\n",
+      Handoff->GlobalsSize));
+    return FALSE;
+  }
+
+  Total = NTASI_GPU_HWDATA_A_SIZE + NTASI_GPU_HWDATA_B_SIZE + Handoff->GlobalsSize;
 
   //
   // What is actually taken from the core: Total rounded up to the reserved-
@@ -1480,7 +1663,7 @@ NtasiGpuAllocatePlaceholderHandoff (
 
   Handoff->Resources[NTASI_GPU_RES_GLOBALS].Base =
     Base + NTASI_GPU_HWDATA_A_SIZE + NTASI_GPU_HWDATA_B_SIZE;
-  Handoff->Resources[NTASI_GPU_RES_GLOBALS].Size     = NTASI_GPU_GLOBALS_SIZE;
+  Handoff->Resources[NTASI_GPU_RES_GLOBALS].Size     = Handoff->GlobalsSize;
   Handoff->Resources[NTASI_GPU_RES_GLOBALS].Resolved = TRUE;
 
   Handoff->PlaceholdersAllocated = TRUE;
@@ -1535,12 +1718,17 @@ NtasiInstallGpuTable (
   UINTN                        Index;
   UINT32                       Irq;
 #if NTASI_GPU_ACPI_HID == 24
+  UINTN                        DisplayCount;
+  CONST NTASI_DISPLAY_WINDOW   *DisplayWindows;
   UINT64                       FramebufferBase;
   UINT64                       FramebufferLength;
 #endif
 
   RootNode = NULL;
   Table    = NULL;
+#if NTASI_GPU_ACPI_HID == 24
+  DisplayWindows = NtasiDisplayWindowsForChip (Handoff->ChipId, &DisplayCount);
+#endif
 
   //
   // Resources 0 and 1 are the checked constants; 2-7 are already in Handoff.
@@ -1583,13 +1771,13 @@ NtasiInstallGpuTable (
     DEBUG ((DEBUG_ERROR, "AppleAgxWddm: live framebuffer invalid; unified NTAS0024 withheld: %r\n", Status));
     return Status;
   }
-  for (Index = 0; Index < ARRAY_SIZE (mNtasiDisplayWindows); Index++) {
+  for (Index = 0; Index < DisplayCount; Index++) {
     UINTN  GpuIndex;
 
     for (GpuIndex = 0; GpuIndex < NTASI_GPU_RES_COUNT; GpuIndex++) {
       if (NtasiRangesOverlap (
-            mNtasiDisplayWindows[Index].Base,
-            mNtasiDisplayWindows[Index].Length,
+            DisplayWindows[Index].Base,
+            DisplayWindows[Index].Length,
             Handoff->Resources[GpuIndex].Base,
             Handoff->Resources[GpuIndex].Size)) {
         DEBUG ((DEBUG_ERROR, "AppleAgxWddm: DCP window %u overlaps GPU resource %u; NTAS0024 withheld\n", (UINT32)Index, (UINT32)GpuIndex));
@@ -1614,12 +1802,12 @@ NtasiInstallGpuTable (
       return EFI_INVALID_PARAMETER;
     }
   }
-  for (Index = 0; Index < ARRAY_SIZE (mNtasiDisplayWindows); Index++) {
+  for (Index = 0; Index < DisplayCount; Index++) {
     if (NtasiRangesOverlap (
           Handoff->BackingPool.ReservationBase,
           Handoff->BackingPool.ReservationSize,
-          mNtasiDisplayWindows[Index].Base,
-          mNtasiDisplayWindows[Index].Length)) {
+          DisplayWindows[Index].Base,
+          DisplayWindows[Index].Length)) {
       DEBUG ((DEBUG_ERROR, "AppleAgxWddm: AGBP overlaps DCP window %u; NTAS0024 withheld\n", (UINT32)Index));
       return EFI_INVALID_PARAMETER;
     }
@@ -1737,11 +1925,11 @@ NtasiInstallGpuTable (
   }
 
 #if NTASI_GPU_ACPI_HID == 24
-  for (Index = 0; Index < ARRAY_SIZE (mNtasiDisplayWindows); Index++) {
+  for (Index = 0; Index < DisplayCount; Index++) {
     Status = AppleAnsAddMemoryResource (
                CrsNode,
-               mNtasiDisplayWindows[Index].Base,
-               mNtasiDisplayWindows[Index].Length
+               DisplayWindows[Index].Base,
+               DisplayWindows[Index].Length
                );
     if (EFI_ERROR (Status)) {
       DEBUG ((DEBUG_ERROR, "AppleAgxWddm: DCP _CRS resource %u refused: %r; NTAS0024 withheld\n", (UINT32)Index, Status));
@@ -1810,24 +1998,24 @@ NtasiInstallGpuTable (
     // is a promise PnP must keep, so a line that cannot be routed costs the
     // whole device rather than just the completion path.
     //
-    UINT32  DisplayInterrupts[] = { 911, 932, 933, 934, 935 };
+    UINT32  DisplayInterruptsDefault[] = { 911, 932, 933, 934, 935 };
+    UINT32  DisplayInterruptsT600x[1];
+    UINT32  *DisplayInterrupts;
+    UINTN   DisplayIrqCount;
+    UINT32  GpuChipId;
     UINTN   IrqIndex;
 
-    //
-    // Five single-vector Extended Interrupt descriptors, one per vector.
-    // AmlCodeGenRdInterrupt builds a fixed-size one-vector descriptor on the
-    // stack, so any IrqCount > 1 smashes it (measured: firmware hung with CPU0
-    // in a branch-to-self dead loop). An aurora-silicon fork of
-    // mu_silicon_arm_tiano carried a fix (0d230a077543); Microsoft's AmlLib,
-    // which every submodule now pins, does not have it.
-    //
-    // The ACPI driver expands interrupt descriptors into one
-    // CmResourceTypeInterrupt partial descriptor per vector either way, and
-    // the display resource validator normalises by value, not position, so
-    // the grouping is not load-bearing -- correctness of the emitted
-    // descriptors is.
-    //
-    for (IrqIndex = 0; IrqIndex < ARRAY_SIZE (DisplayInterrupts); IrqIndex++) {
+    GpuChipId = (Handoff->ChipId != 0) ? Handoff->ChipId : NtasiGpuChipId ();
+    if (NtasiIsT600xChip (GpuChipId)) {
+      DisplayInterruptsT600x[0] = NtasiT600xDcpRecvIrq ();
+      DisplayInterrupts         = DisplayInterruptsT600x;
+      DisplayIrqCount           = ARRAY_SIZE (DisplayInterruptsT600x);
+    } else {
+      DisplayInterrupts = DisplayInterruptsDefault;
+      DisplayIrqCount   = ARRAY_SIZE (DisplayInterruptsDefault);
+    }
+
+    for (IrqIndex = 0; IrqIndex < DisplayIrqCount; IrqIndex++) {
       Status = AmlCodeGenRdInterrupt (
                  TRUE,                              // ResourceConsumer
                  FALSE,                             // EdgeTriggered -> Level
@@ -1877,24 +2065,20 @@ NtasiInstallGpuTable (
     // captured on another boot. Publishing them next to placeholder memory
     // would assert a checksum for data that does not exist.
     //
-    Status = AmlAddNameIntegerPackage (
-               "ntasp,gpu-chip-id",
-               PcdGet32 (PcdAppleSocIdentifier),
-               DsdPackageNode
-               );
-    if (EFI_ERROR (Status)) {
-      goto Exit;
-    }
-
-    STATIC CONST struct {
+    UINT64  GpuChipId;
+    UINT64  GpuGeneration;
+    UINT64  GpuMaxFrequencyKhz;
+    UINT64  GpuMailboxAic;
+    struct {
       CONST CHAR8    *Name;
       UINT64         Value;
     } Properties[] = {
-      { "ntasp,gpu-generation",           14      },
-      { "ntasp,gpu-firmware-compat-major", 13     },
-      { "ntasp,gpu-firmware-compat-minor", 5      },
-      { "ntasp,gpu-max-frequency-khz",    1398000 },
-      { "ntasp,gpu-mailbox-aic-line",     NTASI_GPU_PHYSICAL_AIC   },
+      { "ntasp,gpu-chip-id",              0 },
+      { "ntasp,gpu-generation",           0 },
+      { "ntasp,gpu-firmware-compat-major", 13 },
+      { "ntasp,gpu-firmware-compat-minor", 5  },
+      { "ntasp,gpu-max-frequency-khz",    0 },
+      { "ntasp,gpu-mailbox-aic-line",     0 },
       { "ntasp,gpu-mailbox-gsiv",         NTASI_GPU_PUBLISHED_GSIV },
       { "ntasp,gpu-pmgr-gpx-offset",      0x0     },
       { "ntasp,gpu-pmgr-afr-offset",      0x100   },
@@ -1902,6 +2086,17 @@ NtasiInstallGpuTable (
       { "ntasp,gpu-pmgr-afr-min-state",   4       },
       { "ntasp,gpu-pmgr-gpx-always-on",   1       },
     };
+
+    GpuChipId = (Handoff->ChipId != 0) ? Handoff->ChipId : NtasiGpuChipId ();
+    GpuGeneration = ((GpuChipId == 0x6000U) || (GpuChipId == 0x6001U) ||
+                     (GpuChipId == 0x6002U)) ? 13 : 14;
+    GpuMaxFrequencyKhz = NtasiGpuMaxFrequencyKhz ((UINT32)GpuChipId);
+    GpuMailboxAic = NtasiGpuMailboxAic ((UINT32)GpuChipId);
+
+    Properties[0].Value = GpuChipId;
+    Properties[1].Value = GpuGeneration;
+    Properties[4].Value = GpuMaxFrequencyKhz;
+    Properties[5].Value = GpuMailboxAic;
 
     for (Index = 0; Index < ARRAY_SIZE (Properties); Index++) {
       Status = AmlAddNameIntegerPackage (
@@ -1954,12 +2149,12 @@ NtasiInstallGpuTable (
       "hw_data_a=0x%lx hw_data_b=0x%lx globals=0x%lx (%a). preboot-handoff-present=%u\n",
       NTASI_GPU_ACPI_HID_STRING,
 #if NTASI_GPU_ACPI_HID == 24
-      (UINT32)(NTASI_GPU_RES_COUNT + ARRAY_SIZE (mNtasiDisplayWindows) + 2),
+      (UINT32)(NTASI_GPU_RES_COUNT + DisplayCount + 2),
 #else
       (UINT32)NTASI_GPU_RES_COUNT,
 #endif
       (UINT32)NTASI_GPU_PUBLISHED_GSIV,
-      (UINT32)NTASI_GPU_PHYSICAL_AIC,
+      (UINT32)NtasiGpuMailboxAic (Handoff->ChipId),
       Handoff->Resources[NTASI_GPU_RES_TTBS].Base,
       Handoff->Resources[NTASI_GPU_RES_TTBS].Size,
       Handoff->Resources[NTASI_GPU_RES_PAGETABLES].Base,
