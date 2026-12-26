@@ -2046,8 +2046,10 @@ PopulateAdtHwDesc (
   }
 
   Desc->DcpExtMask = DcpExtMask;
-  if ((DcpExtCount > 0) && (Board->ChipId != 0x8152U) && (Board->ChipId != 0x6050U)) {
-    BOOLEAN  IsT8142Xbar = (Board->ChipId == 0x8142U) || (Board->ChipId == 0x6050U);
+  if ((DcpExtCount > 0) && (Board->ChipId != 0x8152U)) {
+    BOOLEAN  IsT8142Xbar = (Board->ChipId == 0x8142U) ||
+                           (Board->ChipId == 0x6050U) ||
+                           (Board->ChipId == 0x6051U);
     Desc->Flags       |= AURA_USBC_HW_DESC_FLAG_DP_ALT_MODE;
     Desc->DpXbarKind   = IsT8142Xbar ? 2U : 1U;
     Desc->DpXbarOffset = 0x4C000U;
@@ -2162,7 +2164,9 @@ BuildDynamicUsbBoardFromAdt (
   ZeroMem (OutBoard, sizeof (*OutBoard));
 
   /* Dynamic Ace3 SPMI USB-C requires /arm-io/nub-spmi-a0 (M3/M4/M5/M6 family).
-   * Older CD3217 I2C Macs (M1/M2) lack nub-spmi-a0 and return cleanly here. */
+   * Older CD3217 I2C Macs (T8103/T8112/T600x/T602x) wire their HPMs behind
+   * /arm-io/i2cN/hpmBusManager rather than SPMI, and stay skipped here until
+   * AppleTypeC.sys implements an I2C transport for CD3217 port controllers. */
   SpmiA0 = dt_get ("/arm-io/nub-spmi-a0");
   if ((SpmiA0 == NULL) || (dt_node_reg (SpmiA0, 0, &Base, &Size) != 0) || (Size == 0)) {
     return FALSE;
@@ -2188,6 +2192,9 @@ BuildDynamicUsbBoardFromAdt (
   AliasProp = dt_get_prop ("/chosen", "aura,axi2af-port2-alias", &AliasLen);
   if ((AliasProp != NULL) && (AliasLen == sizeof (Axi2afPort2Alias))) {
     CopyMem (&Axi2afPort2Alias, AliasProp, sizeof (Axi2afPort2Alias));
+  } else if ((ChipId == 0x6030U) || (ChipId == 0x6031U) || (ChipId == 0x6034U)) {
+    /* Aura hv.c maps Port 2 axi2af at 0xF00100000 to avoid vGIC GICD @ 0xF00000000. */
+    Axi2afPort2Alias = 0x0000000F00100000ULL;
   }
 
   /* Scan active guest USB-C ports and extract per-port apertures via dt_node_reg(). */
@@ -2407,7 +2414,8 @@ BuildDynamicUsbBoardFromAdt (
       UINT64     CpuBase = 0, CpuSz = 0, MboxBase = 0, MboxSz = 0;
       UINTN      PropLen = 0;
       UINT32     IrqTx = 0, IrqRx = 0, IrqDartA = 0, IrqDartP = 0;
-      UINT32     IrqMbox = 0, IrqAp0 = 0, IrqAp1 = 0;
+      UINT32     IrqMboxRecvNe = 0, IrqMboxRecvE = 0, IrqAp0 = 0, IrqAp1 = 0;
+      UINTN      MboxIrqLen = 0;
 
       if ((ActiveMask & (1U << p)) == 0U) {
         continue;
@@ -2494,22 +2502,39 @@ BuildDynamicUsbBoardFromAdt (
       }
 
       /* Require valid GIC SPI range (<1020) for USB4 interrupts; AIC3 boards with
-       * raw IRQs >= 1020 without board CSRT aliases cleanly publish TYPC only. */
+       * raw IRQs >= 1020 without board CSRT aliases cleanly publish TYPC only.
+       * ASC mailbox interrupt layout is [send-ne, send-e, recv-ne, recv-e], so
+       * read recv-not-empty/empty at [2]/[3] and fall back to [0] only when fewer
+       * than 4 interrupts are declared. */
       if (!ReadNodeIrqAt (Acio, 0, &IrqTx) ||
           !ReadNodeIrqAt (Acio, 12, &IrqRx) ||
           !ReadNodeIrqAt (DartAcio, 0, &IrqDartA) ||
           !ReadNodeIrqAt (DartApciec, 0, &IrqDartP) ||
-          !ReadNodeIrqAt (AcioCpu, 0, &IrqMbox) ||
           !ReadNodeIrqAt (Apciec, 0, &IrqAp0))
       {
         Usb4Ok = FALSE;
         break;
       }
+      (VOID)dt_node_prop (AcioCpu, "interrupts", &MboxIrqLen);
+      if (MboxIrqLen >= 4U * sizeof (UINT32)) {
+        if (!ReadNodeIrqAt (AcioCpu, 2, &IrqMboxRecvNe) ||
+            !ReadNodeIrqAt (AcioCpu, 3, &IrqMboxRecvE))
+        {
+          Usb4Ok = FALSE;
+          break;
+        }
+      } else {
+        if (!ReadNodeIrqAt (AcioCpu, 0, &IrqMboxRecvNe)) {
+          Usb4Ok = FALSE;
+          break;
+        }
+        IrqMboxRecvE = IrqMboxRecvNe;
+      }
       if (!ReadNodeIrqAt (Apciec, 1, &IrqAp1)) {
         IrqAp1 = IrqAp0;
       }
-      OutBoard->Usb4PortIrqs[p][0] = IrqMbox;
-      OutBoard->Usb4PortIrqs[p][1] = IrqMbox;
+      OutBoard->Usb4PortIrqs[p][0] = IrqMboxRecvNe;
+      OutBoard->Usb4PortIrqs[p][1] = IrqMboxRecvE;
       OutBoard->Usb4PortIrqs[p][2] = IrqTx;
       OutBoard->Usb4PortIrqs[p][3] = IrqRx;
       OutBoard->Usb4PortIrqs[p][4] = IrqDartA;
@@ -2544,7 +2569,16 @@ BuildDynamicUsbBoardFromAdt (
       } else {
         /* Standard Apple Silicon CIO reset offset from main PMGR page */
         UINT64  PmgrBase = OutBoard->TypecPreHandoffMmio[2].Base & ~0xFFFFFULL;
-        OutBoard->Usb4PreHandoffMmio[0].Base = PmgrBase + (IsAcioV1 ? 0x18000ULL : 0x80000ULL);
+        UINT64  CioResetOff;
+        if ((ChipId == 0x6050U) || (ChipId == 0x6051U) ||
+            (ChipId == 0x6040U) || (ChipId == 0x6041U))
+        {
+          /* T6050/T6051 cio_reconfig0 and T6040/T6041 CIO_RESET sit at +0x20000. */
+          CioResetOff = 0x20000ULL;
+        } else {
+          CioResetOff = IsAcioV1 ? 0x18000ULL : 0x80000ULL;
+        }
+        OutBoard->Usb4PreHandoffMmio[0].Base = PmgrBase + CioResetOff;
         OutBoard->Usb4PreHandoffMmio[0].Size = 0x4000ULL;
       }
 
@@ -2579,6 +2613,22 @@ BuildDynamicUsbBoardFromAdt (
       OutBoard->ApciecTunables      = IsAcioV1 ? mApciecV1Tunables : mApciecV2Tunables;
       OutBoard->ApciecTunableCount  = IsAcioV1 ? ARRAY_SIZE (mApciecV1Tunables) : ARRAY_SIZE (mApciecV2Tunables);
       OutBoard->DartTunableRegSize  = IsAcioV1 ? 0x04000U : 0x0C000U;
+
+      if (ChipId == 0x8132U) {
+        OutBoard->HasDynCioReset    = TRUE;
+        OutBoard->DynCioResetReg    = 0x08U;
+        OutBoard->DynCioReqStride   = 1U;
+        OutBoard->DynCioBusyBaseBit = 16U;
+        OutBoard->DynCioBusyStride  = 1U;
+        OutBoard->DynCioPreBusyMask = 0U;
+      } else if ((ChipId == 0x6040U) || (ChipId == 0x6041U)) {
+        OutBoard->HasDynCioReset    = TRUE;
+        OutBoard->DynCioResetReg    = 0x2024U;
+        OutBoard->DynCioReqStride   = 1U;
+        OutBoard->DynCioBusyBaseBit = 16U;
+        OutBoard->DynCioBusyStride  = 1U;
+        OutBoard->DynCioPreBusyMask = 0U;
+      }
 
       /* Derive PMGR port stride / sub-offsets dynamically from the resolved addresses. */
       {

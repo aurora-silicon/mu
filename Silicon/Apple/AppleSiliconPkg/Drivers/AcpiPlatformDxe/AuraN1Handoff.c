@@ -29,19 +29,31 @@ int aura_n1_validate(const void *record, size_t size, uint32_t chip,
         {UINT64_C(0x388028000), 0x4000}, {UINT64_C(0x38f010000), 0x1000},
         {UINT64_C(0x31a00000c), 4}, {UINT64_C(0xb80000000), 0x600000}
     };
+    static const uint64_t resources_t6050[6][2] = {
+        {UINT64_C(0x1cb0000000), 0x200000}, {UINT64_C(0x410000000), 0x20000},
+        {UINT64_C(0x410028000), 0x4000}, {UINT64_C(0x417010000), 0x1000},
+        {UINT64_C(0), 4}, {UINT64_C(0xb80000000), 0x600000}
+    };
     const uint64_t (*resources)[2];
     const unsigned char *b = record;
     uint64_t ecam_base, dart_base, port_base, bar_base;
     uint32_t value, p1, p3, p4;
     unsigned i;
     int is_t8152;
+    int is_t6050;
 
     if (chip == 0x8142) {
         resources = resources_t8142;
         is_t8152 = 0;
+        is_t6050 = 0;
     } else if (chip == 0x8152) {
         resources = resources_t8152;
         is_t8152 = 1;
+        is_t6050 = 0;
+    } else if (chip == 0x6050 || chip == 0x6051) {
+        resources = resources_t6050;
+        is_t8152 = 0;
+        is_t6050 = 1;
     } else {
         return -1;
     }
@@ -53,10 +65,17 @@ int aura_n1_validate(const void *record, size_t size, uint32_t chip,
         u32(b + 20) != 0x32354776 || u16(b + 24) != 0x100 ||
         u16(b + 26) != 0x101 || u16(b + 28) != 0x102 || u16(b + 30) != 0)
         return -1;
-    for (i = 0; i < 6; i++)
-        if (u64(b + 32 + i * 16) != resources[i][0] ||
-            u64(b + 40 + i * 16) != resources[i][1])
+    for (i = 0; i < 6; i++) {
+        uint64_t rbase = u64(b + 32 + i * 16);
+        uint64_t rsize = u64(b + 40 + i * 16);
+        if (is_t6050 && i == 4) {
+            if (rsize != 4 || (rbase & 3) != 0 ||
+                rbase < UINT64_C(0x29c000000) || rbase >= UINT64_C(0x29c044000))
+                return -1;
+        } else if (rbase != resources[i][0] || rsize != resources[i][1]) {
             return -1;
+        }
+    }
 
     ecam_base = resources[0][0];
     dart_base = resources[1][0];

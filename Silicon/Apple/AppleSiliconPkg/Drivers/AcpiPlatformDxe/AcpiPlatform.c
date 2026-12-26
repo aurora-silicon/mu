@@ -1892,12 +1892,11 @@ AcpiPlatformEntryPoint (
   // resource away from a devnode that boots -- see the block comment on
   // NtasiInstallBatteryTable for why the SMC windows stay with SMCG.
   //
-  // Unconditional: every build publishes BAT0. The publication is empty-_CRS
-  // and read-only, so it cannot take a resource from a devnode that boots or
-  // touch power hardware; see the block comment on NtasiInstallBatteryTable.
-  //
+  // Publish BAT0 (NTAS0053) on laptop platforms; desktops return EFI_NOT_FOUND
+  // cleanly so Windows does not enumerate a phantom battery on Mac mini /
+  // Mac Studio / Mac Pro / iMac.
   Status = NtasiInstallBatteryTable (AcpiTable);
-  if (EFI_ERROR (Status)) {
+  if (EFI_ERROR (Status) && (Status != EFI_NOT_FOUND)) {
     DEBUG ((DEBUG_ERROR, "AppleBattery ACPI: SSDT installation failed: %r\n", Status));
   }
 

@@ -11,18 +11,6 @@
 #ifndef NTASI_MEDIA_J516C_H_
 #define NTASI_MEDIA_J516C_H_
 
-#if (NTASI_ENABLE_AOP_PUBLICATION || NTASI_ENABLE_ISP_PUBLICATION)
-#error "NtasiMediaJ516c.h defines MCA0 only; AOP (AOPA.asl) and ISP (ISP.asl) are static board ASL tables on J516c"
-#endif
-
-#if NTASI_ENABLE_MCA_PUBLICATION
-STATIC_ASSERT (
-  (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x6031) ||
-  (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x6034),
-  "media publication carries J516c (T6031/T6034) addresses; see Include/Platform/NtasiMediaJ516c.h"
-  );
-#endif
-
 #if NTASI_ENABLE_MCA_PUBLICATION
 //
 // MCA0 -- NTAS0080, speakers (6x SN012776 / TAS2764 on i2c1/i2c3) and headset
@@ -35,7 +23,7 @@ STATIC_ASSERT (
 // ps_isp_sys @ +0x208, sub-domains @ +0x4008), ANE0 (+0x520, +0x5A0), or ANS0
 // (+0x118, +0x550..+0x570).  ps_sio is permanently active via KBL0/UART/iBoot.
 //
-STATIC CONST NTASI_MEDIA_WINDOW  mNtasiMcaWindows[] = {
+STATIC CONST NTASI_MEDIA_WINDOW  mNtasiJ516cMcaWindows[] = {
   { 0x393400000ULL, 0x10000ULL },   // 0: mca clusters (mca0..3)
   { 0x393300000ULL, 0x20000ULL },   // 1: mca-switch / DMA glue
   { 0x393200000ULL, 0x34000ULL },   // 2: admac-sio
@@ -56,9 +44,7 @@ STATIC CONST NTASI_MEDIA_WINDOW  mNtasiMcaWindows[] = {
 // ceiling.  AppleMcaAudio is 100% polled (consumes zero CmResourceTypeInterrupt
 // descriptors), so _CRS interrupts are omitted (no CSRT/Aura alias changes).
 //
-#define NTASI_MEDIA_MCA_NO_INTERRUPTS  1
-
-STATIC CONST NTASI_MEDIA_PROPERTY  mNtasiMcaProperties[] = {
+STATIC CONST NTASI_MEDIA_PROPERTY  mNtasiJ516cMcaProperties[] = {
   { "ntasp,mca-soc",                        0x6031     },
   { "ntasp,mca-cluster-count",              4          },
   { "ntasp,mca-speaker-cluster-left",       0          },

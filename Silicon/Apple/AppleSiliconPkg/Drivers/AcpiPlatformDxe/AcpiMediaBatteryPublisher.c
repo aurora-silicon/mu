@@ -23,6 +23,15 @@
 
 #include "AcpiPlatformInternal.h"
 
+STATIC
+dt_node_t *
+NtasiGetAdtRoot (
+  VOID
+  )
+{
+  return (dt_node_t *)(UINTN)PcdGet64 (PcdAdtPointer);
+}
+
 #if NTASI_ENABLE_WIRELESS_DART_HANDOFF
 STATIC CONST EFI_GUID  mNtasiWirelessDartReservationHobGuid =
   NTASI_WIRELESS_DART_RESERVATION_HOB_GUID;
@@ -544,31 +553,21 @@ typedef struct {
 } NTASI_MEDIA_DEVICE;
 
 //
-// The window/interrupt/property tables for each media device. They name a
-// machine, so they live beside the machine rather than in this file: see
-// Include/Platform/NtasiMediaJ414s.h and Docs/PLATFORMS.md.
+// Per-SoC media device window/interrupt/property tables. All three headers are
+// compiled in when media publication is enabled and selected at runtime from
+// live /chosen/chip-id (fallback PcdAppleSocIdentifier); unknown SoCs fail
+// closed and publish nothing rather than emitting J414s MMIO addresses.
 //
-#if defined (SILICON_PLATFORM) && (SILICON_PLATFORM == 6030)
-#include <Platform/NtasiMediaJ514s.h>
-#define NTASI_MEDIA_MCA_OEM_ID  "J514MCA"
-#elif defined (SILICON_PLATFORM) && ((SILICON_PLATFORM == 6031) || (SILICON_PLATFORM == 6034))
-#include <Platform/NtasiMediaJ516c.h>
-#define NTASI_MEDIA_MCA_OEM_ID  "J516MCA"
-#else
 #include <Platform/NtasiMediaJ414s.h>
-#define NTASI_MEDIA_MCA_OEM_ID  "J414MCA"
-#endif
+#include <Platform/NtasiMediaJ514s.h>
+#include <Platform/NtasiMediaJ516c.h>
 
-STATIC CONST NTASI_MEDIA_DEVICE  mNtasiMediaDevices[] = {
+STATIC CONST NTASI_MEDIA_DEVICE  mNtasiJ414sMediaDevices[] = {
  #if NTASI_ENABLE_MCA_PUBLICATION
   {
-    "MCA0", "NTAS0080", NTASI_MEDIA_MCA_OEM_ID,
+    "MCA0", "NTAS0080", "J414MCA",
     mNtasiMcaWindows, ARRAY_SIZE (mNtasiMcaWindows),
-  #if defined (NTASI_MEDIA_MCA_NO_INTERRUPTS)
-    NULL, 0,
-  #else
     mNtasiMcaInterrupts, ARRAY_SIZE (mNtasiMcaInterrupts),
-  #endif
     mNtasiMcaProperties, ARRAY_SIZE (mNtasiMcaProperties)
   },
  #endif
@@ -589,6 +588,57 @@ STATIC CONST NTASI_MEDIA_DEVICE  mNtasiMediaDevices[] = {
   },
  #endif
 };
+
+ #if NTASI_ENABLE_MCA_PUBLICATION
+STATIC CONST NTASI_MEDIA_DEVICE  mNtasiJ514sMediaDevices[] = {
+  {
+    "MCA0", "NTAS0080", "J514MCA",
+    mNtasiJ514sMcaWindows, ARRAY_SIZE (mNtasiJ514sMcaWindows),
+    mNtasiJ514sMcaInterrupts, ARRAY_SIZE (mNtasiJ514sMcaInterrupts),
+    mNtasiJ514sMcaProperties, ARRAY_SIZE (mNtasiJ514sMcaProperties)
+  },
+};
+
+STATIC CONST NTASI_MEDIA_DEVICE  mNtasiJ516cMediaDevices[] = {
+  {
+    "MCA0", "NTAS0080", "J516MCA",
+    mNtasiJ516cMcaWindows, ARRAY_SIZE (mNtasiJ516cMcaWindows),
+    NULL, 0,
+    mNtasiJ516cMcaProperties, ARRAY_SIZE (mNtasiJ516cMcaProperties)
+  },
+};
+ #endif
+
+STATIC
+UINT32
+NtasiResolveMediaChipId (
+  VOID
+  )
+{
+  dt_node_t   *Root;
+  dt_node_t   *Chosen;
+  CONST VOID  *Prop;
+  UINTN       Len;
+  UINT32      ChipId;
+
+  Root = NtasiGetAdtRoot ();
+  if (Root != NULL) {
+    Chosen = dt_find (Root, "/chosen");
+    if (Chosen != NULL) {
+      Len  = 0;
+      Prop = dt_prop (Chosen, "chip-id", &Len);
+      if ((Prop != NULL) && (Len == sizeof (ChipId))) {
+        ChipId = 0;
+        CopyMem (&ChipId, Prop, sizeof (ChipId));
+        if (ChipId != 0U) {
+          return ChipId;
+        }
+      }
+    }
+  }
+
+  return FixedPcdGet32 (PcdAppleSocIdentifier);
+}
 
 /**
   Build and install one media device's SSDT.
@@ -831,11 +881,12 @@ NtasiInstallMediaDevice (
   if (!EFI_ERROR (Status)) {
     DEBUG ((
       DEBUG_INFO,
-      "AppleMedia ACPI: %a (%a) published, %u memory windows, 0 interrupts, "
+      "AppleMedia ACPI: %a (%a) published, %u memory windows, %u interrupts, "
       "%u _DSD properties, no render opt-in\n",
       Device->DeviceName,
       Device->HardwareId,
       (UINT32)Device->WindowCount,
+      (UINT32)Device->InterruptCount,
       (UINT32)Device->PropertyCount
       ));
   }
@@ -869,16 +920,68 @@ NtasiInstallMediaTables (
   IN EFI_ACPI_TABLE_PROTOCOL  *AcpiTable
   )
 {
-  EFI_STATUS  Status;
-  UINTN       Index;
+  EFI_STATUS                  Status;
+  UINT32                      ChipId;
+  CONST NTASI_MEDIA_DEVICE    *Devices;
+  UINTN                       DeviceCount;
+  UINTN                       Index;
 
-  for (Index = 0; Index < ARRAY_SIZE (mNtasiMediaDevices); Index++) {
-    Status = NtasiInstallMediaDevice (AcpiTable, &mNtasiMediaDevices[Index]);
+  ChipId      = NtasiResolveMediaChipId ();
+  Devices     = NULL;
+  DeviceCount = 0;
+
+  switch (ChipId) {
+    case 0x6020U:
+    case 0x6021U:
+      Devices     = mNtasiJ414sMediaDevices;
+      DeviceCount = ARRAY_SIZE (mNtasiJ414sMediaDevices);
+      break;
+
+    case 0x6030U:
+ #if NTASI_ENABLE_MCA_PUBLICATION
+      Devices     = mNtasiJ514sMediaDevices;
+      DeviceCount = ARRAY_SIZE (mNtasiJ514sMediaDevices);
+ #endif
+ #if NTASI_ENABLE_AOP_PUBLICATION || NTASI_ENABLE_ISP_PUBLICATION
+      DEBUG ((
+        DEBUG_WARN,
+        "AppleMedia ACPI: dynamic AOP/ISP tables are not defined for chip 0x%x; skipping\n",
+        ChipId
+        ));
+ #endif
+      break;
+
+    case 0x6031U:
+    case 0x6034U:
+ #if NTASI_ENABLE_MCA_PUBLICATION
+      Devices     = mNtasiJ516cMediaDevices;
+      DeviceCount = ARRAY_SIZE (mNtasiJ516cMediaDevices);
+ #endif
+ #if NTASI_ENABLE_AOP_PUBLICATION || NTASI_ENABLE_ISP_PUBLICATION
+      DEBUG ((
+        DEBUG_WARN,
+        "AppleMedia ACPI: dynamic AOP/ISP tables are not defined for chip 0x%x; skipping\n",
+        ChipId
+        ));
+ #endif
+      break;
+
+    default:
+      DEBUG ((
+        DEBUG_WARN,
+        "AppleMedia ACPI: unsupported chip-id 0x%x; withholding media SSDTs\n",
+        ChipId
+        ));
+      return;
+  }
+
+  for (Index = 0; Index < DeviceCount; Index++) {
+    Status = NtasiInstallMediaDevice (AcpiTable, &Devices[Index]);
     if (EFI_ERROR (Status)) {
       DEBUG ((
         DEBUG_ERROR,
         "AppleMedia ACPI: %a SSDT installation failed: %r\n",
-        mNtasiMediaDevices[Index].DeviceName,
+        Devices[Index].DeviceName,
         Status
         ));
     }
@@ -1008,6 +1111,126 @@ STATIC CONST NTASI_BATTERY_PROPERTY  mNtasiBatteryProperties[] = {
   { "ntasp,battery-write-keys-allowed", 0    },
 };
 
+STATIC
+BOOLEAN
+NtasiAsciiStartsWith (
+  IN CONST CHAR8  *Str,
+  IN UINTN        StrLen,
+  IN CONST CHAR8  *Prefix
+  )
+{
+  UINTN  PrefixLen;
+
+  if ((Str == NULL) || (Prefix == NULL)) {
+    return FALSE;
+  }
+
+  PrefixLen = AsciiStrLen (Prefix);
+  if (StrLen < PrefixLen) {
+    return FALSE;
+  }
+
+  return (BOOLEAN)(AsciiStrnCmp (Str, Prefix, PrefixLen) == 0);
+}
+
+STATIC
+BOOLEAN
+NtasiClassifyProductString (
+  IN  CONST CHAR8  *Str,
+  IN  UINTN        StrLen,
+  OUT BOOLEAN      *HasBatteryOut
+  )
+{
+  if ((Str == NULL) || (StrLen == 0) || (HasBatteryOut == NULL)) {
+    return FALSE;
+  }
+
+  if (NtasiAsciiStartsWith (Str, StrLen, "Mac mini") ||
+      NtasiAsciiStartsWith (Str, StrLen, "Mac Studio") ||
+      NtasiAsciiStartsWith (Str, StrLen, "Mac Pro") ||
+      NtasiAsciiStartsWith (Str, StrLen, "iMac"))
+  {
+    *HasBatteryOut = FALSE;
+    return TRUE;
+  }
+
+  if (NtasiAsciiStartsWith (Str, StrLen, "MacBook")) {
+    *HasBatteryOut = TRUE;
+    return TRUE;
+  }
+
+  return FALSE;
+}
+
+STATIC
+BOOLEAN
+NtasiPlatformHasBattery (
+  VOID
+  )
+{
+  dt_node_t    *Root;
+  dt_node_t    *Product;
+  dt_node_t    *SmcPmu;
+  CONST VOID   *Prop;
+  UINTN        Len;
+  BOOLEAN      Classified;
+
+  Root = NtasiGetAdtRoot ();
+  if (Root != NULL) {
+    Product = dt_find (Root, "/product");
+    if (Product != NULL) {
+      // Check /product/builtin-battery value (desktops such as Mac mini ship
+      // this property with u32 == 0, so never test mere property presence).
+      Len  = 0;
+      Prop = dt_prop (Product, "builtin-battery", &Len);
+      if ((Prop != NULL) && (Len == sizeof (UINT32))) {
+        UINT32  BuiltinBattery = 0;
+        CopyMem (&BuiltinBattery, Prop, sizeof (BuiltinBattery));
+        return (BOOLEAN)(BuiltinBattery != 0U);
+      }
+
+      Len  = 0;
+      Prop = dt_prop (Product, "product-name", &Len);
+      if (NtasiClassifyProductString ((CONST CHAR8 *)Prop, Len, &Classified)) {
+        return Classified;
+      }
+
+      Len  = 0;
+      Prop = dt_prop (Product, "product-description", &Len);
+      if (NtasiClassifyProductString ((CONST CHAR8 *)Prop, Len, &Classified)) {
+        return Classified;
+      }
+    }
+
+    SmcPmu = dt_find (Root, "/arm-io/smc/iop-smc-nub/smc-pmu");
+    if (SmcPmu != NULL) {
+      Len  = 0;
+      Prop = dt_prop (SmcPmu, "has_lid_open_sensor", &Len);
+      if ((Prop != NULL) && (Len == sizeof (UINT32))) {
+        UINT32  HasLid = 0;
+        CopyMem (&HasLid, Prop, sizeof (HasLid));
+        if (HasLid != 0U) {
+          return TRUE;
+        }
+      }
+    }
+
+    if (dt_find (Root, "/arm-io/dockchannel-mtp") != NULL) {
+      return TRUE;
+    }
+
+    if ((Product != NULL) || (dt_find (Root, "/arm-io/smc") != NULL)) {
+      return FALSE;
+    }
+  }
+
+#if defined (NTASI_ENABLE_BATTERY_PUBLICATION)
+  return (BOOLEAN)(NTASI_ENABLE_BATTERY_PUBLICATION != 0);
+#else
+  return TRUE;
+#endif
+}
+
 /**
   Publish BAT0 (NTAS0053): a resourceless vendor devnode for the SMC-backed
   battery miniport.
@@ -1017,14 +1240,16 @@ STATIC CONST NTASI_BATTERY_PROPERTY  mNtasiBatteryProperties[] = {
   _DSD data package.  The empty _CRS is deliberate and is explained at length
   above -- the SMC windows belong to SMCG and re-claiming them would collide.
 
+  Desktop Macs without a built-in battery return EFI_NOT_FOUND cleanly.
   Non-fatal by construction, like every publication after ANS: a machine that
   reaches Windows without a battery icon is strictly better than one that does
   not reach Windows.
 
   @param[in] AcpiTable  The ACPI table protocol.
 
-  @retval EFI_SUCCESS   The SSDT was built and installed.
-  @retval other         Nothing was installed.
+  @retval EFI_SUCCESS    The SSDT was built and installed.
+  @retval EFI_NOT_FOUND  Platform has no built-in battery; BAT0 omitted.
+  @retval other          Nothing was installed.
 **/
 EFI_STATUS
 NtasiInstallBatteryTable (
@@ -1041,6 +1266,14 @@ NtasiInstallBatteryTable (
   EFI_ACPI_DESCRIPTION_HEADER  *Table;
   UINTN                        TableHandle;
   UINTN                        Index;
+
+  if (!NtasiPlatformHasBattery ()) {
+    DEBUG ((
+      DEBUG_INFO,
+      "AppleBattery ACPI: desktop/no-battery platform detected; omitting BAT0\n"
+      ));
+    return EFI_NOT_FOUND;
+  }
 
   RootNode = NULL;
   Table    = NULL;

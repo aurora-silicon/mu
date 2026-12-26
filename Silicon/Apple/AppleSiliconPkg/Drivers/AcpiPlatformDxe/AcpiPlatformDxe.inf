@@ -129,6 +129,7 @@
   # bound that can distinguish a live GPU UAT carveout above
   # PcdSystemMemorySize's ceiling from a stale hardcoded constant. See
   # NtasiDerivePhysicalDramWindow() in AcpiPlatform.c.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer                  ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer              ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleN1BusHandoff             ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleG17GpuProbe              ## CONSUMES
