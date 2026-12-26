@@ -23,6 +23,7 @@
   AppleSiliconPkg/AppleSiliconPkg.dec
 
 [LibraryClasses]
+  BaseLib
   DebugLib
   HobLib
   ArmMmuLib

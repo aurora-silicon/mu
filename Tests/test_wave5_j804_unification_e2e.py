@@ -811,6 +811,7 @@ void *BuildGuidDataHob(const EFI_GUID *guid, const void *data, UINTN size);
 void *AllocatePages(UINTN pages);
 RETURN_STATUS ArmConfigureMmu(ARM_MEMORY_REGION_DESCRIPTOR *table, void **base, UINTN *size);
 UINTN AsciiSPrint(char *str, UINTN size, const char *format, ...);
+INTN AsciiStrnCmp(const char *a, const char *b, UINTN n);
 void BuildMemoryTypeInformationHob(void);
 EFI_STATUS MemoryPeim(EFI_PHYSICAL_ADDRESS base, UINT64 size);
 VOID BuildVirtualMemoryMap(OUT ARM_MEMORY_REGION_DESCRIPTOR **VirtualMemoryMap);
@@ -831,11 +832,14 @@ UINT64 Host_PcdBootArgsPointer, Host_PcdAdtPointer, Host_PcdAppleMtpStagingBase;
 UINT64 Host_PcdFrameBufferAddress, Host_PcdFrameBufferSize;
 UINT32 Host_PcdCoreCount;
 
-static dt_node_t g_chosen, g_mtp, g_cpu0;
-static bool g_has_chosen, g_has_mtp, g_has_mtp_prop, g_has_cpu0_cpm;
+static dt_node_t g_chosen, g_mtp, g_cpu0, g_carveouts;
+static bool g_has_chosen, g_has_mtp, g_has_mtp_prop, g_has_cpu0_cpm, g_has_carveouts;
 static UINT8 g_mtp_prop[4];
 static size_t g_mtp_prop_len;
 static UINT32 g_cpm_reg[4];
+typedef struct { const char *key; UINT64 base; UINT64 size; } HOST_CARVEOUT;
+static HOST_CARVEOUT g_carveout_list[8];
+static size_t g_carveout_count;
 
 static EFI_HOB_RESOURCE_DESCRIPTOR g_hobs[64];
 static size_t g_hob_count;
@@ -880,11 +884,25 @@ UINTN AsciiSPrint(char *str, UINTN size, const char *format, ...) {
   va_end(ap);
   return n < 0 ? 0 : (UINTN)n;
 }
+INTN AsciiStrnCmp(const char *a, const char *b, UINTN n) { return (INTN)strncmp(a, b, n); }
 dt_node_t *dt_get(const char *name) {
   if (!strcmp(name, "/chosen")) return g_has_chosen ? &g_chosen : NULL;
   if (!strcmp(name, "/arm-io/mtp")) return g_has_mtp ? &g_mtp : NULL;
   if (!strcmp(name, "/cpus/cpu0")) return g_has_cpu0_cpm ? &g_cpu0 : NULL;
+  if (!strcmp(name, "/chosen/carveout-memory-map")) return g_has_carveouts ? &g_carveouts : NULL;
   return NULL;
+}
+int dt_parse(dt_node_t *node, int depth, UINTN *offp,
+             int (*cb_node)(void*, dt_node_t*, int), void *cbn_arg,
+             int (*cb_prop)(void*, dt_node_t*, int, const char*, void*, UINTN), void *cbp_arg) {
+  (void)depth; (void)offp; (void)cb_node; (void)cbn_arg;
+  if (node == &g_carveouts && cb_prop != NULL) {
+    for (size_t i = 0; i < g_carveout_count; i++) {
+      UINT64 pair[2] = { g_carveout_list[i].base, g_carveout_list[i].size };
+      cb_prop(cbp_arg, node, 0, g_carveout_list[i].key, pair, sizeof(pair));
+    }
+  }
+  return 0;
 }
 void *dt_node_prop(dt_node_t *node, const char *name, size_t *length) {
   if (node == &g_chosen && !strcmp(name, AURA_MTP_DISABLED_PROPERTY) && g_has_mtp_prop) {
@@ -908,6 +926,8 @@ static void reset_state(void) {
   g_has_mtp = true;
   g_has_mtp_prop = false;
   g_has_cpu0_cpm = false;
+  g_has_carveouts = false;
+  g_carveout_count = 0;
   memset(g_mtp_prop, 0, sizeof(g_mtp_prop));
   g_mtp_prop_len = 4;
   Host_PcdCoreCount = 12;
@@ -1035,6 +1055,17 @@ static bool run_case(const char *name) {
     ba->devtree_size = 0; expect_ok = false;
   } else if (!strcmp(name, "boot-overlap-fd")) {
     Host_PcdFdBaseAddress = Host_PcdBootArgsPointer; expect_ok = false;
+  } else if (!strcmp(name, "carveout-mte-and-region24")) {
+    g_has_carveouts = true;
+    g_carveout_list[0] = (HOST_CARVEOUT){ "region-id-24", base, arena_sz };
+    g_carveout_list[1] = (HOST_CARVEOUT){ "region-id-218", base + 40ULL * 1024 * 1024, 2ULL * 1024 * 1024 };
+    g_carveout_count = 2;
+    expect_ok = true; expect_mtp = true;
+  } else if (!strcmp(name, "carveout-overlap-uefi")) {
+    g_has_carveouts = true;
+    g_carveout_list[0] = (HOST_CARVEOUT){ "region-id-218", uefi_base - 0x100000ULL, 0x200000ULL };
+    g_carveout_count = 1;
+    expect_ok = true; expect_mtp = true;
   } else {
     free(arena); return false;
   }
@@ -1075,6 +1106,42 @@ static bool run_case(const char *name) {
         fprintf(stderr, "[FAIL] %s: HOB total mismatch\n", name);
         ok = false;
       }
+      if (!strcmp(name, "carveout-mte-and-region24")) {
+        UINT64 mte_s = base + 40ULL * 1024 * 1024, mte_e = mte_s + 2ULL * 1024 * 1024;
+        bool mte_res = false, mte_sys = false, has_free_sys = false;
+        for (size_t i = 0; i < g_hob_count; i++) {
+          UINT64 s = g_hobs[i].PhysicalStart, e = s + g_hobs[i].ResourceLength;
+          if (g_hobs[i].ResourceType == EFI_RESOURCE_SYSTEM_MEMORY) {
+            if (g_hobs[i].ResourceLength > 0) has_free_sys = true;
+            if (s < mte_e && mte_s < e) mte_sys = true;
+          } else if (g_hobs[i].ResourceType == EFI_RESOURCE_MEMORY_RESERVED) {
+            if (s == mte_s && e == mte_e) mte_res = true;
+          }
+        }
+        if (!mte_res || mte_sys || !has_free_sys) {
+          fprintf(stderr, "[FAIL] %s: MTE carveout check failed (res=%d sys=%d free=%d)\n",
+                  name, (int)mte_res, (int)mte_sys, (int)has_free_sys);
+          ok = false;
+        }
+      }
+      if (!strcmp(name, "carveout-overlap-uefi")) {
+        UINT64 pre_s = uefi_base - 0x100000ULL, pre_e = uefi_base;
+        bool pre_res = false, pre_sys = false, uefi_sys = false;
+        for (size_t i = 0; i < g_hob_count; i++) {
+          UINT64 s = g_hobs[i].PhysicalStart, e = s + g_hobs[i].ResourceLength;
+          if (g_hobs[i].ResourceType == EFI_RESOURCE_SYSTEM_MEMORY) {
+            if (s < pre_e && pre_s < e) pre_sys = true;
+            if (s <= uefi_base && e >= uefi_base + uefi_size) uefi_sys = true;
+          } else if (g_hobs[i].ResourceType == EFI_RESOURCE_MEMORY_RESERVED) {
+            if (s == pre_s && e == pre_e) pre_res = true;
+          }
+        }
+        if (!pre_res || pre_sys || !uefi_sys) {
+          fprintf(stderr, "[FAIL] %s: UEFI overlap carveout check failed (pre_res=%d pre_sys=%d uefi_sys=%d)\n",
+                  name, (int)pre_res, (int)pre_sys, (int)uefi_sys);
+          ok = false;
+        }
+      }
     }
   } else {
     if (st == EFI_SUCCESS || g_mmu_installed) {
@@ -1094,6 +1161,7 @@ int main(void) {
     "mtp-desktop-no-node", "mtp-zero-base", "mtp-invalid-len", "mtp-invalid-val",
     "mtp-overlap-boot", "mtp-overlap-uefi", "mtp-partial-end",
     "ram-over-24gib-virtual", "cpm-impl-reg", "boot-zero-adt", "boot-overlap-fd",
+    "carveout-mte-and-region24", "carveout-overlap-uefi",
   };
   for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
     if (!run_case(cases[i])) return 1;
@@ -1337,6 +1405,7 @@ class Wave5J804UnificationE2ETests(unittest.TestCase):
                 "Base.h",
                 "Library/ArmMmuLib.h",
                 "Library/ArmPlatformLib.h",
+                "Library/BaseLib.h",
                 "Library/DebugLib.h",
                 "Library/HobLib.h",
                 "Library/MemoryAllocationLib.h",
@@ -1487,6 +1556,29 @@ class Wave5J804UnificationE2ETests(unittest.TestCase):
         aic = (MU_ROOT / "Silicon/Apple/AppleSiliconPkg/Drivers/AppleAicDxe/AicV2/AppleAicV2Dxe.c").read_text(encoding="utf-8")
         self.assertNotIn("SILICON_PLATFORM == 8152", aic)
         self.assertNotIn("!= 0x8152", aic)
+
+        # 7. J804ANE0 is admitted without J8MEDCAP bit 4 (AppleAne reads ADT
+        # directly since Glass#255) and ANE.asl has no legacy 0xF700* Aura windows;
+        # J804AUD0 and J804ISP0 remain gated by J8MEDCAP bits 0 and 1.
+        acpi_c = (MU_ROOT / "Silicon/Apple/AppleSiliconPkg/Drivers/AcpiPlatformDxe/AcpiPlatform.c").read_text(encoding="utf-8")
+        self.assertIn("J804AUD0", acpi_c)
+        self.assertIn("J804ISP0", acpi_c)
+        self.assertNotIn("J804ANE0", acpi_c)
+        self.assertNotIn("J804_MEDIA_CAP_ANE", acpi_c)
+
+        ane_asl = (MU_ROOT / "Platform/J804BoardPkg/AcpiTables/ANE.asl").read_text(encoding="utf-8")
+        self.assertIn("0x0000000418000000", ane_asl)
+        self.assertIn("788", ane_asl)
+        self.assertNotIn("0x0000000F7002C000", ane_asl)
+        self.assertNotIn("0x0000000F70034000", ane_asl)
+
+        # 8. T8152 MemoryInitPeiLib reserves /chosen/carveout-memory-map entries
+        # overlapping RAM (e.g. MTE tag storage region-id-218) while skipping
+        # whole-DRAM region-id-24.
+        mem_c = (MU_ROOT / "Silicon/Apple/T8152FamilyPkg/Library/MemoryInitPeiLib/MemoryInitPeiLib.c").read_text(encoding="utf-8")
+        self.assertIn("/chosen/carveout-memory-map", mem_c)
+        self.assertIn("region-id-24", mem_c)
+        self.assertIn("ReserveAdtCarveouts", mem_c)
 
 
 def write_receipt(out_dir: Path) -> None:
