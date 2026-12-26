@@ -15,8 +15,8 @@
  *   FreePool         a double free or a write into freed pool is observed and
  *                    reported instead of corrupting the harness.
  *   InstallAcpiTable copies the table, as AcpiTableDxe does.
- *   ADT              /chosen (cpufreq and unified markers, chip-id, board-id,
- *                    MTP policy), /arm-io/sgx regions, /arm-io/dcp, /disp0.
+ *   ADT              /chosen (cpufreq, unified, S0ix and PSCI-suspend markers,
+ *                    chip-id, board-id, MTP policy), /arm-io/sgx regions, /arm-io/dcp, /disp0.
  *                    Missing properties print the "Missing DeviceTree prop"
  *                    warning dt_get_prop prints.
  *   GCD map          one system-memory range (boot 147's UEFI RAM), or with
@@ -33,10 +33,6 @@ typedef struct EFI_FIRMWARE_VOLUME2_PROTOCOL EFI_FIRMWARE_VOLUME2_PROTOCOL;
 struct EFI_FIRMWARE_VOLUME2_PROTOCOL {
   EFI_STATUS (EFIAPI *ReadSection)(CONST EFI_FIRMWARE_VOLUME2_PROTOCOL *, CONST EFI_GUID *,
                                    EFI_SECTION_TYPE, UINTN, VOID **, UINTN *, UINT32 *);
-};
-typedef struct EFI_ACPI_TABLE_PROTOCOL EFI_ACPI_TABLE_PROTOCOL;
-struct EFI_ACPI_TABLE_PROTOCOL {
-  EFI_STATUS (EFIAPI *InstallAcpiTable)(EFI_ACPI_TABLE_PROTOCOL *, VOID *, UINTN, UINTN *);
 };
 typedef struct {
   EFI_STATUS (EFIAPI *FreePool)(VOID *);
@@ -172,6 +168,22 @@ HostFreePool (VOID *Buffer)
   return EFI_SUCCESS;
 }
 
+VOID *
+AllocatePool (UINTN AllocationSize)
+{
+  return PoolAllocate (AllocationSize);
+}
+
+VOID *
+AllocateCopyPool (UINTN AllocationSize, CONST VOID *Buffer)
+{
+  VOID *Copy = PoolAllocate (AllocationSize);
+  if ((Copy != NULL) && (Buffer != NULL) && (AllocationSize > 0)) {
+    memcpy (Copy, Buffer, AllocationSize);
+  }
+  return Copy;
+}
+
 VOID
 FreePool (VOID *Buffer)
 {
@@ -293,6 +305,7 @@ BOOLEAN  HostPcd_PcdAppleN1BusHandoff          = TRUE;
 /* Off unless pool=1: the images every acpi-table-loop.py case models. */
 BOOLEAN  HostPcd_PcdAppleJ813GpuLocalPool      = FALSE;
 BOOLEAN  HostPcd_PcdAppleJ516cUnifiedDisplay   = FALSE;
+BOOLEAN  HostPcd_PcdAppleJ313UnifiedDisplay    = FALSE;
 BOOLEAN  HostPcd_PcdAppleUsbDisabledAcpiPolicy = TRUE;
 BOOLEAN  HostPcd_PcdAppleCpuFreqAcpiPolicy     = TRUE;
 BOOLEAN  HostPcd_PcdAppleMtpAcpiPolicy         = TRUE;
@@ -398,6 +411,11 @@ static UINT64      UnifiedLong = 1;
 static bool        DcpPresent = true, Disp0Present = true;
 static char        RejectOemTableId[9];
 static const char  *UsbPolicy = "none";
+static const char  *S0ixMode = "absent";       /* absent | 1 | 0 | 2 | short */
+static const char  *PsciMode = "absent";       /* absent | 1 | 0 | 2 | short */
+static bool        ChosenPresent = true;
+static UINT32      S0ixValue, PsciValue;
+static UINT16      S0ixShort = 1, PsciShort = 1;
 static const char  *SgxNames[6] = { "gfx-handoff", "gpu-region", "gfx-shared-region",
                                     "gfx-shared-l2-region", "gfx-data", "gfx1-data" };
 /* Boot 147's AURA8170 ranges 3-8 as Windows listed them (GPU.asl order). */
@@ -409,7 +427,7 @@ static const char  Compatible[] = "host,model";
 dt_node_t *
 dt_get (const char *Name)
 {
-  if (strcmp (Name, "/chosen") == 0) {
+  if ((strcmp (Name, "/chosen") == 0) && ChosenPresent) {
     return &ChosenNode;
   }
   HostDebugPrint (DEBUG_WARN, "Missing DeviceTree node: %a\n", Name);
@@ -419,6 +437,30 @@ dt_get (const char *Name)
 void *
 dt_prop (dt_node_t *Node, const char *Key, size_t *Length)
 {
+  if ((Node == &ChosenNode) && (strcmp (Key, "aura,windows-psci-suspend-v1") == 0)) {
+    if (strcmp (PsciMode, "absent") == 0) {
+      return NULL;
+    }
+    if (strcmp (PsciMode, "short") == 0) {
+      *Length = sizeof (PsciShort);
+      return &PsciShort;
+    }
+    PsciValue = (UINT32)strtoul (PsciMode, NULL, 0);
+    *Length   = sizeof (PsciValue);
+    return &PsciValue;
+  }
+  if ((Node == &ChosenNode) && (strcmp (Key, "aura,windows-s0ix-v1") == 0)) {
+    if (strcmp (S0ixMode, "absent") == 0) {
+      return NULL;
+    }
+    if (strcmp (S0ixMode, "short") == 0) {
+      *Length = sizeof (S0ixShort);
+      return &S0ixShort;
+    }
+    S0ixValue = (UINT32)strtoul (S0ixMode, NULL, 0);
+    *Length   = sizeof (S0ixValue);
+    return &S0ixValue;
+  }
   if ((Node != &ChosenNode) || (strcmp (Key, "aura,windows-unified-display-v1") != 0)) {
     return NULL;
   }
@@ -438,6 +480,49 @@ dt_prop (dt_node_t *Node, const char *Key, size_t *Length)
   *Length      = sizeof (UnifiedValue);
   return &UnifiedValue;
 }
+
+void *
+dt_node_prop (dt_node_t *Node, const char *Key, size_t *Length)
+{
+  return dt_prop (Node, Key, Length);
+}
+
+int
+dt_node_reg (dt_node_t *Node, int Index, UINT64 *Base, UINT64 *Size)
+{
+  (void)Node;
+  (void)Index;
+  (void)Base;
+  (void)Size;
+  return -1;
+}
+
+EFI_STATUS AmlCodeGenDefinitionBlock (CONST CHAR8 *a, CONST CHAR8 *b, CONST CHAR8 *c, UINT32 d, AML_ROOT_NODE_HANDLE *e)
+{ (void)a; (void)b; (void)c; (void)d; (void)e; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlCodeGenScope (CONST CHAR8 *a, AML_ROOT_NODE_HANDLE b, AML_OBJECT_NODE_HANDLE *c)
+{ (void)a; (void)b; (void)c; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlCodeGenDevice (CONST CHAR8 *a, AML_OBJECT_NODE_HANDLE b, AML_OBJECT_NODE_HANDLE *c)
+{ (void)a; (void)b; (void)c; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlCodeGenNameString (CONST CHAR8 *a, CONST CHAR8 *b, AML_OBJECT_NODE_HANDLE c, AML_OBJECT_NODE_HANDLE *d)
+{ (void)a; (void)b; (void)c; (void)d; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlCodeGenNameInteger (CONST CHAR8 *a, UINT64 b, AML_OBJECT_NODE_HANDLE c, AML_OBJECT_NODE_HANDLE *d)
+{ (void)a; (void)b; (void)c; (void)d; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlCodeGenNameResourceTemplate (CONST CHAR8 *a, AML_OBJECT_NODE_HANDLE b, AML_OBJECT_NODE_HANDLE *c)
+{ (void)a; (void)b; (void)c; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlCodeGenRdQWordMemory (BOOLEAN a, BOOLEAN b, BOOLEAN c, BOOLEAN d, AML_MEMORY_ATTRIBUTES_MEM e, BOOLEAN f, UINT64 g, UINT64 h, UINT64 i, UINT64 j, UINT64 k, UINT8 l, CONST CHAR8 *m, AML_MEMORY_ATTRIBUTES_MTP n, BOOLEAN o, AML_OBJECT_NODE_HANDLE p, AML_OBJECT_NODE_HANDLE *q)
+{ (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m; (void)n; (void)o; (void)p; (void)q; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlCodeGenRdInterrupt (BOOLEAN a, BOOLEAN b, BOOLEAN c, BOOLEAN d, UINT32 *e, UINT8 f, AML_OBJECT_NODE_HANDLE g, AML_OBJECT_NODE_HANDLE *h)
+{ (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlCodeGenNamePackage (CONST CHAR8 *a, AML_OBJECT_NODE_HANDLE b, AML_OBJECT_NODE_HANDLE *c)
+{ (void)a; (void)b; (void)c; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlAddDeviceDataDescriptorPackage (CONST EFI_GUID *a, AML_OBJECT_NODE_HANDLE b, AML_OBJECT_NODE_HANDLE *c)
+{ (void)a; (void)b; (void)c; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlAddNameIntegerPackage (CONST CHAR8 *a, UINT64 b, AML_OBJECT_NODE_HANDLE c)
+{ (void)a; (void)b; (void)c; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlSerializeDefinitionBlock (AML_ROOT_NODE_HANDLE a, EFI_ACPI_DESCRIPTION_HEADER **b)
+{ (void)a; (void)b; return EFI_UNSUPPORTED; }
+EFI_STATUS AmlDeleteTree (AML_ROOT_NODE_HANDLE a)
+{ (void)a; return EFI_SUCCESS; }
 
 static void *
 ChosenProp (const char *Prop, size_t *Size)
@@ -517,7 +602,7 @@ dt_get_prop (const char *Device, const char *Prop, size_t *Size)
 }
 
 /* ---- calls the loop makes that are outside the compiled sources --------- */
-static UINT8
+UINT8
 CalculateCheckSum8 (CONST UINT8 *Buffer, UINTN Size)
 {
   UINT8 Sum = 0;
@@ -534,6 +619,50 @@ AppleN1TableAdmitted (IN CONST EFI_ACPI_DESCRIPTION_HEADER *Table, IN UINTN Size
 {
   (void)Size;
   return !(RejectOemTableId[0] && (memcmp (&Table->OemTableId, RejectOemTableId, 8) == 0));
+}
+
+static __attribute__((unused)) BOOLEAN
+AppleMcfgTableAdmitted (IN CONST EFI_ACPI_DESCRIPTION_HEADER *Table, IN UINTN Size)
+{
+  (void)Table;
+  (void)Size;
+  return TRUE;
+}
+
+static __attribute__((unused)) BOOLEAN
+AppleJ804MediaTableAdmitted (IN CONST EFI_ACPI_DESCRIPTION_HEADER *Table, IN UINTN Size)
+{
+  (void)Table;
+  (void)Size;
+  return TRUE;
+}
+
+#ifndef HOST_HAS_IS_STATIC_GPU_SSDT
+static __attribute__((unused)) BOOLEAN
+IsStaticGpuSsdt (IN CONST EFI_ACPI_DESCRIPTION_HEADER *Table)
+{
+  (void)Table;
+  return FALSE;
+}
+#endif
+
+static __attribute__((unused)) EFI_STATUS
+AppleApplyPcieHandoffPolicy (IN OUT EFI_ACPI_COMMON_HEADER **Table)
+{
+  (void)Table;
+  return EFI_SUCCESS;
+}
+
+static __attribute__((unused)) VOID
+AppleAcpiPatchCpuSsdtMask (
+  IN OUT EFI_ACPI_COMMON_HEADER  **Table,
+  IN OUT UINTN                   *TableSize,
+  IN     UINT64                  LiveCpuUidMask
+  )
+{
+  (void)Table;
+  (void)TableSize;
+  (void)LiveCpuUidMask;
 }
 
 /* The production policy rewrites the J813 DSDT through AmlLib and hands back a
@@ -562,6 +691,9 @@ AppleApplyUsbDisabledPolicy (IN OUT EFI_ACPI_COMMON_HEADER **Table)
 
 #include "helpers.inc"
 
+static BOOLEAN  LastStaticGpuTableSeen;
+static BOOLEAN  LastStaticGpuTableInstalled;
+
 static EFI_STATUS
 RunDeviceTableLoop (EFI_ACPI_TABLE_PROTOCOL *AcpiTable, EFI_FIRMWARE_VOLUME2_PROTOCOL *FwVol)
 {
@@ -574,11 +706,23 @@ RunDeviceTableLoop (EFI_ACPI_TABLE_PROTOCOL *AcpiTable, EFI_FIRMWARE_VOLUME2_PRO
   UINTN                   Size;
   UINT32                  Signature    = 0;
   BOOLEAN                 BoardFadtInstalled = FALSE;
+  BOOLEAN                 Nv2Armed = FALSE;
+  BOOLEAN                 StaticGpuTableSeen = FALSE;
+  BOOLEAN                 StaticGpuTableInstalled = FALSE;
+  UINT64                  LiveCpuUidMask = 0ULL;
+  BOOLEAN                 HasLiveCpuMask = FALSE;
 
   (void)TableHandle;
   (void)Signature;
   (void)BoardFadtInstalled;
+  (void)Nv2Armed;
+  (void)StaticGpuTableSeen;
+  (void)StaticGpuTableInstalled;
+  (void)LiveCpuUidMask;
+  (void)HasLiveCpuMask;
 #include "loop.inc"
+  LastStaticGpuTableSeen      = StaticGpuTableSeen;
+  LastStaticGpuTableInstalled = StaticGpuTableInstalled;
   return Status;
 }
 
@@ -609,7 +753,7 @@ main (int Argc, char **Argv)
       fread (&Count, 4, 1, File) != 1 || Count > MAX_RECORDS)
   {
     fprintf (stderr, "usage: %s TABLES [marker=1|0|absent|short] [chip=N] [board=N] [reject=OEMTABLE] "
-                     "[mtp=N] [usb=none|replace|fail] [unified=absent|1|0|2|short|long] [gate=0|1] "
+                     "[mtp=N] [usb=none|replace|fail] [s0ix=absent|1|0|2|short] [psci=absent|1|0|2|short] [no-chosen] [unified=absent|1|0|2|short|long] [gate=0|1] "
                      "[dcp=0] [disp0=0] [region=I:BASE:SIZE] [pool=0|1] [gcd=FILE] [hobs=FILE]\n", Argv[0]);
     return 2;
   }
@@ -630,6 +774,9 @@ main (int Argc, char **Argv)
     else if (!strncmp (Arg, "reject=", 7)) snprintf (RejectOemTableId, sizeof (RejectOemTableId), "%-8.8s", Arg + 7);
     else if (!strncmp (Arg, "mtp=", 4)) { MtpPolicyPresent = true; MtpDisabled = (UINT32)strtoul (Arg + 4, NULL, 0); }
     else if (!strncmp (Arg, "usb=", 4)) UsbPolicy = Arg + 4;
+    else if (!strncmp (Arg, "s0ix=", 5)) S0ixMode = Arg + 5;
+    else if (!strncmp (Arg, "psci=", 5)) PsciMode = Arg + 5;
+    else if (!strcmp (Arg, "no-chosen")) ChosenPresent = false;
     else if (!strncmp (Arg, "unified=", 8)) UnifiedMode = Arg + 8;
     else if (!strncmp (Arg, "gate=", 5)) HostPcd_PcdAppleJ813UnifiedDisplay = Arg[5] == '1';
     else if (!strcmp (Arg, "dcp=0")) DcpPresent = false;
@@ -661,8 +808,15 @@ main (int Argc, char **Argv)
   }
   ReadLimit = 4 * TableCount + 8;
 
+  EFI_STATUS                     Lps0Status = EFI_NOT_FOUND;
+
   if (setjmp (AbortLoop) == 0) {
     Status = RunDeviceTableLoop (&AcpiTable, &FwVol);
+#ifdef HOST_HAS_LPS0_PUBLISHER
+    if (Status != EFI_ABORTED) {
+      Lps0Status = AuraInstallLps0Table (&AcpiTable);
+    }
+#endif
   } else {
     Outcome = "aborted";
   }
@@ -670,10 +824,12 @@ main (int Argc, char **Argv)
     Live += !Pool[Index].Freed;
   }
 
-  printf ("{\"outcome\":\"%s\",\"loop_status\":\"%s\",\"read_calls\":%u,\"allocations\":%u,"
-          "\"live_allocations\":%u,\"marker_reads\":%u,\"installed\":[",
-          Outcome, Outcome[0] == 'a' ? "aborted" : StatusName (Status), ReadCalls, PoolCount, Live,
-          MarkerReads);
+  printf ("{\"outcome\":\"%s\",\"loop_status\":\"%s\",\"lps0_status\":\"%s\",\"read_calls\":%u,\"allocations\":%u,"
+          "\"live_allocations\":%u,\"marker_reads\":%u,\"static_gpu_seen\":%s,\"static_gpu_installed\":%s,\"installed\":[",
+          Outcome, Outcome[0] == 'a' ? "aborted" : StatusName (Status), StatusName (Lps0Status),
+          ReadCalls, PoolCount, Live, MarkerReads,
+          LastStaticGpuTableSeen ? "true" : "false",
+          LastStaticGpuTableInstalled ? "true" : "false");
   for (unsigned Index = 0; Index < InstalledCount; Index++) {
     printf ("%s\"%s\"", Index ? "," : "", Installed[Index]);
   }

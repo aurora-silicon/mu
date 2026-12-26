@@ -136,15 +136,19 @@
 #define PORT_T602X_PERST		0x082c
 
 
+#define APPLE_PCIE_MAX_PORTS 8
+
 //
 // Type definitions
 //
 
 typedef struct ApplePcieComplexInfo {
   UINT64 EcamCfgRegionBase; // base address for ECAM region, pull from DT
-  UINT32 EcamCfgRegionSize; // Size of ECAM region
+  UINT64 EcamCfgRegionSize; // Size of ECAM region
   UINT64 RcRegionBase; // base address for "rc" region
-  UINT64 PortRegionBase[4];
+  UINT32 PortCount;
+  UINT64 PortRegionBase[APPLE_PCIE_MAX_PORTS];
+  UINT64 PortPhyRegionBase[APPLE_PCIE_MAX_PORTS];
 } APPLE_PCIE_COMPLEX_INFO;
 
 typedef struct ApplePcieGpioDesc {

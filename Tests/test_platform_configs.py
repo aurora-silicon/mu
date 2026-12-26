@@ -141,8 +141,8 @@ class PlatformConfigsTest(unittest.TestCase):
         self.assertRegex(mini_text, r"PcdAppleConnectUsbKeyboardConsole\|FALSE\b")
 
         j804_text = (REPO / "Platform/MacBookPro2026Pkg/MacBookPro2026.dsc").read_text(encoding="utf-8")
-        self.assertRegex(j804_text, r"PcdAppleConnectUsbKeyboardConsole\|FALSE\b")
-        self.assertRegex(j804_text, r"PcdAppleConnectAllForInternalShell\|FALSE\b")
+        self.assertRegex(j804_text, r"PcdAppleConnectUsbKeyboardConsole\|TRUE\b")
+        self.assertRegex(j804_text, r"PcdAppleConnectAllForInternalShell\|TRUE\b")
 
         # No stale PcdAppleConnectUsbKeyboardConsole|FALSE comments in T8142/M2 FDFs
         for rel in (

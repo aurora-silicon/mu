@@ -47,6 +47,46 @@ EFI_DISPLAY_DEVICE_PATH DisplayDevicePath =
     }
   }
 };
+
+#ifdef J313_UNIFIED_LOADER_PROBE
+//
+// Internal SPI3 keyboard/trackpad device path produced by AppleSpi3HidDxe.
+// Keep this GUID byte-for-byte identical to gAppleSpi3HidDevicePathGuid in
+// AppleSiliconPkg.dec.
+//
+typedef struct {
+  VENDOR_DEVICE_PATH       Spi3Hid;
+  EFI_DEVICE_PATH_PROTOCOL EndDevicePath;
+} EFI_SPI3_INPUT_DEVICE_PATH;
+
+EFI_SPI3_INPUT_DEVICE_PATH Spi3InputDevicePath =
+{
+  {
+    {
+      HARDWARE_DEVICE_PATH,
+      HW_VENDOR_DP,
+      {
+        (UINT8)(sizeof(VENDOR_DEVICE_PATH)),
+        (UINT8)((sizeof(VENDOR_DEVICE_PATH)) >> 8)
+      }
+    },
+    {
+      0xee44d04a,
+      0xa14f,
+      0x4ec4,
+      { 0x9b, 0xbb, 0xb0, 0x5a, 0x44, 0x94, 0x7b, 0xc0 }
+    }
+  },
+  {
+    END_DEVICE_PATH_TYPE,
+    END_ENTIRE_DEVICE_PATH_SUBTYPE,
+    {
+      (UINT8)(END_DEVICE_PATH_LENGTH),
+      (UINT8)((END_DEVICE_PATH_LENGTH) >> 8)
+    }
+  }
+};
+#endif
 //
 // Predefined platform default console device path
 //
@@ -62,7 +102,15 @@ BDS_CONSOLE_CONNECT_ENTRY gPlatformConsoles[] =
   }
 };
 
-EFI_DEVICE_PATH_PROTOCOL *gPlatformConInDeviceList[] = {NULL};
+#ifdef J313_UNIFIED_LOADER_PROBE
+EFI_DEVICE_PATH_PROTOCOL *gPlatformConInDeviceList[] =
+{
+  (EFI_DEVICE_PATH_PROTOCOL *)&Spi3InputDevicePath,
+  NULL
+};
+#else
+EFI_DEVICE_PATH_PROTOCOL *gPlatformConInDeviceList[] = { NULL };
+#endif
 
 /**
 Library function used to provide the platform SD Card device path
@@ -126,7 +174,7 @@ GetPlatformConnectOnConInList (
   VOID
   )
 {
-  return NULL;
+  return gPlatformConInDeviceList;
 }
 
 /**

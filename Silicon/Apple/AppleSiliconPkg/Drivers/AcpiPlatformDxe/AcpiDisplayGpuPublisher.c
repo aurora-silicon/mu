@@ -23,6 +23,7 @@
 #include <IndustryStandard/GpuBackingPool.h>
 
 #include "AcpiPlatformInternal.h"
+#include "AuraAcpiPatchHelpers.h"
 
 #if NTASI_GPU_ACPI_HID == 24
 STATIC CONST EFI_GUID  mNtasiGpuBackingPoolHobGuid =
@@ -46,6 +47,59 @@ NtasiAddCacheableMemoryResource (
            Base, Base + Length - 1, 0, Length, 0, NULL,
            AmlAddressRangeMemory, TRUE, CrsNode, NULL
            );
+}
+#endif
+
+#if NTASI_ENABLE_DISPLAY_ACPI_PUBLICATION || NTASI_GPU_RESOURCE_PROFILE
+STATIC
+BOOLEAN
+NtasiIsT600xChip (
+  IN UINT32  ChipId
+  )
+{
+  return (BOOLEAN)((ChipId == 0x6000U) || (ChipId == 0x6001U) || (ChipId == 0x6002U));
+}
+#endif
+
+#if NTASI_ENABLE_DISPLAY_ACPI_PUBLICATION && NTASI_ENABLE_DISPLAY_INTERRUPTS
+STATIC
+UINT32
+NtasiT600xDcpRecvIrq (
+  VOID
+  )
+{
+  dt_node_t    *DcpNode;
+  CONST UINT8  *Raw;
+  UINTN        Length;
+  UINTN        Index;
+  UINT32       Irq;
+
+  DcpNode = dt_get ("/arm-io/dcp");
+  if (DcpNode == NULL) {
+    DcpNode = dt_get ("/arm-io/dcp0");
+  }
+
+  if (DcpNode != NULL) {
+    Length = 0;
+    Raw    = (CONST UINT8 *)dt_node_prop (DcpNode, "interrupts", &Length);
+    if ((Raw != NULL) && ((Length % sizeof (UINT32)) == 0U)) {
+      if (Length >= 4U * sizeof (UINT32)) {
+        Index = 2U; /* recv-not-empty */
+      } else if (Length == sizeof (UINT32)) {
+        Index = 0U;
+      } else {
+        return 845U;
+      }
+
+      Irq = 0;
+      CopyMem (&Irq, Raw + Index * sizeof (UINT32), sizeof (Irq));
+      if ((Irq != 0U) && (Irq < 1020U)) {
+        return Irq;
+      }
+    }
+  }
+
+  return 845U;
 }
 #endif
 
@@ -83,33 +137,13 @@ STATIC CONST NTASI_DISPLAY_WINDOW  mNtasiDisplayWindowsT6000[] = {
 };
 
 STATIC
-UINT32
-NtasiGpuChipId (
-  VOID
-  )
-{
-  dt_node_t  *Chosen;
-  VOID       *Raw;
-  UINTN      Length;
-
-  Chosen = dt_get ("/chosen");
-  if (Chosen != NULL) {
-    Raw = dt_node_prop (Chosen, "chip-id", &Length);
-    if ((Raw != NULL) && (Length >= sizeof (UINT32))) {
-      return *(UINT32 *)Raw;
-    }
-  }
-  return FixedPcdGet32 (PcdAppleSocIdentifier);
-}
-
-STATIC
 CONST NTASI_DISPLAY_WINDOW *
 NtasiDisplayWindowsForChip (
   IN  UINT32  ChipId,
   OUT UINTN   *Count
   )
 {
-  if ((ChipId == 0x6000U) || (ChipId == 0x6001U) || (ChipId == 0x6002U)) {
+  if (NtasiIsT600xChip (ChipId)) {
     *Count = ARRAY_SIZE (mNtasiDisplayWindowsT6000);
     return mNtasiDisplayWindowsT6000;
   }
@@ -213,6 +247,10 @@ NtasiInstallDisplayTable (
   EFI_STATUS                   DeleteStatus;
   UINT64                       FramebufferBase;
   UINT64                       FramebufferLength;
+  UINT32                       ChipId;
+  dt_node_t                    *Disp0Node;
+  dt_node_t                    *DcpNode;
+  UINT64                       Disp0Base;
   UINTN                        TableHandle;
   UINTN                        Index;
   UINTN                        DisplayCount;
@@ -220,6 +258,57 @@ NtasiInstallDisplayTable (
 
   if (AcpiTable == NULL) {
     return EFI_INVALID_PARAMETER;
+  }
+
+  //
+  // mNtasiDisplayWindows[] covers T6020/T6021 (0x388000000) and
+  // mNtasiDisplayWindowsT6000[] covers T6000/T6001/T6002 (0x38A000000).
+  // Gate strictly on live ADT identity and disp0 reg[0] base so unsupported
+  // Macs never suffer cross-Mac MMIO collisions and unified display boots
+  // (aura,windows-unified-display-v1 == 1) never double-publish display
+  // ownership.
+  //
+  if (AuraDtReadUnifiedMarker ()) {
+    DEBUG ((DEBUG_INFO, "AppleDisplay ACPI: unified display marker active; legacy NTAS0070 withheld\n"));
+    return EFI_NOT_FOUND;
+  }
+
+  ChipId = 0;
+  if (!AuraDtReadU32 ("/chosen", "chip-id", &ChipId) ||
+      (!NtasiIsT600xChip (ChipId) && (ChipId != 0x6020U) && (ChipId != 0x6021U)))
+  {
+    DEBUG ((
+      DEBUG_INFO,
+      "AppleDisplay ACPI: chip-id 0x%x is not T600x/T6020/T6021; legacy NTAS0070 withheld\n",
+      ChipId
+      ));
+    return EFI_NOT_FOUND;
+  }
+
+  Disp0Node = dt_get ("/arm-io/disp0");
+  DcpNode   = dt_get ("/arm-io/dcp0");
+  if (DcpNode == NULL) {
+    DcpNode = dt_get ("/arm-io/dcp");
+  }
+
+  if ((Disp0Node == NULL) || (DcpNode == NULL)) {
+    DEBUG ((DEBUG_INFO, "AppleDisplay ACPI: /arm-io/disp0 or DCP node absent; legacy NTAS0070 withheld\n"));
+    return EFI_NOT_FOUND;
+  }
+
+  DisplayWindows = NtasiDisplayWindowsForChip (ChipId, &DisplayCount);
+
+  Disp0Base = 0;
+  if ((dt_node_reg (Disp0Node, 0, &Disp0Base, NULL) != 0) ||
+      (Disp0Base != DisplayWindows[0].Base))
+  {
+    DEBUG ((
+      DEBUG_INFO,
+      "AppleDisplay ACPI: /arm-io/disp0 reg[0] base 0x%lx != 0x%lx; legacy NTAS0070 withheld\n",
+      Disp0Base,
+      DisplayWindows[0].Base
+      ));
+    return EFI_NOT_FOUND;
   }
 
   Status = NtasiResolveBootFramebuffer (
@@ -269,7 +358,6 @@ NtasiInstallDisplayTable (
   if (EFI_ERROR (Status)) {
     goto Exit;
   }
-  DisplayWindows = NtasiDisplayWindowsForChip (NtasiGpuChipId (), &DisplayCount);
   for (Index = 0; Index < DisplayCount; Index++) {
     Status = AppleAnsAddMemoryResource (
                CrsNode,
@@ -290,10 +378,19 @@ NtasiInstallDisplayTable (
 #if NTASI_ENABLE_DISPLAY_INTERRUPTS
   {
     UINT32  InterruptsDefault[] = { 911, 932, 933, 934, 935 };
-    UINT32  InterruptsT6000[]   = { 845 };
-    UINT32  *Interrupts         = (NtasiGpuChipId () == 0x6000U) ? InterruptsT6000 : InterruptsDefault;
-    UINTN   IrqCount            = (NtasiGpuChipId () == 0x6000U) ? ARRAY_SIZE (InterruptsT6000) : ARRAY_SIZE (InterruptsDefault);
+    UINT32  InterruptsT600x[1];
+    UINT32  *Interrupts;
+    UINTN   IrqCount;
     UINTN   IrqIndex;
+
+    if (NtasiIsT600xChip (ChipId)) {
+      InterruptsT600x[0] = NtasiT600xDcpRecvIrq ();
+      Interrupts         = InterruptsT600x;
+      IrqCount           = ARRAY_SIZE (InterruptsT600x);
+    } else {
+      Interrupts = InterruptsDefault;
+      IrqCount   = ARRAY_SIZE (InterruptsDefault);
+    }
 
     //
     // One single-vector Extended Interrupt descriptor per vector.
@@ -391,6 +488,26 @@ Exit:
 
 #if NTASI_GPU_RESOURCE_PROFILE
 #include "NtasiGpuReservationGuard.h"
+
+STATIC
+UINT32
+NtasiGpuChipId (
+  VOID
+  )
+{
+  dt_node_t  *Chosen;
+  VOID       *Raw;
+  UINTN      Length;
+
+  Chosen = dt_get ("/chosen");
+  if (Chosen != NULL) {
+    Raw = dt_node_prop (Chosen, "chip-id", &Length);
+    if ((Raw != NULL) && (Length >= sizeof (UINT32))) {
+      return *(UINT32 *)Raw;
+    }
+  }
+  return FixedPcdGet32 (PcdAppleSocIdentifier);
+}
 
 //
 // The Vulkan and WDDM front ends deliberately bind different IDs so Windows
@@ -1208,17 +1325,8 @@ NtasiResolveAndReserveGpuCarveouts (
   if (Handoff->Resources[NTASI_GPU_RES_HWDATA_A].Resolved &&
       Handoff->Resources[NTASI_GPU_RES_HWDATA_B].Resolved &&
       Handoff->Resources[NTASI_GPU_RES_GLOBALS].Resolved &&
-      !NtasiGpuHandoffGeometryIsCanonicalFor (
-         DramWindowTop,
-         Handoff->Resources[NTASI_GPU_RES_HWDATA_A].Base,
-         Handoff->Resources[NTASI_GPU_RES_HWDATA_A].Size,
-         Handoff->Resources[NTASI_GPU_RES_HWDATA_B].Base,
-         Handoff->Resources[NTASI_GPU_RES_HWDATA_B].Size,
-         Handoff->Resources[NTASI_GPU_RES_GLOBALS].Base,
-         Handoff->Resources[NTASI_GPU_RES_GLOBALS].Size,
-         Handoff->GlobalsSize
-         ) &&
-      !NtasiGpuHandoffGeometryIsOutOfWindowFor (
+      !NtasiGpuHandoffGeometryIsValidForChip (
+         Handoff->ChipId,
          SystemMemoryTop,
          DramWindowTop,
          Handoff->Resources[NTASI_GPU_RES_HWDATA_A].Base,
@@ -1226,8 +1334,7 @@ NtasiResolveAndReserveGpuCarveouts (
          Handoff->Resources[NTASI_GPU_RES_HWDATA_B].Base,
          Handoff->Resources[NTASI_GPU_RES_HWDATA_B].Size,
          Handoff->Resources[NTASI_GPU_RES_GLOBALS].Base,
-         Handoff->Resources[NTASI_GPU_RES_GLOBALS].Size,
-         Handoff->GlobalsSize
+         Handoff->Resources[NTASI_GPU_RES_GLOBALS].Size
          ))
   {
     DEBUG ((
@@ -1610,16 +1717,18 @@ NtasiInstallGpuTable (
   UINTN                        TableHandle;
   UINTN                        Index;
   UINT32                       Irq;
+#if NTASI_GPU_ACPI_HID == 24
   UINTN                        DisplayCount;
   CONST NTASI_DISPLAY_WINDOW   *DisplayWindows;
-#if NTASI_GPU_ACPI_HID == 24
   UINT64                       FramebufferBase;
   UINT64                       FramebufferLength;
 #endif
 
   RootNode = NULL;
   Table    = NULL;
+#if NTASI_GPU_ACPI_HID == 24
   DisplayWindows = NtasiDisplayWindowsForChip (Handoff->ChipId, &DisplayCount);
+#endif
 
   //
   // Resources 0 and 1 are the checked constants; 2-7 are already in Handoff.
@@ -1890,10 +1999,21 @@ NtasiInstallGpuTable (
     // whole device rather than just the completion path.
     //
     UINT32  DisplayInterruptsDefault[] = { 911, 932, 933, 934, 935 };
-    UINT32  DisplayInterruptsT6000[]   = { 845 };
-    UINT32  *DisplayInterrupts         = (NtasiGpuChipId () == 0x6000U) ? DisplayInterruptsT6000 : DisplayInterruptsDefault;
-    UINTN   DisplayIrqCount            = (NtasiGpuChipId () == 0x6000U) ? ARRAY_SIZE (DisplayInterruptsT6000) : ARRAY_SIZE (DisplayInterruptsDefault);
+    UINT32  DisplayInterruptsT600x[1];
+    UINT32  *DisplayInterrupts;
+    UINTN   DisplayIrqCount;
+    UINT32  GpuChipId;
     UINTN   IrqIndex;
+
+    GpuChipId = (Handoff->ChipId != 0) ? Handoff->ChipId : NtasiGpuChipId ();
+    if (NtasiIsT600xChip (GpuChipId)) {
+      DisplayInterruptsT600x[0] = NtasiT600xDcpRecvIrq ();
+      DisplayInterrupts         = DisplayInterruptsT600x;
+      DisplayIrqCount           = ARRAY_SIZE (DisplayInterruptsT600x);
+    } else {
+      DisplayInterrupts = DisplayInterruptsDefault;
+      DisplayIrqCount   = ARRAY_SIZE (DisplayInterruptsDefault);
+    }
 
     for (IrqIndex = 0; IrqIndex < DisplayIrqCount; IrqIndex++) {
       Status = AmlCodeGenRdInterrupt (

@@ -14,10 +14,11 @@
 #include <Library/DxeServicesTableLib.h>
 #include <Library/MemoryAllocationLib.h>
 
-#define AURA_GPU_UNIFIED_MAXIMUM  0x1000000ULL
-#define AURA_GPU_PAGE_SIZE        0x4000ULL
-#define AURA_GPU_PHYS_LIMIT       (1ULL << 42)
-#define AURA_GPU_DRAM_BASE        0x10000000000ULL
+#define AURA_GPU_UNIFIED_MAXIMUM         0x1000000ULL
+#define AURA_GPU_PAGE_SIZE               0x4000ULL
+#define AURA_GPU_PHYS_LIMIT              (1ULL << 42)
+#define AURA_GPU_DRAM_BASE               0x10000000000ULL
+#define AURA_GPU_UNIFIED_DISPLAY_MARKER  "aura,windows-unified-display-v1"
 
 #define AURA_QWORD_TAG            0x8A
 #define AURA_QWORD_LENGTH         0x2B
@@ -25,7 +26,38 @@
 #define AURA_QWORD_MAX_OFFSET     22
 #define AURA_QWORD_LEN_OFFSET     38
 
-static inline BOOLEAN
+#if defined (__GNUC__) || defined (__clang__)
+#define AURA_ACPI_HELPER_FN  static inline __attribute__ ((unused))
+#else
+#define AURA_ACPI_HELPER_FN  static inline
+#endif
+
+/* Read /chosen/aura,windows-unified-display-v1 without logging a missing-prop
+ * warning on default boots (uses dt_prop, not dt_get_prop). Returns TRUE only
+ * when the property exists, is exactly 4 bytes, and holds little-endian 1. */
+AURA_ACPI_HELPER_FN BOOLEAN
+AuraDtReadUnifiedMarker (
+  VOID
+  )
+{
+  dt_node_t   *Chosen;
+  CONST VOID  *Property;
+  UINTN       Length;
+  UINT32      Value;
+
+  Chosen   = dt_get ("/chosen");
+  Length   = 0;
+  Property = (Chosen != NULL) ?
+             dt_prop (Chosen, AURA_GPU_UNIFIED_DISPLAY_MARKER, &Length) : NULL;
+  if ((Property == NULL) || (Length != sizeof (Value))) {
+    return FALSE;
+  }
+
+  CopyMem (&Value, Property, sizeof (Value));
+  return (BOOLEAN)(Value == 1U);
+}
+
+AURA_ACPI_HELPER_FN BOOLEAN
 AuraDtReadU32 (
   IN  CONST CHAR8  *Node,
   IN  CONST CHAR8  *Name,
@@ -44,7 +76,7 @@ AuraDtReadU32 (
   return TRUE;
 }
 
-static inline BOOLEAN
+AURA_ACPI_HELPER_FN BOOLEAN
 AuraDtReadU64 (
   IN  CONST CHAR8  *Node,
   IN  CONST CHAR8  *Name,
@@ -63,7 +95,7 @@ AuraDtReadU64 (
   return TRUE;
 }
 
-static inline BOOLEAN
+AURA_ACPI_HELPER_FN BOOLEAN
 AuraAcpiOverlapsSystemMemory (
   IN UINT64  Base,
   IN UINT64  Size
@@ -99,7 +131,7 @@ AuraAcpiOverlapsSystemMemory (
 }
 
 /* Replace the single QWordMemory descriptor whose minimum matches Placeholder. */
-static inline BOOLEAN
+AURA_ACPI_HELPER_FN BOOLEAN
 AuraAcpiPatchQwordDescriptor (
   IN OUT UINT8   *Bytes,
   IN     UINTN   Size,
@@ -136,6 +168,111 @@ AuraAcpiPatchQwordDescriptor (
   CopyMem (Bytes + Descriptor + AURA_QWORD_MIN_OFFSET, &Base, sizeof (Base));
   CopyMem (Bytes + Descriptor + AURA_QWORD_MAX_OFFSET, &Max, sizeof (Max));
   CopyMem (Bytes + Descriptor + AURA_QWORD_LEN_OFFSET, &Length, sizeof (Length));
+  return TRUE;
+}
+
+/* Validate iBoot GPU DRAM carveouts: non-zero, 16-KiB aligned, inside
+ * [DramBase, PhysLimit), within per-region [MinLength, MaxLength] (MaxLength
+ * == 0 disables the per-region ceiling), wholly outside UEFI System Memory,
+ * and pairwise disjoint. When non-NULL, *FailedIndex receives the first
+ * failing region index. */
+AURA_ACPI_HELPER_FN BOOLEAN
+AuraGpuValidateCarveouts (
+  IN  CONST UINT64  *Base,
+  IN  CONST UINT64  *Length,
+  IN  CONST UINT64  *MinLength,
+  IN  CONST UINT64  *MaxLength,
+  IN  UINTN         Count,
+  IN  UINT64        DramBase,
+  IN  UINT64        PhysLimit,
+  OUT UINTN         *FailedIndex
+  )
+{
+  UINTN  Index;
+  UINTN  Other;
+
+  for (Index = 0; Index < Count; Index++) {
+    if ((Length[Index] == 0ULL) ||
+        (((Base[Index] | Length[Index]) & (AURA_GPU_PAGE_SIZE - 1ULL)) != 0ULL) ||
+        (Base[Index] < DramBase) || (Base[Index] >= PhysLimit) ||
+        (Length[Index] > PhysLimit - Base[Index]) ||
+        (Length[Index] < MinLength[Index]) ||
+        ((MaxLength[Index] != 0ULL) && (Length[Index] > MaxLength[Index])) ||
+        AuraAcpiOverlapsSystemMemory (Base[Index], Length[Index]))
+    {
+      if (FailedIndex != NULL) {
+        *FailedIndex = Index;
+      }
+
+      return FALSE;
+    }
+
+    for (Other = 0; Other < Index; Other++) {
+      if ((Base[Index] < Base[Other] + Length[Other]) &&
+          (Base[Other] < Base[Index] + Length[Index]))
+      {
+        if (FailedIndex != NULL) {
+          *FailedIndex = Index;
+        }
+
+        return FALSE;
+      }
+    }
+  }
+
+  return TRUE;
+}
+
+/* Validate all carveouts via AuraGpuValidateCarveouts(), then patch the
+ * corresponding PlaceholderBase | (Index << 36) QWordMemory descriptors in
+ * place. When non-NULL, *FailedIndex receives the failing region index. */
+AURA_ACPI_HELPER_FN BOOLEAN
+AuraGpuValidateAndPatchCarveouts (
+  IN OUT EFI_ACPI_DESCRIPTION_HEADER  *Table,
+  IN     CONST UINT64                 *Base,
+  IN     CONST UINT64                 *Length,
+  IN     CONST UINT64                 *MinLength,
+  IN     CONST UINT64                 *MaxLength,
+  IN     UINTN                        Count,
+  IN     UINT64                       DramBase,
+  IN     UINT64                       PhysLimit,
+  IN     UINT64                       PlaceholderBase,
+  OUT    UINTN                        *FailedIndex
+  )
+{
+  UINTN  Index;
+
+  if (!AuraGpuValidateCarveouts (
+         Base,
+         Length,
+         MinLength,
+         MaxLength,
+         Count,
+         DramBase,
+         PhysLimit,
+         FailedIndex
+         ))
+  {
+    return FALSE;
+  }
+
+  for (Index = 0; Index < Count; Index++) {
+    if (!AuraAcpiPatchQwordDescriptor (
+           (UINT8 *)Table,
+           Table->Length,
+           PlaceholderBase | ((UINT64)Index << 36),
+           Base[Index],
+           Length[Index]
+           ))
+    {
+      if (FailedIndex != NULL) {
+        *FailedIndex = Index;
+      }
+
+      return FALSE;
+    }
+  }
+
   return TRUE;
 }
 

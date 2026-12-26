@@ -55,87 +55,56 @@
         // Side note, not gonna be fun having ACPI handle the reconfig engine...
         // TODO: actually implement this.
         //
-        Name(PLPI, Package() {
+        Name (PLPI, Package () {
             0, // Version
             0, // Level Index
             2, // Count
-            //
-            // State 0: architectural WFI, entered natively by the HAL
-            // (FFH address 0xFFFFFFFF is the Arm FFH spec's "plain WFI"
-            // encoding).  This is exactly the idle behavior every boot has
-            // always had; it exists so the deeper states below have a
-            // baseline sibling and Windows gets residency accounting.
-            //
-            Package() {
-            1,   // Min residency (uS)
-            1,   // Wake latency (uS)
-            1,   // Flags: enabled
-            0,   // Arch Context Lost Flags: nothing lost
-            0,   // Residency Counter Frequency
-            0,   // No parent state
-            ResourceTemplate () {
-                Register (FFixedHW,
-                32,          // Bit Width
-                0,           // Bit Offset
-                0xFFFFFFFF,  // Address: plain WFI (Arm FFH spec)
-                3,           // Access Size
-                )
+            Package () { // Architectural WFI
+                1, // Min residency (uS)
+                1, // Wake latency (uS)
+                1, // Flags (Enabled)
+                0, // Arch Context Flags (retention)
+                0, // Residency Counter Frequency
+                0, // No parent state
+                ResourceTemplate () {
+                    Register (FFixedHW,
+                        32,                  // Bit Width
+                        0,                   // Bit Offset
+                        0x00000000FFFFFFFF,  // Architectural WFI
+                        4                    // Access Size (QWord)
+                    )
+                },
+                ResourceTemplate () { // Null Residency Counter
+                    Register (SystemMemory, 0, 0, 0, 0)
+                },
+                ResourceTemplate () { // Null Usage Counter
+                    Register (SystemMemory, 0, 0, 0, 0)
+                },
+                "WFI"
             },
-            ResourceTemplate() { // Null Residency Counter
-                Register (SystemMemory, 0, 0, 0, 0)
-            },
-            ResourceTemplate() { // Null Usage Counter
-                Register (SystemMemory, 0, 0, 0, 0)
-            },
-            "WFI",
-            },
-            //
-            // State 1: PSCI CPU_SUSPEND standby, power_state 0x00000001 --
-            // m1n1 hv_psci.c valid_idle_states[0], the (On, On, WFI-standby)
-            // extended-StateID encoding its validator accepts.  The HV
-            // serves it from the standby fast path (EL2 wfi, context
-            // retained), so Arch Context Lost Flags is 0.  Residency/latency
-            // account for the SMC trap round-trip through the hypervisor.
-            //
-            Package() {
-            50,  // Min residency (uS)
-            10,  // Wake latency (uS)
-            1,   // Flags: enabled
-            0,   // Arch Context Lost Flags: retention, nothing lost
-            0,   // Residency Counter Frequency
-            0,   // No parent state
-            ResourceTemplate () {
-                Register (FFixedHW,
-                32,          // Bit Width
-                0,           // Bit Offset
-                0x00000001,  // Address: PSCI power_state (CPU standby)
-                3,           // Access Size
-                )
-            },
-            ResourceTemplate() { // Null Residency Counter
-                Register (SystemMemory, 0, 0, 0, 0)
-            },
-            ResourceTemplate() { // Null Usage Counter
-                Register (SystemMemory, 0, 0, 0, 0)
-            },
-            "CpuStandby",
-            },
-            //
-            // State 2 (STAGED, NOT YET PUBLISHED -- bump Count to 3 to
-            // enable): PSCI power_state 0x00000011, m1n1's (On, Retention,
-            // Retention/deep-WFI) cluster-retention standby.  The HV's
-            // ATF-ported full suspend path serves it, which has never run
-            // on hardware; enable only after a supervised soak.
-            //
-            // Package() {
-            // 800, 200, 1, 0, 0, 0,
-            // ResourceTemplate () {
-            //     Register (FFixedHW, 32, 0, 0x00000011, 3,)
-            // },
-            // ResourceTemplate() { Register (SystemMemory, 0, 0, 0, 0) },
-            // ResourceTemplate() { Register (SystemMemory, 0, 0, 0, 0) },
-            // "ClusterRetention",
-            // },
+            Package () { // PSCI 1.1 CPU_SUSPEND CorePowerDown
+                100, // Min residency (uS)
+                30,  // Wake latency (uS)
+                1,   // Flags (Enabled)
+                0,   // Arch Context Flags (retention)
+                0,   // Residency Counter Frequency
+                0,   // No parent state
+                ResourceTemplate () {
+                    Register (FFixedHW,
+                        32,                  // Bit Width
+                        0,                   // Bit Offset
+                        0x0000000000010000,  // PSCI CPU_SUSPEND power_state
+                        4                    // Access Size (QWord)
+                    )
+                },
+                ResourceTemplate () { // Null Residency Counter
+                    Register (SystemMemory, 0, 0, 0, 0)
+                },
+                ResourceTemplate () { // Null Usage Counter
+                    Register (SystemMemory, 0, 0, 0, 0)
+                },
+                "CorePowerDown"
+            }
         })
 
 
@@ -358,78 +327,66 @@
             }
         }
         //
-        // Die 0, always present.
+        // Die 0, always present. Full 12-core T6020/T6021 layout; AcpiPlatformDxe
+        // patches \_SB.DIE0.CMAS from live ADT so 10-core J414s hides UIDs 7 and 11
+        // while 12-core J416s/J414c/J416c expose all 12 cores.
         //
         Device(DIE0) {
             Name(_HID, "ACPI0010") // all "processor containers" must have this HID
             Name(_UID, Zero) // unique identifier of the container
+            Name(CMAS, 0x0FFF)
             //
             // E-core cluster, present on all variants.
             //
             Device(CLU0) {
                 Name(_HID, "ACPI0010") // all "processor containers" must have this HID
                 Name(_UID, 0x1) // unique identifier of the container
-                // Method (_LPI, 0, NotSerialized) {
-                //     return(CLPI)
-                // }
-                //
-                // Bootstrap cluster, E-core 0
-                //
                 Device(CPU0) {
                     Name(_HID, "ACPI0007")
                     Name(_UID, 0)
                     Name(_STR, Unicode ("Apple M2 Pro Efficiency Core 0"))
                     Name(_DDN, "Apple M2 Pro Efficiency Core 0")
-                    // Method (_LPI, 0, NotSerialized) {
-                    // return(PLPI)
-                    // }
+                    Method (_LPI, 0, NotSerialized) {
+                        Return (PLPI)
+                    }
                     Method (_STA) {
-                        Return (0xF)
+                        If (And (\_SB.DIE0.CMAS, 0x001)) { Return (0xF) } Else { Return (0x0) }
                     }
                 }
-                //
-                // Bootstrap cluster, E-core 1
-                //
                 Device(CPU1) {
                     Name(_HID, "ACPI0007")
                     Name(_UID, 1)
                     Name(_STR, Unicode ("Apple M2 Pro Efficiency Core 1"))
                     Name(_DDN, "Apple M2 Pro Efficiency Core 1")
-                    // Method (_LPI, 0, NotSerialized) {
-                    // return(PLPI)
-                    // }
+                    Method (_LPI, 0, NotSerialized) {
+                        Return (PLPI)
+                    }
                     Method (_STA) {
-                        Return (0xF)
+                        If (And (\_SB.DIE0.CMAS, 0x002)) { Return (0xF) } Else { Return (0x0) }
                     }
                 }
-                //
-                // Bootstrap cluster, E-core 2
-                //
                 Device(CPU2) {
                     Name(_HID, "ACPI0007")
                     Name(_UID, 2)
                     Name(_STR, Unicode ("Apple M2 Pro Efficiency Core 2"))
                     Name(_DDN, "Apple M2 Pro Efficiency Core 2")
-                    // Method (_LPI, 0, NotSerialized) {
-                    // return(PLPI)
-                    // }
+                    Method (_LPI, 0, NotSerialized) {
+                        Return (PLPI)
+                    }
                     Method (_STA) {
-                        Return (0xF)
+                        If (And (\_SB.DIE0.CMAS, 0x004)) { Return (0xF) } Else { Return (0x0) }
                     }
                 }
-                //
-                // Bootstrap cluster, E-core 3
-                //
                 Device(CPU3) {
                     Name(_HID, "ACPI0007")
                     Name(_UID, 3)
                     Name(_STR, Unicode ("Apple M2 Pro Efficiency Core 3"))
                     Name(_DDN, "Apple M2 Pro Efficiency Core 3")
-                    // Method (_LPI, 0, NotSerialized) {
-                    // return(PLPI)
-                    // }
+                    Method (_LPI, 0, NotSerialized) {
+                        Return (PLPI)
+                    }
                     Method (_STA) {
-                        Return (0xF)
+                        If (And (\_SB.DIE0.CMAS, 0x008)) { Return (0xF) } Else { Return (0x0) }
                     }
                 }
             }
@@ -442,19 +399,16 @@
                 Method (_STA) {
                     Return (0xF)
                 }
-                // Method (_LPI, 0, NotSerialized) {
-                //     return(CLPI)
-                // }
                 Device(CPU4) {
                     Name(_HID, "ACPI0007")
                     Name(_UID, 0x4)
                     Name(_STR, Unicode ("Apple M2 Pro Performance Core 0"))
                     Name(_DDN, "Apple M2 Pro Performance Core 0")
-                    // Method (_LPI, 0, NotSerialized) {
-                    // return(PLPI)
-                    // }
+                    Method (_LPI, 0, NotSerialized) {
+                        Return (PLPI)
+                    }
                     Method (_STA) {
-                        Return (0xF)
+                        If (And (\_SB.DIE0.CMAS, 0x010)) { Return (0xF) } Else { Return (0x0) }
                     }
                 }
                 Device(CPU5) {
@@ -462,11 +416,11 @@
                     Name(_UID, 0x5)
                     Name(_STR, Unicode ("Apple M2 Pro Performance Core 1"))
                     Name(_DDN, "Apple M2 Pro Performance Core 1")
-                    // Method (_LPI, 0, NotSerialized) {
-                    // return(PLPI)
-                    // }
+                    Method (_LPI, 0, NotSerialized) {
+                        Return (PLPI)
+                    }
                     Method (_STA) {
-                        Return (0xF)
+                        If (And (\_SB.DIE0.CMAS, 0x020)) { Return (0xF) } Else { Return (0x0) }
                     }
                 }
                 Device(CPU6) {
@@ -474,16 +428,28 @@
                     Name(_UID, 0x6)
                     Name(_STR, Unicode ("Apple M2 Pro Performance Core 2"))
                     Name(_DDN, "Apple M2 Pro Performance Core 2")
-                    // Method (_LPI, 0, NotSerialized) {
-                    // return(PLPI)
-                    // }
+                    Method (_LPI, 0, NotSerialized) {
+                        Return (PLPI)
+                    }
                     Method (_STA) {
-                        Return (0xF)
+                        If (And (\_SB.DIE0.CMAS, 0x040)) { Return (0xF) } Else { Return (0x0) }
+                    }
+                }
+                Device(CPU7) {
+                    Name(_HID, "ACPI0007")
+                    Name(_UID, 0x7)
+                    Name(_STR, Unicode ("Apple M2 Pro Performance Core 3"))
+                    Name(_DDN, "Apple M2 Pro Performance Core 3")
+                    Method (_LPI, 0, NotSerialized) {
+                        Return (PLPI)
+                    }
+                    Method (_STA) {
+                        If (And (\_SB.DIE0.CMAS, 0x080)) { Return (0xF) } Else { Return (0x0) }
                     }
                 }
             }
             //
-            // P-core cluster 2, present on all variants
+            // P-core cluster 2, present on all variants.
             //
             Device(CLU2) {
                 Name(_HID, "ACPI0010") // all "processor containers" must have this HID
@@ -491,31 +457,16 @@
                 Method (_STA) {
                     Return (0xF)
                 }
-                // Method (_LPI, 0, NotSerialized) {
-                //     return(CLPI)
-                // }
-                Device(CPU7) {
-                    Name(_HID, "ACPI0007")
-                    Name(_UID, 0x7)
-                    Name(_STR, Unicode ("Apple M2 Pro Performance Core 3"))
-                    Name(_DDN, "Apple M2 Pro Performance Core 3")
-                    // Method (_LPI, 0, NotSerialized) {
-                    // return(PLPI)
-                    // }
-                    Method (_STA) {
-                        Return (0xF)
-                    }
-                }
                 Device(CPU8) {
                     Name(_HID, "ACPI0007")
                     Name(_UID, 0x8)
                     Name(_STR, Unicode ("Apple M2 Pro Performance Core 4"))
                     Name(_DDN, "Apple M2 Pro Performance Core 4")
-                    // Method (_LPI, 0, NotSerialized) {
-                    // return(PLPI)
-                    // }
+                    Method (_LPI, 0, NotSerialized) {
+                        Return (PLPI)
+                    }
                     Method (_STA) {
-                        Return (0xF)
+                        If (And (\_SB.DIE0.CMAS, 0x100)) { Return (0xF) } Else { Return (0x0) }
                     }
                 }
                 Device(CPU9) {
@@ -523,11 +474,35 @@
                     Name(_UID, 0x9)
                     Name(_STR, Unicode ("Apple M2 Pro Performance Core 5"))
                     Name(_DDN, "Apple M2 Pro Performance Core 5")
-                    // Method (_LPI, 0, NotSerialized) {
-                    // return(PLPI)
-                    // }
+                    Method (_LPI, 0, NotSerialized) {
+                        Return (PLPI)
+                    }
                     Method (_STA) {
-                        Return (0xF)
+                        If (And (\_SB.DIE0.CMAS, 0x200)) { Return (0xF) } Else { Return (0x0) }
+                    }
+                }
+                Device(CPUA) {
+                    Name(_HID, "ACPI0007")
+                    Name(_UID, 0xA)
+                    Name(_STR, Unicode ("Apple M2 Pro Performance Core 6"))
+                    Name(_DDN, "Apple M2 Pro Performance Core 6")
+                    Method (_LPI, 0, NotSerialized) {
+                        Return (PLPI)
+                    }
+                    Method (_STA) {
+                        If (And (\_SB.DIE0.CMAS, 0x400)) { Return (0xF) } Else { Return (0x0) }
+                    }
+                }
+                Device(CPUB) {
+                    Name(_HID, "ACPI0007")
+                    Name(_UID, 0xB)
+                    Name(_STR, Unicode ("Apple M2 Pro Performance Core 7"))
+                    Name(_DDN, "Apple M2 Pro Performance Core 7")
+                    Method (_LPI, 0, NotSerialized) {
+                        Return (PLPI)
+                    }
+                    Method (_STA) {
+                        If (And (\_SB.DIE0.CMAS, 0x800)) { Return (0xF) } Else { Return (0x0) }
                     }
                 }
             }

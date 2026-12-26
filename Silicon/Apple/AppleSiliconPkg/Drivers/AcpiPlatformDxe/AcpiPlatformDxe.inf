@@ -29,8 +29,6 @@
   AcpiMediaBatteryPublisher.c
   AcpiAnsPublisher.c
   AuraAcpiPatchHelpers.h
-  AuraJ516cGpuDevice.c
-  AuraJ516cGpuDevice.h
   NtasiGpuReservationGuard.h
   AuraN1Handoff.c
   AuraN1Read.c
@@ -40,8 +38,20 @@
   AuraJ813DisplayDevice.h
   AuraJ813UnifiedDisplay.c
   AuraJ813UnifiedDisplay.h
+  AuraGenericGpuDevice.c
+  AuraGenericGpuDevice.h
   AuraUsbAcpiPublisher.c
   AuraUsbAcpiPublisher.h
+  AuraPmpPublisher.c
+  AuraPmpPublisher.h
+  AuraSecBootPublisher.c
+  AuraSecBootPublisher.h
+  AuraLps0Publisher.c
+  AuraLps0Publisher.h
+  AuraRtcPublisher.c
+  AuraRtcPublisher.h
+  AuraMesaPublisher.c
+  AuraMesaPublisher.h
 
 [Packages]
   MdePkg/MdePkg.dec
@@ -61,6 +71,7 @@
   BaseMemoryLib
   CacheMaintenanceLib
   UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
   UefiDriverEntryPoint
   AppleDTLib
   AmlLib
@@ -80,6 +91,11 @@
   gEfiFirmwareVolume2ProtocolGuid               ## CONSUMES
   gAuroraUsb4PolicyProtocolGuid                 ## PRODUCES
 
+[Guids]
+  gAuroraSecBootStateGuid                       ## CONSUMES
+  gEfiGlobalVariableGuid                        ## CONSUMES
+  gEfiImageSecurityDatabaseGuid                 ## CONSUMES
+
 [FixedPcd]
   # Read by Include/Platform/NtasiMediaJ414s.h to refuse a build that would
   # publish one machine's media addresses on another.
@@ -88,9 +104,11 @@
   # this unit actually has.
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount                       ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ516cUnifiedDisplay        ## CONSUMES
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ313UnifiedDisplay         ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsbDisabledAcpiPolicy      ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleCpuFreqAcpiPolicy          ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpAcpiPolicy              ## CONSUMES
+  gAppleSiliconPkgTokenSpaceGuid.PcdApplePcieHandoffAcpiPolicy      ## CONSUMES
 
 [Pcd]
   gAppleSiliconPkgTokenSpaceGuid.PcdDeviceAcpiTableStorageFile    ## CONSUMES
@@ -110,6 +128,7 @@
   # bound that can distinguish a live GPU UAT carveout above
   # PcdSystemMemorySize's ceiling from a stale hardcoded constant. See
   # NtasiDerivePhysicalDramWindow() in AcpiPlatform.c.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer                  ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer              ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleN1BusHandoff             ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleG17GpuProbe              ## CONSUMES

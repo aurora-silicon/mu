@@ -126,6 +126,9 @@ READ_LOCK_STATUS   = TRUE
 
   !include AppleSiliconPkg/AppleSiliconFvMain.fdf.inc
 
+  # Internal SPI3 keyboard/trackpad ConIn for the J313 built-in input topology.
+  INF AppleSiliconPkg/Drivers/AppleSpi3HidDxe/AppleSpi3HidDxe.inf
+
   #Main DXE core
 
   #

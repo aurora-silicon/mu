@@ -50,11 +50,10 @@ SYMBOLIC = ("PLATFORM_PKG", "PLATFORM_BOARD_PKG", "PLATFORM_FAMILY_PKG",
             "PLATFORM_SOC_PKG")
 
 #
-# T8152 platforms that still carry their own FvMain list (bring-up profiles
-# selected by BLD_*_ flags, not yet on the shared include). They are left out
-# of the shape checks until they move to the board/family layout.
+# T8152 desktop platform that still carries its own FvMain list (bring-up
+# profile selected by BLD_*_ flags, not yet on the shared include).
 #
-STANDALONE = ("MacBookPro2026.fdf", "MacMini2026.fdf")
+STANDALONE = ("MacMini2026.fdf",)
 
 
 def platform_fdfs() -> list[Path]:

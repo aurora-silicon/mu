@@ -15,9 +15,6 @@
 /**
   Return TRUE when running at EL1 (standard carrier guest) or at Virtual EL2
   under Aura L0 FEAT_NV2 (confirmed via AURORA_NV2_CTL_OP_QUERY HVC).
-
-  Safe against bare-metal native EL2 J804 M1 builds (J804_M1 without
-  J804_WINDOWS), where HVC #0 at physical EL2 would trap locally.
 **/
 STATIC
 inline
@@ -44,10 +41,6 @@ AuroraIsCarrierHosted (
     return FALSE;
   }
 
-#if defined (J804_M1) && !defined (J804_WINDOWS)
-  // Native bare-metal EL2 M1 image has no L0 hypervisor; never issue HVC #0.
-  return FALSE;
-#else
   Call.Arg0 = AURORA_NV2_CTL_MAGIC;
   Call.Arg1 = AURORA_NV2_CTL_OP_QUERY;
   Call.Arg2 = 0;
@@ -60,7 +53,6 @@ AuroraIsCarrierHosted (
 
   return (Call.Arg0 == AURORA_NV2_CTL_ACK) &&
          ((Call.Arg1 & AURORA_NV2_CTL_CAP_ARMED) != 0ULL);
-#endif
 }
 
 #endif

@@ -20,6 +20,7 @@
 
 #include <Library/ArmMmuLib.h>
 #include <Library/ArmPlatformLib.h>
+#include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/HobLib.h>
 #include <Library/MemoryAllocationLib.h>
@@ -27,24 +28,33 @@
 #include <Library/IoLib.h>
 #include <Library/PrintLib.h>
 #include <Library/AppleDTLib.h>
+#include <Library/NtasiWirelessReservationLib.h>
 
 #include <AppendedRamdisk.h>
+#include <IndustryStandard/WirelessHandoff.h>
 
 //Device memory map configuration file for UEFI (this is to help with pagetable initialization)
 #include <Library/T6030FamilyVirtualMemoryMapDefines.h>
 
 //
-// T6030 uses 4 core MMIO range(s) + 1 PCIe range(s) + DRAM +
-// framebuffer + terminator = 8 descriptors, plus headroom.
+// T6030 uses 7 core MMIO range(s) + 1 PCIe range(s) + DRAM +
+// framebuffer + optional wireless DART reservation + terminator = 12
+// descriptors, plus headroom.
 // Generated alongside the window list above -- keep the two in step.
 //
-#define MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS 12
+#define MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS 24
 
 #define DDR_ATTRIBUTES_CACHED           ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK
 #define DDR_ATTRIBUTES_UNCACHED         ARM_MEMORY_REGION_ATTRIBUTE_UNCACHED_UNBUFFERED
 
 STATIC CONST EFI_GUID  mNtasiAppendedRamdiskLocationHobGuid =
   NTASI_APPENDED_RAMDISK_LOCATION_HOB_GUID;
+
+#if NTASI_ENABLE_WIRELESS_DART_HANDOFF
+STATIC CONST EFI_GUID  mNtasiWirelessDartReservationHobGuid =
+  NTASI_WIRELESS_DART_RESERVATION_HOB_GUID;
+
+#endif // NTASI_ENABLE_WIRELESS_DART_HANDOFF
 
 VOID BuildMemoryTypeInformationHob(VOID);
 
@@ -70,7 +80,14 @@ STATIC VOID InitMmu(IN ARM_MEMORY_REGION_DESCRIPTOR *MemoryTable)
 }
 
 //borrowed from edk2-platforms:Armada7k8kMemoryInitPeiLib
-STATIC VOID ReserveMemoryRegion ( IN EFI_PHYSICAL_ADDRESS ReservedRegionBase, IN UINT32 ReservedRegionSize)
+//
+// Carve [ReservedRegionBase, +ReservedRegionSize) out of the system memory HOB
+// that covers it and describe it as reserved. EFI_SUCCESS once reserved;
+// EFI_NOT_FOUND when no system memory overlaps it (nothing to reserve);
+// EFI_ABORTED when system memory overlaps it only in part, so it cannot be
+// reserved. Every outcome but EFI_SUCCESS is logged here.
+//
+STATIC EFI_STATUS ReserveMemoryRegion ( IN EFI_PHYSICAL_ADDRESS ReservedRegionBase, IN UINT32 ReservedRegionSize)
 {
   EFI_RESOURCE_ATTRIBUTE_TYPE  ResourceAttributes;
   EFI_PHYSICAL_ADDRESS         ReservedRegionTop;
@@ -141,10 +158,83 @@ STATIC VOID ReserveMemoryRegion ( IN EFI_PHYSICAL_ADDRESS ReservedRegionBase, IN
         ReservedRegionBase,
         ReservedRegionSize);
 
-      break;
+      return EFI_SUCCESS;
     }
     NextHob.Raw = GET_NEXT_HOB (NextHob);
   }
+
+  for (NextHob.Raw = GetHobList ();
+       NextHob.Raw != NULL;
+       NextHob.Raw = GetNextHob (EFI_HOB_TYPE_RESOURCE_DESCRIPTOR,
+                                 NextHob.Raw)) {
+    if ((NextHob.ResourceDescriptor->ResourceType == EFI_RESOURCE_SYSTEM_MEMORY) &&
+        (ReservedRegionBase < NextHob.ResourceDescriptor->PhysicalStart +
+                              NextHob.ResourceDescriptor->ResourceLength) &&
+        (NextHob.ResourceDescriptor->PhysicalStart < ReservedRegionTop))
+    {
+      DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: cannot reserve 0x%lx..0x%lx: system memory "
+              "0x%lx..0x%lx covers it only in part\n", ReservedRegionBase, ReservedRegionTop,
+              NextHob.ResourceDescriptor->PhysicalStart,
+              NextHob.ResourceDescriptor->PhysicalStart + NextHob.ResourceDescriptor->ResourceLength));
+      return EFI_ABORTED;
+    }
+    NextHob.Raw = GET_NEXT_HOB (NextHob);
+  }
+
+  DEBUG ((DEBUG_WARN, "MemoryInitPeiLib: 0x%lx..0x%lx is outside system memory; nothing to "
+          "reserve\n", ReservedRegionBase, ReservedRegionTop));
+  return EFI_NOT_FOUND;
+}
+
+// EarlySetup's fixed copies remain live throughout DXE and must stay
+// EFI_RESOURCE_MEMORY_RESERVED so Windows/Hyper-V never allocates over them.
+STATIC EFI_STATUS
+ReserveBootHandoff (
+  IN EFI_PHYSICAL_ADDRESS SystemMemoryTop,
+  IN EFI_PHYSICAL_ADDRESS FdTop,
+  IN EFI_PHYSICAL_ADDRESS UefiMemoryBase,
+  IN UINT64               UefiMemorySize
+  )
+{
+  CONST struct boot_args *BootArgs;
+  UINT64                 Base;
+  UINT64                 AdtBase;
+  UINT64                 Top;
+  UINT64                 Size;
+
+  Base = FixedPcdGet64 (PcdBootArgsPointer);
+  AdtBase = FixedPcdGet64 (PcdAdtPointer);
+  if ((SystemMemoryTop < PcdGet64 (PcdSystemMemoryBase)) ||
+      (Base < PcdGet64 (PcdSystemMemoryBase)) || (Base >= SystemMemoryTop) ||
+      ((Base & EFI_PAGE_MASK) != 0) || ((AdtBase & EFI_PAGE_MASK) != 0) ||
+      (SystemMemoryTop - Base < sizeof (*BootArgs)) ||
+      (AdtBase < Base + sizeof (*BootArgs)) || (AdtBase >= SystemMemoryTop))
+  {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  BootArgs = (CONST struct boot_args *)(UINTN)Base;
+  if ((BootArgs->devtree_size == 0) || (BootArgs->devtree_size > 0x400000) ||
+      ((UINT64)BootArgs->devtree_size > SystemMemoryTop - AdtBase) ||
+      (AdtBase > MAX_UINT64 - BootArgs->devtree_size - EFI_PAGE_MASK))
+  {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  Top = ALIGN_VALUE (AdtBase + BootArgs->devtree_size, EFI_PAGE_SIZE);
+  Size = Top - Base;
+  if ((Top > SystemMemoryTop) || (Size > MAX_UINT32) ||
+      ((Base < FdTop) && (PcdGet64 (PcdFdBaseAddress) < Top)) ||
+      (UefiMemorySize > MAX_UINT64 - UefiMemoryBase) ||
+      ((Base < UefiMemoryBase + UefiMemorySize) && (UefiMemoryBase < Top)) ||
+      EFI_ERROR (ReserveMemoryRegion (Base, (UINT32)Size)))
+  {
+    DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: copied boot handoff conflicts with reserved memory\n"));
+    return EFI_COMPROMISED_DATA;
+  }
+
+  DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: reserved copied boot handoff 0x%lx..0x%lx\n", Base, Top));
+  return EFI_SUCCESS;
 }
 
 
@@ -163,6 +253,27 @@ EFI_STATUS EFIAPI MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 U
   UINT64                              AppendedReservationSize;
   EFI_PHYSICAL_ADDRESS                AppendedTop;
   NTASI_APPENDED_RAMDISK_LOCATION     AppendedLocation;
+
+#if NTASI_ENABLE_WIRELESS_DART_HANDOFF
+  {
+    EFI_PHYSICAL_ADDRESS  EarlySystemMemoryTop;
+    EFI_PHYSICAL_ADDRESS  EarlyWirelessDartBase;
+    UINT32                EarlyWirelessDartSize;
+
+    EarlySystemMemoryTop = (EFI_PHYSICAL_ADDRESS)PcdGet64 (PcdSystemMemoryBase) +
+                           (EFI_PHYSICAL_ADDRESS)PcdGet64 (PcdSystemMemorySize);
+    if (NtasiDeriveWirelessReservation (
+          PcdGet64 (PcdSystemMemoryBase),
+          EarlySystemMemoryTop,
+          &EarlyWirelessDartBase,
+          &EarlyWirelessDartSize
+          ))
+    {
+      PatchPcdSet64 (PcdAppleWirelessDartPageTableBase, EarlyWirelessDartBase);
+      PatchPcdSet32 (PcdAppleWirelessDartPageTableSize, EarlyWirelessDartSize);
+    }
+  }
+#endif // NTASI_ENABLE_WIRELESS_DART_HANDOFF
 
   // build up virtual memory map
   BuildVirtualMemoryMap(&MemoryTable);
@@ -288,6 +399,10 @@ EFI_STATUS EFIAPI MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 U
     ASSERT (Found);
   }
 
+  if (EFI_ERROR (ReserveBootHandoff (SystemMemoryTop, FdTop, UefiMemoryBase, UefiMemorySize))) {
+    return EFI_COMPROMISED_DATA;
+  }
+
   //
   // m1n1 may place a page-sized NTASI header and a GPT/FAT ramdisk directly
   // after the declared FD region.  Keep that range out of the PEI/DXE memory
@@ -348,6 +463,127 @@ EFI_STATUS EFIAPI MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 U
       ));
   } else {
     DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: no appended ramdisk header at FdTop 0x%lx\n", FdTop));
+  }
+
+#if NTASI_ENABLE_WIRELESS_DART_HANDOFF
+  {
+    EFI_PHYSICAL_ADDRESS  WirelessDartBase;
+    UINT32                WirelessDartSize;
+
+    WirelessDartBase = PcdGet64 (PcdAppleWirelessDartPageTableBase);
+    WirelessDartSize = PcdGet32 (PcdAppleWirelessDartPageTableSize);
+    if (WirelessDartBase != 0) {
+      if (!NtasiValidateWirelessHandoffV2 (
+             WirelessDartBase,
+             WirelessDartSize,
+             SystemMemoryTop
+             ))
+      {
+        DEBUG ((
+          DEBUG_ERROR,
+          "MemoryInitPeiLib: wireless: invalid ABI v2 descriptor at derived 0x%lx/+0x%x; wireless withheld\n",
+          WirelessDartBase,
+          WirelessDartSize
+          ));
+        PatchPcdSet64 (PcdAppleWirelessDartPageTableBase, 0);
+        PatchPcdSet32 (PcdAppleWirelessDartPageTableSize, 0);
+      } else {
+        NTASI_WIRELESS_DART_RESERVATION_HOB  Reservation;
+
+        BuildResourceDescriptorHob (
+          EFI_RESOURCE_SYSTEM_MEMORY,
+          ResourceAttributes,
+          WirelessDartBase,
+          WirelessDartSize
+          );
+        BuildMemoryAllocationHob (
+          WirelessDartBase,
+          WirelessDartSize,
+          EfiReservedMemoryType
+          );
+        DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: wireless: authenticated and reserved ABI v2 at 0x%lx (0x%x bytes)\n", WirelessDartBase, WirelessDartSize));
+
+        Reservation.Signature       = NTASI_WIRELESS_DART_RESERVATION_HOB_SIGNATURE;
+        Reservation.Version         = NTASI_WIRELESS_DART_RESERVATION_HOB_VERSION;
+        Reservation.StructureSize   = sizeof (Reservation);
+        Reservation.ReservationBase = WirelessDartBase;
+        Reservation.ReservationSize = WirelessDartSize;
+        Reservation.GuestMemoryTop  = SystemMemoryTop;
+        if (BuildGuidDataHob (
+              &mNtasiWirelessDartReservationHobGuid,
+              &Reservation,
+              sizeof (Reservation)
+              ) == NULL)
+        {
+          DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: wireless: could not publish reservation HOB; DRT0 withheld\n"));
+        } else {
+          DEBUG ((
+            DEBUG_INFO,
+            "MemoryInitPeiLib: wireless: published reservation HOB 0x%lx/+0x%x (guest_top 0x%lx) for AcpiPlatformDxe\n",
+            WirelessDartBase,
+            WirelessDartSize,
+            SystemMemoryTop
+            ));
+        }
+      }
+    }
+  }
+#endif // NTASI_ENABLE_WIRELESS_DART_HANDOFF
+
+  //
+  // MTP carveout, 2 MiB: [1 MiB firmware staging | 1 MiB RTKit grant pool].
+  // Only boards that set PcdAppleMtpStagingBase have one (J514s: 0x10100000000,
+  // DRAM + 4 GiB, clear of Mu FD and an appended WinPE ramdisk at guest_base).
+  // The first MiB backs J514sBoardPkg MTP0's 4th _CRS memory resource (bus
+  // 0x1800000 via dart-mtp stream 1); the second MiB keeps the preboot RTKit
+  // buffer pool out of UEFI and Windows allocations. Reserve when
+  // /chosen/aura,windows-mtp-disabled is 0 or absent.
+  //
+  if (FixedPcdGet64 (PcdAppleMtpStagingBase) != 0) {
+    dt_node_t  *ChosenNode = dt_get ("/chosen");
+    BOOLEAN    ReserveMtp  = TRUE;
+
+    if (ChosenNode != NULL) {
+      UINTN       PropLen  = 0;
+      CONST VOID  *PropPtr = dt_node_prop (ChosenNode, "aura,windows-mtp-disabled", &PropLen);
+
+      if (PropPtr != NULL) {
+        UINT32  Disabled = 1;
+
+        if (PropLen != sizeof (Disabled)) {
+          DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: malformed aura,windows-mtp-disabled (len=%lu)\n", (UINT64)PropLen));
+          return EFI_COMPROMISED_DATA;
+        }
+
+        CopyMem (&Disabled, PropPtr, sizeof (Disabled));
+        if (Disabled == 1) {
+          ReserveMtp = FALSE;
+        } else if (Disabled != 0) {
+          DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: invalid aura,windows-mtp-disabled (%u)\n", Disabled));
+          return EFI_COMPROMISED_DATA;
+        }
+      }
+    }
+
+    if (ReserveMtp) {
+      EFI_STATUS  MtpStatus = ReserveMemoryRegion (FixedPcdGet64 (PcdAppleMtpStagingBase), 0x200000);
+
+      if (MtpStatus == EFI_ABORTED) {
+        //
+        // Part of the carveout is allocatable system memory: firmware could
+        // hand it out while Aura's staged MTP image lives there.
+        //
+        DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: MTP carveout at 0x%lx not reserved\n",
+                FixedPcdGet64 (PcdAppleMtpStagingBase)));
+        return EFI_COMPROMISED_DATA;
+      }
+      if (MtpStatus == EFI_SUCCESS) {
+        DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: reserved MTP carveout at 0x%lx (0x200000 bytes)\n",
+                FixedPcdGet64 (PcdAppleMtpStagingBase)));
+      }
+    } else {
+      DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: MTP disabled by Aura; skipping MTP carveout\n"));
+    }
   }
 
   //reserve secondary stacks carveouts passed into cpm-impl-reg
@@ -465,6 +701,9 @@ VOID BuildVirtualMemoryMap(OUT ARM_MEMORY_REGION_DESCRIPTOR **VirtualMemoryMap)
   MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_2_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_2_SIZE);
   MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_3_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_3_SIZE);
   MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_4_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_4_SIZE);
+  MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_5_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_5_SIZE);
+  MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_6_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_6_SIZE);
+  MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_7_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_7_SIZE);
 
   //
   // PCIe: config space, then the BAR windows decoded from `ranges`. Without
@@ -481,6 +720,28 @@ VOID BuildVirtualMemoryMap(OUT ARM_MEMORY_REGION_DESCRIPTOR **VirtualMemoryMap)
   Index--;
 
   //System DRAM
+#if NTASI_ENABLE_WIRELESS_DART_HANDOFF
+  {
+    EFI_PHYSICAL_ADDRESS  WirelessDartBase;
+    UINT32                WirelessDartSize;
+    EFI_PHYSICAL_ADDRESS  MapSystemTop;
+
+    WirelessDartBase = PcdGet64 (PcdAppleWirelessDartPageTableBase);
+    WirelessDartSize = PcdGet32 (PcdAppleWirelessDartPageTableSize);
+    MapSystemTop     = PcdGet64 (PcdSystemMemoryBase) + PcdGet64 (PcdSystemMemorySize);
+    if ((WirelessDartBase != 0) && (WirelessDartSize != 0) &&
+        ((WirelessDartBase < PcdGet64 (PcdSystemMemoryBase)) ||
+         (WirelessDartBase + WirelessDartSize > MapSystemTop)))
+    {
+      ASSERT ((Index + 3) <= MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS);
+      VirtualMemoryTable[++Index].PhysicalBase = WirelessDartBase;
+      VirtualMemoryTable[Index].VirtualBase    = WirelessDartBase;
+      VirtualMemoryTable[Index].Length         = WirelessDartSize;
+      VirtualMemoryTable[Index].Attributes     = CacheAttributes;
+    }
+  }
+#endif // NTASI_ENABLE_WIRELESS_DART_HANDOFF
+
   VirtualMemoryTable[++Index].PhysicalBase = PcdGet64(PcdSystemMemoryBase);
   VirtualMemoryTable[Index].VirtualBase    = PcdGet64(PcdSystemMemoryBase);
   VirtualMemoryTable[Index].Length         = PcdGet64(PcdSystemMemorySize);

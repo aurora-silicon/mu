@@ -18,7 +18,8 @@ static int read32(void *context,uint64_t address,uint32_t *value) {
     printf("{\"event\":\"read32\",\"address\":%llu}\n",(unsigned long long)address);
     if(!strcmp(m->fault,"read-failure"))return -1;
     switch(address) {
-    case UINT64_C(0x488028208): *value=!strcmp(m->fault,"link-down")?0:1; break;
+    case UINT64_C(0x488028208):
+    case UINT64_C(0x410028208): *value=!strcmp(m->fault,"link-down")?0:1; break;
     case UINT64_C(0x1cb0000000): *value=!strcmp(m->fault,"root-id")?0:0x100c106b; break;
     case UINT64_C(0x1cb0100000): *value=!strcmp(m->fault,"control-id")?0:0x1900106b; break;
     case UINT64_C(0x1cb0101000): *value=!strcmp(m->fault,"radios-present")?0x1902106b:UINT32_MAX; break;
@@ -37,12 +38,18 @@ static int read32(void *context,uint64_t address,uint32_t *value) {
     case UINT64_C(0x1cb0100014):
         *value=(!strcmp(m->fault,"bar-high") || !strcmp(m->fault,"prefetch-high"))?1:0; break;
     case UINT64_C(0xb80008000): *value=!strcmp(m->fault,"rom")?2:0; break;
-    case UINT64_C(0x488000000): *value=!strcmp(m->fault,"geometry")?0:14u<<24; break;
-    case UINT64_C(0x488000008): *value=42u<<24|40u<<16|0x203; break;
-    case UINT64_C(0x48800000c): *value=19; break;
-    case UINT64_C(0x488000200): *value=!strcmp(m->fault,"protected")?1:0; break;
-    case UINT64_C(0x488001000): *value=!strcmp(m->fault,"live-tcr")?1:0; break;
-    case UINT64_C(0x488001400): *value=!strcmp(m->fault,"live-ttbr")?1:0; break;
+    case UINT64_C(0x488000000):
+    case UINT64_C(0x410000000): *value=!strcmp(m->fault,"geometry")?0:14u<<24; break;
+    case UINT64_C(0x488000008):
+    case UINT64_C(0x410000008): *value=42u<<24|40u<<16|0x203; break;
+    case UINT64_C(0x48800000c):
+    case UINT64_C(0x41000000c): *value=19; break;
+    case UINT64_C(0x488000200):
+    case UINT64_C(0x410000200): *value=!strcmp(m->fault,"protected")?1:0; break;
+    case UINT64_C(0x488001000):
+    case UINT64_C(0x410001000): *value=!strcmp(m->fault,"live-tcr")?1:0; break;
+    case UINT64_C(0x488001400):
+    case UINT64_C(0x410001400): *value=!strcmp(m->fault,"live-ttbr")?1:0; break;
     default: CHECK(0); return -1;
     }
     return 0;
@@ -64,12 +71,28 @@ static int guarded_read32(void *context,uint64_t address,uint32_t *value) {
 #define guarded_read32 read32
 #endif
 int main(int argc,char **argv) {
-    static const uint64_t resources[6][2]={{UINT64_C(0x1cb0000000),0x200000},{UINT64_C(0x488000000),0x20000},
+    static const uint64_t resources_t8142[6][2]={{UINT64_C(0x1cb0000000),0x200000},{UINT64_C(0x488000000),0x20000},
         {UINT64_C(0x488028000),0x4000},{UINT64_C(0x48f010000),0x1000},{UINT64_C(0x39a000300),4},
         {UINT64_C(0xb80000000),0x600000}};
+    static const uint64_t resources_t6050[6][2]={{UINT64_C(0x1cb0000000),0x200000},{UINT64_C(0x410000000),0x20000},
+        {UINT64_C(0x410028000),0x4000},{UINT64_C(0x417010000),0x1000},{UINT64_C(0x29c000300),4},
+        {UINT64_C(0xb80000000),0x600000}};
+    uint64_t resources[6][2];
     unsigned char storage[129]={0},*record=storage+1;size_t size=128;unsigned i;uint32_t chip=0x8142,board=0x24;
     struct model model={0,NULL};struct aura_n1_reader reader={&model,guarded_read32};int result,metadata=0;
     CHECK(argc==2);model.fault=argv[1];
+    memcpy(resources,resources_t8142,sizeof(resources));
+    if(!strncmp(model.fault,"t6050-",6) || !strncmp(model.fault,"t6051-",6)) {
+        chip=!strncmp(model.fault,"t6051-",6)?0x6051:0x6050;
+        board=0x08;
+        memcpy(resources,resources_t6050,sizeof(resources));
+        if(!strcmp(model.fault,"t6051-success")) resources[4][0]=UINT64_C(0x29c043ffc);
+        if(!strcmp(model.fault,"t6050-perst-low")) { resources[4][0]=UINT64_C(0x29bfffffc); metadata=1; }
+        if(!strcmp(model.fault,"t6050-perst-high")) { resources[4][0]=UINT64_C(0x29c044000); metadata=1; }
+        if(!strcmp(model.fault,"t6050-perst-misaligned")) { resources[4][0]=UINT64_C(0x29c000302); metadata=1; }
+        if(!strcmp(model.fault,"t6050-perst-size")) { resources[4][1]=8; metadata=1; }
+        if(!strcmp(model.fault,"t6050-dart-wrong")) { resources[1][0]=UINT64_C(0x488000000); metadata=1; }
+    }
     put32(record,0x4831574e);put16(record+4,1);put16(record+6,128);put32(record+8,7);
     put32(record+12,chip);put32(record+16,board);put32(record+20,0x32354776);
     put16(record+24,0x100);put16(record+26,0x101);put16(record+28,0x102);
@@ -83,7 +106,8 @@ int main(int argc,char **argv) {
     if(!strcmp(model.fault,"resource")){record[33]++;metadata=1;}
     result=aura_n1_validate(record,size,chip,board,&reader);
     CHECK((result==0)==(!strcmp(model.fault,"success") || !strcmp(model.fault,"radios-present") ||
-                       !strcmp(model.fault,"prefetch64") || !strcmp(model.fault,"prefetch32")));
+                       !strcmp(model.fault,"prefetch64") || !strcmp(model.fault,"prefetch32") ||
+                       !strcmp(model.fault,"t6050-success") || !strcmp(model.fault,"t6051-success")));
     if(metadata)CHECK(model.reads==0);
     if(!strcmp(model.fault,"link-down"))CHECK(model.reads==1);
     printf("{\"case\":\"%s\",\"result\":\"passed\",\"admitted\":%s,\"reads\":%u}\n",model.fault,result==0?"true":"false",model.reads);

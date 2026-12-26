@@ -1,0 +1,14 @@
+# Copyright (c) 2026 Aurora Silicon
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+
+[Defines]
+  DEC_SPECIFICATION              = 0x00010005
+  PACKAGE_NAME                   = MacBookPro14M4ProPkg
+  PACKAGE_GUID                   = 6B9BE18B-7B2A-4B5B-A068-AB3FB61D51D1
+  PACKAGE_VERSION                = 1.0
+
+[Includes.common]
+  Include
+
+[Guids.common]
+  gMacBookPro14M4ProPkgTokenSpaceGuid = { 0xc79f7509, 0x1173, 0x4a6c, { 0x87, 0x45, 0xbd, 0x51, 0xc7, 0xaf, 0xf7, 0x35 } }

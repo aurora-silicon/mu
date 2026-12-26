@@ -1,24 +1,20 @@
-# Provenance: J804 Windows profile
+# Provenance: T8152 / J804 Support
 
-This branch adds Mu support for the J804 (MacBook Pro 14-inch, M6, T8152):
-
-- the J804 `windows` profile (`Platform/MacBookPro2026Pkg`), Mu at EL1 as the
-  guest of the aura EL2 carrier, which boots Windows on ARM;
-- the J804 M1 profile (in `Platform/MacMini2026Pkg`), Mu natively at EL2.
-
-It is based on aurora-silicon/mu `j813-windows`, and also carries Acelogic's
-`j873` commit (the T8152 platform for the J873 Mac mini), which J804 builds
-on.
+This repository integrates T8152 (Apple M6) support — including J804
+(`Platform/MacBookPro2026Pkg` + `Platform/J804BoardPkg`) and J873
+(`Platform/MacMini2026Pkg`) — into the unified 4-tier Aurora Silicon Mu UEFI
+architecture (`Silicon/Apple/T8152FamilyPkg`, `AppleSiliconFvMain.fdf.inc`, and
+shared `AcpiPlatformDxe` dynamic publishers).
 
 ## Sources and rules
 
 - No Apple code, decompiled Apple logic or copied Apple data, firmware or
-  blobs. Hardware addresses and interrupt numbers come from our J804 device
-  tree, our Linux bring-up notes and a read of the J804 device tree (ADT) on
-  our own machine (values only; no ADT content is committed).
+  blobs. Hardware addresses and interrupt numbers come from public Linux
+  bring-up work and live ADT inspection (register facts only; no ADT content is
+  committed).
 - No machine identifiers are committed. SMBIOS serial numbers, the board
   serial and the model are read from the ADT at run time
-  (`PcdSmbiosLiftAdtIdentity`, off for every other platform).
+  (`PcdSmbiosLiftAdtIdentity`).
 - No Windows WDK/SDK or other Microsoft files beyond the Mu submodules.
 - Upstream code is used unmodified from the pinned submodules. Changes to it
   live in `Silicon/Apple/AppleSiliconPkg/Override`, which the build proves
@@ -29,19 +25,9 @@ on.
 
 | Path | Origin | Licence |
 |---|---|---|
-| `Platform/MacMini2026Pkg`, `Silicon/Apple/T8152FamilyPkg` | Acelogic's `j873` (T8152 platform), extended for J804 M1 | BSD-2-Clause-Patent |
-| `Platform/MacBookPro2026Pkg` (DSC, FDF, apriori list, `.dec`) | derived from MacMini2026Pkg | BSD-2-Clause-Patent |
-| `Platform/MacBookPro2026Pkg/PlatformBuild.py` | the shared `Platform/PlatformBuildCommon.py` wrapper | BSD-2-Clause-Patent |
-| `Platform/MacBookPro2026Pkg/AcpiTables/*` | written for J804; structure follows MacMini2026Pkg's J873 tables; values from the J804 device tree and the aura carrier's interface (vGIC, PSCI, exception and device emulation) | BSD-2-Clause-Patent |
-| `Platform/MacBookPro2026Pkg/Applications/J804BootProbe` | derived from MacMini2026Pkg's J873BootProbe | BSD-2-Clause-Patent |
-| `Platform/MacBookPro2026Pkg/Drivers/*` (ACPI install, AHCI, GPU, input, xHCI handshakes) | written for J804 | BSD-2-Clause-Patent |
-| `Platform/MacBookPro2026Pkg/Library/J804Wd1ResetSystemLib` | API of TIANO `ArmPsciResetSystemLib`; the WD1 register sequence follows the public Linux `apple_wdt` driver (register facts) | BSD-2-Clause-Patent |
-| `J804BootHandoffIsSane` (`Silicon/Apple/AppleSiliconPkg/Include/J804M1.h`) | a port of the ReserveBootHandoff check in the T8142 `MemoryInitPeiLib` (Acelogic), attributed in the function comment | BSD-2-Clause-Patent |
-| `J804_WINDOWS` / `J804_M1` switches in AppleSiliconPkg (PrePi, AIC, UART, SMBIOS, boot RAM disk) | written for J804, next to the matching `J873_WINDOWS` switches | BSD-2-Clause-Patent |
-| `Tests/test_j804_*`, `Tests/j804/*`, `Tools/HostTests/J804*` | written for J804 | BSD-2-Clause-Patent; the appended RAM disk tests are MIT |
-| `Tools/build-j804-*.sh`, `Tools/build-j873-native.sh`, `Tools/check-j804-windows-inputs.py`, `Tools/wm6-*`, `Tools/j804-winpe-ramdisk.py` | written for J804 and J873 | MIT |
-
-The Aura Windows firmware pieces the J804 windows FD links
-(`AuraArmExceptionLib`, `AuraVarPolicyFoundationDxe`) come from the base
-branch unchanged. The fix to the EL0 stack alignment mask in the
-ArmExceptionLib override is ours.
+| `Platform/MacMini2026Pkg`, `Silicon/Apple/T8152FamilyPkg` | T8152 SoC platform and unified `MemoryInitPeiLib` / `CPUAcpiTables` | BSD-2-Clause-Patent |
+| `Platform/MacBookPro2026Pkg`, `Platform/J804BoardPkg` | Unified `shape-7` J804 platform and board-tier ACPI tables (`Tools/mu-build j804`) | BSD-2-Clause-Patent |
+| `Platform/MacBookPro2026Pkg/PlatformBuild.py` | Shared `Platform/PlatformBuildCommon.py` wrapper (`DEVICE = "j804"`) | BSD-2-Clause-Patent |
+| `Tests/test_j804_sysreg_forward_host.py`, `Tests/j804/*` | Host ASan/UBSan tests for universal `AuraExceptionForward.c` | BSD-2-Clause-Patent |
+| `Tests/test_wave5_j804_unification_e2e.py` | Host ASan/UBSan E2E verification for unified T8152/J804 UART, USB, MemoryInitPeiLib, and battery publisher | BSD-2-Clause-Patent |
+| `Tools/build-j873-native.sh` | Standalone J873 native build helper | MIT |

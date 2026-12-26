@@ -114,6 +114,7 @@ NtasiValidateGpuBackingPoolV1 (
       (Header->DataSize > NTASI_GPU_BACKING_POOL_V1_MAX_DATA_SIZE) ||
       ((Header->DataSize & (NTASI_GPU_BACKING_POOL_V1_HEADER_SIZE - 1ULL)) != 0) ||
       (Header->ReservationSize != NTASI_GPU_BACKING_POOL_V1_HEADER_SIZE + Header->DataSize) ||
+      (ExpectedBase > PhysicalMemoryTop) ||
       (Header->ReservationSize > PhysicalMemoryTop - ExpectedBase) ||
       (Header->DataBase != ExpectedBase + NTASI_GPU_BACKING_POOL_V1_HEADER_SIZE) ||
       (Header->GuestMemoryBase != GuestMemoryBase) ||

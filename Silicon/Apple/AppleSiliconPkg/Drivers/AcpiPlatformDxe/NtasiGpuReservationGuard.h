@@ -341,6 +341,60 @@ NtasiGpuHandoffGeometryIsOutOfWindowFor (
 }
 
 /**
+  Chip-aware AGX initdata handoff geometry validator.
+
+  Existing G14X producers are held strictly to the canonical top-of-DRAM
+  reservation geometry. Only G13 (T6000/T6001/T6002), whose top-of-DRAM band
+  is a TZ carveout, may additionally use the out-of-window guest-top geometry.
+**/
+static inline NTASI_GUARD_BOOL
+NtasiGpuHandoffGeometryIsValidForChip (
+  NTASI_GUARD_U64  ChipId,
+  NTASI_GUARD_U64  SystemMemoryTop,
+  NTASI_GUARD_U64  DramWindowTop,
+  NTASI_GUARD_U64  HwDataABase,
+  NTASI_GUARD_U64  HwDataASize,
+  NTASI_GUARD_U64  HwDataBBase,
+  NTASI_GUARD_U64  HwDataBSize,
+  NTASI_GUARD_U64  GlobalsBase,
+  NTASI_GUARD_U64  GlobalsSize
+  )
+{
+  NTASI_GUARD_U64  ExpectedGlobalsSize;
+
+  ExpectedGlobalsSize = NtasiGpuGlobalsSizeForChip (ChipId);
+  if (NtasiGpuHandoffGeometryIsCanonicalFor (
+        DramWindowTop,
+        HwDataABase,
+        HwDataASize,
+        HwDataBBase,
+        HwDataBSize,
+        GlobalsBase,
+        GlobalsSize,
+        ExpectedGlobalsSize
+        ) == NTASI_GUARD_TRUE)
+  {
+    return NTASI_GUARD_TRUE;
+  }
+
+  if (NtasiGpuChipIsG13 (ChipId) == NTASI_GUARD_TRUE) {
+    return NtasiGpuHandoffGeometryIsOutOfWindowFor (
+             SystemMemoryTop,
+             DramWindowTop,
+             HwDataABase,
+             HwDataASize,
+             HwDataBBase,
+             HwDataBSize,
+             GlobalsBase,
+             GlobalsSize,
+             ExpectedGlobalsSize
+             );
+  }
+
+  return NTASI_GUARD_FALSE;
+}
+
+/**
   The G14X form.  Kept for the existing host tests and callers.
 **/
 static inline NTASI_GUARD_BOOL

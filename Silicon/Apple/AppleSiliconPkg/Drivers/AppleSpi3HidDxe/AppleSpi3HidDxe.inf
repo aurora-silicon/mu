@@ -1,0 +1,62 @@
+## @file
+#  AppleSpi3HidDxe - Native UEFI ConIn keyboard/pointer driver for the J313
+#  (MacBook Air M1/T8103) internal SPI3 keyboard and trackpad.
+#
+#  Copyright (c) 2026 Aurora Silicon
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x0001000c
+  BASE_NAME                      = AppleSpi3HidDxe
+  FILE_GUID                      = cd269659-9965-449e-93cc-0932099cf96d
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = AppleSpi3HidDxeInitialize
+
+[Sources]
+  ../AppleMtpHidDxe/AppleMtpConInCore.c
+  ../AppleMtpHidDxe/AppleMtpConInCore.h
+  AppleSpi3Controller.c
+  AppleSpi3Controller.h
+  AppleSpi3Gpio.c
+  AppleSpi3Gpio.h
+  AppleSpi3HidDxe.c
+  AppleSpi3Protocol.c
+  AppleSpi3Protocol.h
+  AppleSpi3Transport.c
+  AppleSpi3Transport.h
+  AppleSpi3Types.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  ArmPkg/ArmPkg.dec
+  AppleSiliconPkg/AppleSiliconPkg.dec
+
+[LibraryClasses]
+  AppleDTLib
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  IoLib
+  MemoryAllocationLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Guids]
+  gAppleSpi3HidDevicePathGuid
+  gEfiConsoleInDeviceGuid
+  gEfiEventExitBootServicesGuid
+
+[Protocols]
+  gEfiDevicePathProtocolGuid            ## PRODUCES
+  gEfiSimplePointerProtocolGuid         ## PRODUCES
+  gEfiSimpleTextInProtocolGuid          ## PRODUCES
+  gEfiSimpleTextInputExProtocolGuid     ## PRODUCES
+
+[Depex]
+  TRUE

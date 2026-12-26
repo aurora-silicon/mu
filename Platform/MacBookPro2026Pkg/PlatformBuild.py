@@ -1,12 +1,5 @@
 # @file
-# stuart settings for the MacBookPro2026 platform (J804 (MacBook Pro 14-inch, M6) Windows and M1 profiles).
-#
-# Everything except the platform name lives in Platform/PlatformBuildCommon.py,
-# so this package gets the same override generation (PlatformPreBuild), the
-# override proof and the clean-submodule check (PlatformPostBuild) as every
-# other platform. The profile is chosen with BLD_*_ defines on the stuart
-# command line (see Tools/build-j804-*.sh), not with a Features.py device, so
-# DEVICE stays None.
+# stuart settings for the MacBookPro2026 platform.
 #
 # Copyright (c) Microsoft Corporation.
 # Copyright (c) 2026 Aurora Silicon
@@ -26,7 +19,7 @@ from edk2toolext.invocables.edk2_setup import SetupSettingsManager
 from edk2toolext.invocables.edk2_update import UpdateSettingsManager
 
 PLATFORM = "MacBookPro2026"
-DEVICE = None
+DEVICE = "j804"
 
 
 class SettingsManager(ApplePlatformSettings, UpdateSettingsManager, SetupSettingsManager,

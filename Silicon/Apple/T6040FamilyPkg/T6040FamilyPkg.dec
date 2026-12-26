@@ -1,0 +1,20 @@
+# T6040 / T6041 (Apple M4 Pro / M4 Max) EDK2 Package Description File
+# Copyright (c) 2026 Aurora Silicon
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+
+[Defines]
+  DEC_SPECIFICATION              = 0x00010005
+  PACKAGE_NAME                   = T6040FamilyPkg
+  PACKAGE_GUID                   = 432C8772-A74A-4B66-A87F-603A51B17B57
+  PACKAGE_VERSION                = 1.0
+
+[Includes.common]
+  Include
+
+[Guids.common]
+  gT6040FamilyPkgTokenSpaceGuid = { 0xf1f6e401, 0xfb49, 0x4330, { 0x8f, 0x71, 0xf5, 0x40, 0x16, 0x10, 0x45, 0x38 } }
+
+[PcdsPatchableInModule.common]
+  # Die-sized maximum: 16 cores (4E + 6P + 6P) in 3 clusters (trimmed at boot from live ADT).
+  gT6040FamilyPkgTokenSpaceGuid.PcdCoreCount|16|UINT32|0x00004406
+  gT6040FamilyPkgTokenSpaceGuid.PcdClusterCount|3|UINT32|0x00004407

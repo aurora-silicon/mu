@@ -46,6 +46,7 @@
 [FixedPcd]
   gArmTokenSpaceGuid.PcdFdSize
 
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier
   gAppleSiliconPkgTokenSpaceGuid.PcdSystemMemoryUefiRegionSize
   gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer
 
