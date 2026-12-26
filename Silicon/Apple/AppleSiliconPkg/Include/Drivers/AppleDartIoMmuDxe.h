@@ -81,6 +81,7 @@ typedef struct AppleDartMapping {
 
 #define DART_PARAMS2		0x0004
 #define  DART_PARAMS2_BYPASS_SUPPORT	BIT(0)
+#define  DART_PARAMS2_CTC_FLUSH		BIT(4)
 
 #define DART_T8020_TLB_CMD		0x0020
 #define  DART_T8020_TLB_CMD_FLUSH		BIT(20)
@@ -110,6 +111,7 @@ typedef struct AppleDartMapping {
 #define  DART_T8110_PARAMS4_NSID_MASK		(0x1ff << 0)
 #define DART_T8110_TLB_CMD		0x0080
 #define  DART_T8110_TLB_CMD_BUSY		BIT(31)
+#define  DART_T8110_TLB_CMD_V2_FLUSH		BIT(15)
 //
 // The OP field selects the operation; it is NOT a bitmask.  FLUSH_ALL is the
 // value zero, so a "flush all" is a bare write of 0 to DART_T8110_TLB_CMD.
@@ -128,6 +130,8 @@ typedef struct AppleDartMapping {
 #define DART_T8110_ERROR_ADDR_HI	0x0174
 #define DART_T8110_PROTECT		0x0200
 #define  DART_T8110_PROTECT_TTBR_TCR		BIT(0)
+#define DART_T8110_CTC_FLUSH		0x0600
+#define  DART_T8110_CTC_FLUSH_BUSY		BIT(0)
 #define DART_T8110_SID_ENABLE_BASE	0x0c00
 #define DART_T8110_TCR_BASE		0x1000
 #define  DART_T8110_TCR_REMAP_MASK		(0xf << 8)

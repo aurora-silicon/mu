@@ -15,6 +15,7 @@
 
 [Sources]
   ANE.asl
+  AUDIO.asl
   DBG2.aslc
   DSDT.asl
   ISP.asl

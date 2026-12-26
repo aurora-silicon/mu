@@ -1313,7 +1313,8 @@ AppleJ804MediaTableAdmitted (
       // windows and Aura does not implement J8MEDCAP bit 1; withhold safely.
       DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura J804 media: withholding legacy J804ISP0\n"));
       return FALSE;
-    } else if (CompareMem (&Table->OemTableId, "J804AUD0", 8) == 0) {
+    } else if (CompareMem (&Table->OemTableId, "J804AUD0", 8) == 0 ||
+               CompareMem (&Table->OemTableId, "J714AUD0", 8) == 0) {
       RequiredCap = J804_MEDIA_CAP_AUDIO;
     } else if (CompareMem (&Table->OemTableId, "J714SDXC", 8) == 0) {
       RequiredCap = J804_MEDIA_CAP_SDXC;
