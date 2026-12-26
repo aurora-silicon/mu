@@ -19,6 +19,7 @@
 #define NTASI_WIRELESS_HANDOFF_V2_MSI_L2_OFFSET     0x4000ULL
 #define NTASI_WIRELESS_HANDOFF_V2_DESCRIPTOR_OFFSET 0xc000ULL
 #define NTASI_WIRELESS_HANDOFF_V2_DART_BASE         0x594000000ULL
+#define NTASI_WIRELESS_HANDOFF_V2_DART_BASE_T6000   0x581008000ULL
 #define NTASI_WIRELESS_HANDOFF_V2_SID               1
 #define NTASI_WIRELESS_HANDOFF_V2_PAGE_SHIFT        14
 
@@ -137,8 +138,9 @@ NtasiWirelessCrc32 (
 
 /**
   TRUE only if a complete, self-consistent ABI v2 handoff is installed at
-  Base/Size: every fixed field exactly as m1n1 writes it, the descriptor's
-  own CRC32 correct, and both page tables' CRC32s correct.
+  Base/Size for the caller-specified DART register aperture ExpectedDartBase:
+  every fixed field matches, the descriptor's own CRC32 is correct, and both
+  page tables' CRC32s are correct.
 
   Fail-closed by construction -- there is no partial acceptance and no
   "looks close enough" path.
@@ -146,17 +148,19 @@ NtasiWirelessCrc32 (
 STATIC
 inline
 BOOLEAN
-NtasiValidateWirelessHandoffV2 (
+NtasiValidateWirelessHandoffV2ForDart (
   IN UINT64  Base,
   IN UINT32  Size,
-  IN UINT64  GuestMemoryTop
+  IN UINT64  GuestMemoryTop,
+  IN UINT64  ExpectedDartBase
   )
 {
   CONST NTASI_WIRELESS_HANDOFF_DESCRIPTOR_V2  *Descriptor;
   NTASI_WIRELESS_HANDOFF_DESCRIPTOR_V2        Copy;
   UINT32                                      DescriptorCrc;
 
-  if ((Size != NTASI_WIRELESS_HANDOFF_V2_RESERVATION_SIZE) ||
+  if ((ExpectedDartBase == 0) ||
+      (Size != NTASI_WIRELESS_HANDOFF_V2_RESERVATION_SIZE) ||
       ((Base & (NTASI_WIRELESS_HANDOFF_V2_PAGE_SIZE - 1)) != 0) ||
       (Base > MAX_UINT64 - Size))
   {
@@ -175,7 +179,7 @@ NtasiValidateWirelessHandoffV2 (
       (Descriptor->ReservationSize != Size) ||
       (Descriptor->GuestMemoryTop != GuestMemoryTop) ||
       (Descriptor->PhysicalMemoryTop < Base + Size) ||
-      (Descriptor->DartBase != NTASI_WIRELESS_HANDOFF_V2_DART_BASE) ||
+      (Descriptor->DartBase != ExpectedDartBase) ||
       (Descriptor->L1Physical != Base + NTASI_WIRELESS_HANDOFF_V2_L1_OFFSET) ||
       (Descriptor->MsiL2Physical != Base + NTASI_WIRELESS_HANDOFF_V2_MSI_L2_OFFSET) ||
       (Descriptor->DescriptorPhysical != Base + NTASI_WIRELESS_HANDOFF_V2_DESCRIPTOR_OFFSET))
@@ -196,6 +200,28 @@ NtasiValidateWirelessHandoffV2 (
                       (CONST VOID *)(UINTN)(Base + NTASI_WIRELESS_HANDOFF_V2_MSI_L2_OFFSET),
                       NTASI_WIRELESS_HANDOFF_V2_PAGE_SIZE
                       ) == Descriptor->MsiL2Crc32));
+}
+
+/**
+  Validate ABI v2 handoff against the default 0x594000000 DART aperture
+  (T602X / T603X). Callers on SoCs with a different DART register base must
+  call NtasiValidateWirelessHandoffV2ForDart() with their SoC's aperture.
+**/
+STATIC
+inline
+BOOLEAN
+NtasiValidateWirelessHandoffV2 (
+  IN UINT64  Base,
+  IN UINT32  Size,
+  IN UINT64  GuestMemoryTop
+  )
+{
+  return NtasiValidateWirelessHandoffV2ForDart (
+           Base,
+           Size,
+           GuestMemoryTop,
+           NTASI_WIRELESS_HANDOFF_V2_DART_BASE
+           );
 }
 
 #endif

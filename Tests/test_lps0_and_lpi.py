@@ -42,6 +42,7 @@ LPS0_C = DXE / "AuraLps0Publisher.c"
 LPS0_H = DXE / "AuraLps0Publisher.h"
 
 SOC_CPUS_ASLS = [
+    ROOT / "Silicon/Apple/T600XFamilyPkg/AcpiTables/Cpus.asl",
     ROOT / "Silicon/Apple/T6002FamilyPkg/AcpiTables/Cpus.asl",
     ROOT / "Silicon/Apple/T6030FamilyPkg/AcpiTables/Cpus.asl",
     ROOT / "Silicon/Apple/T6031FamilyPkg/AcpiTables/Cpus.asl",
@@ -55,6 +56,8 @@ SOC_CPUS_ASLS = [
 
 CPUS_PAIRED_DSDTS = [
     ROOT / "Platform/GenericBoardPkg/AcpiTables/DSDT.asl",
+    ROOT / "Platform/MacBookPro16Late2021Pkg/AcpiTables/DSDT.asl",
+    ROOT / "Platform/MacStudio2022Pkg/AcpiTables/DSDT.asl",
     ROOT / "Platform/J514sBoardPkg/AcpiTables/DSDT.asl",
     ROOT / "Platform/J516cBoardPkg/AcpiTables/DSDT.asl",
     ROOT / "Platform/J613BoardPkg/AcpiTables/DSDT.asl",
@@ -72,7 +75,6 @@ BOARD_CPU_DSDTS = [
     ROOT / "Platform/J414sBoardPkg/AcpiTables/DSDT.asl",
     ROOT / "Platform/MacBookProLate2020Pkg/AcpiTables/DSDT.asl",
     ROOT / "Platform/MacMini2020Pkg/AcpiTables/DSDT.asl",
-    ROOT / "Platform/MacStudio2022Pkg/AcpiTables/DSDT.asl",
     ROOT / "Platform/MacBookProLate2025Pkg/AcpiTables/DSDT.asl",
 ]
 
@@ -645,13 +647,19 @@ class TestLps0AndLpi(unittest.TestCase):
                         self.assertIn("Name (CMAS, 0x0FFF)", dsl)
                     if cpus_asl.parent.parent.name == "T6031FamilyPkg":
                         self.assertIn("Name (CMAS, 0xFFFF)", dsl)
-        # Ensure no DSDT paired with Cpus.asl defines \_SB.PLPI (AE_ALREADY_EXISTS).
+        # Ensure no DSDT paired with Cpus.asl defines \_SB.PLPI or \_SB.DIE0 (AE_ALREADY_EXISTS).
         for dsdt in CPUS_PAIRED_DSDTS:
             with self.subTest(paired_dsdt=str(dsdt.relative_to(ROOT))):
+                text = dsdt.read_text(encoding="utf-8")
                 self.assertNotRegex(
-                    dsdt.read_text(encoding="utf-8"),
+                    text,
                     r"\bName\s*\(\s*PLPI\b",
                     f"{dsdt} must not collide with Cpus.asl on \\_SB.PLPI",
+                )
+                self.assertNotRegex(
+                    text,
+                    r"\bDevice\s*\(\s*DIE0\s*\)",
+                    f"{dsdt} must not collide with Cpus.asl on \\_SB.DIE0",
                 )
 
     def test_board_dsdts_unified_lpi(self) -> None:

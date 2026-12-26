@@ -38,7 +38,12 @@ STATIC CONST EFI_GUID  mNtasiWirelessDartReservationHobGuid =
 #endif
 
 #if NTASI_ENABLE_WIRELESS_DART_HANDOFF
-#define NTASI_WIRELESS_DART_APERTURE_BASE  0x594000000ULL
+#define NTASI_WIRELESS_DART_APERTURE_BASE \
+  (((FixedPcdGet32 (PcdAppleSocIdentifier) == 0x6000U) || \
+    (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x6001U) || \
+    (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x6002U)) \
+     ? NTASI_WIRELESS_HANDOFF_V2_DART_BASE_T6000 \
+     : NTASI_WIRELESS_HANDOFF_V2_DART_BASE)
 #define NTASI_WIRELESS_DART_APERTURE_SIZE  0x4000ULL
 
 /**
@@ -159,11 +164,37 @@ NtasiInstallWirelessDartTable (
       return EFI_NOT_FOUND;
     }
 
+    //
+    // Resolve the wireless PCIe DART register aperture BEFORE re-authenticating
+    // the descriptor so validation checks Descriptor->DartBase against the exact
+    // aperture DXE is about to publish in DRTB/DRTH.
+    //
+    DartApertureBase = NTASI_WIRELESS_DART_APERTURE_BASE;
+    DartApertureSize = NTASI_WIRELESS_DART_APERTURE_SIZE;
+    {
+      dt_node_t  *DartNode;
+      UINT64     AdtBase;
+      UINT64     AdtSize;
+
+      DartNode = dt_get ("/arm-io/dart-apcie0");
+      if (DartNode != NULL) {
+        AdtBase = 0;
+        AdtSize = 0;
+        if ((dt_node_reg (DartNode, 0, &AdtBase, &AdtSize) == 0) &&
+            (AdtBase != 0) && (AdtSize != 0))
+        {
+          DartApertureBase = AdtBase;
+          DartApertureSize = AdtSize;
+        }
+      }
+    }
+
     DEBUG ((DEBUG_INFO, "WirelessDART ACPI: stage \"reauthenticate-descriptor\"\n"));
-    if (!NtasiValidateWirelessHandoffV2 (
+    if (!NtasiValidateWirelessHandoffV2ForDart (
            Reservation->ReservationBase,
            (UINT32)Reservation->ReservationSize,
-           Reservation->GuestMemoryTop
+           Reservation->GuestMemoryTop,
+           DartApertureBase
            ))
     {
       DEBUG ((
@@ -294,33 +325,6 @@ NtasiInstallWirelessDartTable (
   // This is belt-and-braces on purpose: if the ACPI build turns out to be
   // 64-bit clean, DRTH/RSVH are simply redundant cross-checks.
   //
-  //
-  // Resolve the wireless PCIe DART register aperture from the live ADT
-  // (/arm-io/dart-apcie0 reg[0]) so M3/M4/M5 SoCs publish their true DART PA
-  // (e.g. T8132 0x490000000/+0x20000, T6040/T6041 0x410000000/+0x20000,
-  // T6031 0x594000000/+0x4000). Fall back to the legacy constant only when the
-  // ADT node is absent or unreadable.
-  //
-  DartApertureBase = NTASI_WIRELESS_DART_APERTURE_BASE;
-  DartApertureSize = NTASI_WIRELESS_DART_APERTURE_SIZE;
-  {
-    dt_node_t  *DartNode;
-    UINT64     AdtBase;
-    UINT64     AdtSize;
-
-    DartNode = dt_get ("/arm-io/dart-apcie0");
-    if (DartNode != NULL) {
-      AdtBase = 0;
-      AdtSize = 0;
-      if ((dt_node_reg (DartNode, 0, &AdtBase, &AdtSize) == 0) &&
-          (AdtBase != 0) && (AdtSize != 0))
-      {
-        DartApertureBase = AdtBase;
-        DartApertureSize = AdtSize;
-      }
-    }
-  }
-
   Status = AmlCodeGenMethodRetInteger ("DRTB", DartApertureBase, 0, FALSE, 0, DeviceNode, NULL);
   if (EFI_ERROR (Status)) {
     goto Exit;

@@ -98,9 +98,9 @@ alloc_reservation (void)
   return p;
 }
 
-/* Build a fully valid ABI v2 handoff at Base and return its descriptor. */
+/* Build a fully valid ABI v2 handoff at Base for DartBase and return its descriptor. */
 static NTASI_WIRELESS_HANDOFF_DESCRIPTOR_V2 *
-build_valid (UINT64 Base)
+build_valid_for_dart (UINT64 Base, UINT64 DartBase)
 {
   NTASI_WIRELESS_HANDOFF_DESCRIPTOR_V2  *d;
   UINT8                                 *l1;
@@ -131,7 +131,7 @@ build_valid (UINT64 Base)
   d->ReservationSize    = NTASI_WIRELESS_HANDOFF_V2_RESERVATION_SIZE;
   d->GuestMemoryTop     = GUEST_MEMORY_TOP;
   d->PhysicalMemoryTop  = PHYSICAL_TOP_FOR (Base);
-  d->DartBase           = NTASI_WIRELESS_HANDOFF_V2_DART_BASE;
+  d->DartBase           = DartBase;
   d->L1Physical         = Base + NTASI_WIRELESS_HANDOFF_V2_L1_OFFSET;
   d->MsiL2Physical      = Base + NTASI_WIRELESS_HANDOFF_V2_MSI_L2_OFFSET;
   d->DescriptorPhysical = Base + NTASI_WIRELESS_HANDOFF_V2_DESCRIPTOR_OFFSET;
@@ -142,6 +142,12 @@ build_valid (UINT64 Base)
   copy.DescriptorCrc32 = 0;
   d->DescriptorCrc32   = NtasiWirelessCrc32 (&copy, sizeof (copy));
   return d;
+}
+
+static NTASI_WIRELESS_HANDOFF_DESCRIPTOR_V2 *
+build_valid (UINT64 Base)
+{
+  return build_valid_for_dart (Base, NTASI_WIRELESS_HANDOFF_V2_DART_BASE);
 }
 
 static void
@@ -289,6 +295,47 @@ test_CallerSuppliedBoundsAreChecked (void)
       base,
       (UINT32)NTASI_WIRELESS_HANDOFF_V2_RESERVATION_SIZE,
       GUEST_MEMORY_TOP + 0x4000ULL
+      ) == FALSE
+    );
+
+  /* Cross-SoC DART aperture checks: callers must match their own SoC aperture. */
+  CHECK (
+    "T6000 caller rejects a valid T6020 DART aperture descriptor",
+    NtasiValidateWirelessHandoffV2ForDart (
+      base,
+      (UINT32)NTASI_WIRELESS_HANDOFF_V2_RESERVATION_SIZE,
+      GUEST_MEMORY_TOP,
+      NTASI_WIRELESS_HANDOFF_V2_DART_BASE_T6000
+      ) == FALSE
+    );
+
+  (void)build_valid_for_dart (base, NTASI_WIRELESS_HANDOFF_V2_DART_BASE_T6000);
+  CHECK (
+    "T6000 caller accepts a valid T6000 DART aperture descriptor",
+    NtasiValidateWirelessHandoffV2ForDart (
+      base,
+      (UINT32)NTASI_WIRELESS_HANDOFF_V2_RESERVATION_SIZE,
+      GUEST_MEMORY_TOP,
+      NTASI_WIRELESS_HANDOFF_V2_DART_BASE_T6000
+      ) == TRUE
+    );
+  CHECK (
+    "default T6020 caller rejects a valid T6000 DART aperture descriptor",
+    NtasiValidateWirelessHandoffV2 (
+      base,
+      (UINT32)NTASI_WIRELESS_HANDOFF_V2_RESERVATION_SIZE,
+      GUEST_MEMORY_TOP
+      ) == FALSE
+    );
+
+  (void)build_valid_for_dart (base, 0);
+  CHECK (
+    "zero expected DART aperture is rejected fail-closed",
+    NtasiValidateWirelessHandoffV2ForDart (
+      base,
+      (UINT32)NTASI_WIRELESS_HANDOFF_V2_RESERVATION_SIZE,
+      GUEST_MEMORY_TOP,
+      0
       ) == FALSE
     );
 
