@@ -651,16 +651,16 @@ STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
 #undef AURA_USB_T6030_BOARD
   {
     /* J804 (Mac18,1 / T8152 / M6 MacBook Pro 14-inch).
-     * Ports present on J804: 0 (proxy), 1 (left-front), 3 (right-side); port 2 is absent.
-     * Opt-in via /chosen/aura,windows-usb-j804-v1 so legacy carrier D4 boots remain unaffected. */
+     * Ports present on J804: 0 (proxy), 1 (left-front), 3 (right-side); port 2 is absent. */
     .ChipId               = 0x8152U,
     .BoardId              = 0x22U,
     .BoardName            = "J804",
-    .PolicyChosenProp     = "aura,windows-usb-j804-v1",
+    .PolicyChosenProp     = NULL,
     .MaxPorts             = 4U,
     .MaxSections          = 128U,
     .TypecOemTableId      = "J804TYPC",
-    .TypecHid             = "AURA8158",
+    .TypecHid             = "AURAUSBC",
+    .TypecCid             = "AURA6038",
     .Usb4OemTableId       = "J804USB4",
     .Usb4Hid              = "AURA8159",
     .AtcPortBase          = 0x0000000400000000ULL,
@@ -2248,8 +2248,9 @@ BuildDynamicUsbBoardFromAdt (
     }
 
     /* Locate axi2af aperture: last reg[] entry on atc-phy{p} whose base sits
-     * below CoreBase and is 1 MiB aligned (covers both 0x1000000 and 0x8000 sizes). */
-    for (RegIdx = 63; RegIdx >= 4; RegIdx--) {
+     * below CoreBase and is 1 MiB aligned (covers both 0x1000000 and 0x8000 sizes,
+     * including T8152 atc-phy where axi2af sits at reg[3]). */
+    for (RegIdx = 63; RegIdx >= 3; RegIdx--) {
       UINT64  Rb = 0, Rs = 0;
       if ((dt_node_reg (PhyNode, (UINT32)RegIdx, &Rb, &Rs) == 0) &&
           (Rb < CoreBase) && ((Rb & 0xFFFFFULL) == 0ULL))

@@ -2869,13 +2869,9 @@ AuroraCsmEntryPoint (
           if (Len == 0ULL) {
             continue;
           }
-          // Never guard the active HvXfer doorbell or M6 Carrier Input Mailbox windows
+          // Never guard the active HvXfer doorbell window
           if (H->Iso.XferBase != 0ULL &&
               H->Iso.XferBase >= Base && H->Iso.XferBase < Base + Len) {
-            continue;
-          }
-          if (H->Mtp.UseCarrierMailbox && H->Mtp.MailboxBase != 0ULL &&
-              H->Mtp.MailboxBase >= Base && H->Mtp.MailboxBase < Base + Len) {
             continue;
           }
           // Guard unused high SoC/GPU/PCIe/ECAM MMIO windows (>= 0x4C0000000) and
@@ -2925,15 +2921,14 @@ AuroraCsmEntryPoint (
           if (GLen < 0x10000000ULL) {
             continue;
           }
-          // Never guard active HvXfer, MTP DockChannel, M6 Carrier Mailbox, or active SNP PCIe
+          // Never guard active HvXfer, MTP DockChannel, or active SNP PCIe
           if (H->Iso.XferBase != 0ULL && H->Iso.XferBase >= GBase && H->Iso.XferBase < REnd) {
             continue;
           }
           if (H->MtpReady) {
             if ((H->Mtp.IrqBase >= GBase && H->Mtp.IrqBase < REnd) ||
                 (H->Mtp.CfgBase >= GBase && H->Mtp.CfgBase < REnd) ||
-                (H->Mtp.DataBase >= GBase && H->Mtp.DataBase < REnd) ||
-                (H->Mtp.UseCarrierMailbox && H->Mtp.MailboxBase >= GBase && H->Mtp.MailboxBase < REnd)) {
+                (H->Mtp.DataBase >= GBase && H->Mtp.DataBase < REnd)) {
               continue;
             }
           }

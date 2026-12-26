@@ -1,12 +1,6 @@
-#Memory initialization PEI Library INF description file
-#borrowed from ArmPlatformPkg, original copyright notice below.
-
-#/** @file
-#
-#  Copyright (c) 2011-2014, ARM Ltd. All rights reserved.<BR>
-#  SPDX-License-Identifier: BSD-2-Clause-Patent
-#
-#**/
+# Copyright (c) 2011-2014, ARM Ltd. All rights reserved.<BR>
+# Copyright (c) 2026 Aurora Silicon
+# SPDX-License-Identifier: BSD-2-Clause-Patent
 
 [Defines]
   INF_VERSION                    = 0x00010005
@@ -18,7 +12,6 @@
 
 [Sources]
   MemoryInitPeiLib.c
-
 
 [Packages]
   MdePkg/MdePkg.dec
@@ -35,9 +28,6 @@
   ArmMmuLib
   AppleDTLib
   PrintLib
-  BaseLib
-  BaseMemoryLib
-  PanelCheckpointLib
 
 [Guids]
   gEfiMemoryTypeInformationGuid
@@ -50,9 +40,7 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase
   gArmTokenSpaceGuid.PcdFdSize
-
   gAppleSiliconPkgTokenSpaceGuid.PcdSystemMemoryUefiRegionSize
-
   gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiACPIReclaimMemory
   gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiACPIMemoryNVS
   gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiReservedMemoryType
@@ -70,5 +58,6 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferAddress
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferSize
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount
+
 [Depex]
   TRUE

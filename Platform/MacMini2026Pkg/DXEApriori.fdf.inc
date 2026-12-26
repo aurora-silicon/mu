@@ -2,10 +2,6 @@
 APRIORI DXE {
   INF AppleSiliconPkg/Override/Generated/MdeModulePkg/Core/Dxe/DxeMain.inf
   INF MdeModulePkg/Universal/PCD/Dxe/Pcd.inf
-!if $(J804_M1) == TRUE
-  # First driver after the PCD service, which its DxePcdLib may look up.
-  INF T8152FamilyPkg/Drivers/J804CheckpointDxe/J804CheckpointDxe.inf
-!endif
   INF AppleSiliconPkg/Override/ArmPkg/Drivers/CpuDxe/CpuDxe.inf
   INF AppleSiliconPkg/Drivers/AppleAicDxe/AppleAicDxe.inf
   INF EmbeddedPkg/MetronomeDxe/MetronomeDxe.inf

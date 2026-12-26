@@ -106,53 +106,6 @@ typedef struct {
 } AURORA_KBL_CONTEXT;
 #endif
 
-// J804 (M6 / T8152) Carrier I0 Input Mailbox ("M6IN") constants
-// Contract matches Platform/MacBookPro2026Pkg/Include/J804Windows.h and
-// aura carrier input_model.h (trapped 16 KiB page, aligned 32/64-bit MMIO).
-#define AURORA_M6IN_BASE            0xF50000000ULL
-#define AURORA_M6IN_SIZE            0x4000u
-#define AURORA_M6IN_GSIV            991u
-#define AURORA_M6IN_ADT_PROP        "aura,windows-input-v1"
-#define AURORA_M6IN_ADT_PROP_SIZE   24u
-#define AURORA_M6IN_ID_VALUE        0x4E49364Du  // "M6IN"
-#define AURORA_M6IN_VERSION_MAJOR   1u
-
-#define AURORA_M6IN_REG_ID          0x000u
-#define AURORA_M6IN_REG_VERSION     0x004u
-#define AURORA_M6IN_REG_FEATURES    0x008u
-#define AURORA_M6IN_REG_CTRL        0x00Cu
-#define AURORA_M6IN_REG_STATUS      0x010u
-#define AURORA_M6IN_REG_IRQ_STATUS  0x014u
-#define AURORA_M6IN_REG_SEQ         0x018u
-#define AURORA_M6IN_REG_DROPPED     0x01Cu
-#define AURORA_M6IN_REG_POP         0x020u
-#define AURORA_M6IN_REG_REPORT_LEN  0x024u
-#define AURORA_M6IN_REG_REPORT      0x100u
-
-#define AURORA_M6IN_CTRL_ENABLE     (1u << 0)
-#define AURORA_M6IN_CTRL_IRQ_EN     (1u << 1)
-#define AURORA_M6IN_CTRL_RESET      (1u << 31)
-#define AURORA_M6IN_STATUS_PENDING  (1u << 0)
-
-#define AURORA_M6IN_FEAT_REPORTS    0x0000000Fu
-#define AURORA_M6IN_FEAT_PTP        (1u << 4)
-#define AURORA_M6IN_FEAT_HAPTICS    (1u << 5)
-#define AURORA_M6IN_FEAT_OPTIONAL   (AURORA_M6IN_FEAT_PTP | AURORA_M6IN_FEAT_HAPTICS)
-#define AURORA_M6IN_FEAT_SRC_HOST   (1u << 16)
-#define AURORA_M6IN_FEAT_SRC_KBD    (1u << 17)
-#define AURORA_M6IN_FEAT_SRC_TP     (1u << 18)
-#define AURORA_M6IN_FEAT_SOURCES    0x00FF0000u
-
-#define AURORA_M6IN_RID_KEYBOARD    1u
-#define AURORA_M6IN_RID_ABSOLUTE    2u
-#define AURORA_M6IN_RID_RELATIVE    3u
-#define AURORA_M6IN_RID_CONSUMER    4u
-#define AURORA_M6IN_LEN_KEYBOARD    22u
-#define AURORA_M6IN_LEN_POINTER     8u
-#define AURORA_M6IN_LEN_CONSUMER    3u
-#define AURORA_M6IN_KBD_BITMAP_LEN  20u
-#define AURORA_M6IN_ABS_MAX         32767u
-
 typedef struct {
   UINT8   Channel;
   UINT8   Sequence;
@@ -260,12 +213,6 @@ typedef struct {
   // Verbatim DockChannel 0xF0 INIT packets captured for OS driver handoff
   UINT32                    CapturedInitLen;
   UINT8                     CapturedInit[AURORA_MTP_HANDOFF_MAX_INIT];
-
-  // J804 (M6 / T8152) Carrier I0 Input Mailbox ("M6IN") state
-  BOOLEAN                   UseCarrierMailbox;
-  UINT64                    MailboxBase;
-  UINT32                    MailboxFeatures;
-  UINT8                     PrevM6InBitmap[AURORA_M6IN_KBD_BITMAP_LEN];
 } AURORA_MTP_CONTEXT;
 
 // ---------------------------------------------------------------------------
@@ -370,35 +317,6 @@ AuroraMtpBuildPrebootHandoff (
 BOOLEAN
 AuroraMtpValidatePrebootHandoff (
   const AURORA_MTP_PREBOOT_HANDOFF  *Handoff
-  );
-
-// J804 (M6 / T8152) Carrier I0 Input Mailbox ("M6IN") portable decoders
-VOID
-AuroraM6InDecodeKeyboardReport (
-  AURORA_MTP_KB_STATE      *Kb,
-  UINT8                    PrevBitmap[AURORA_M6IN_KBD_BITMAP_LEN],
-  const UINT8              *Report,
-  UINTN                    ReportLen,
-  UINT32                   NowMs,
-  AURORA_MTP_INPUT_EVENTS  *Events
-  );
-
-BOOLEAN
-AuroraM6InDecodeAbsPointerReport (
-  const UINT8  *Report,
-  UINTN        ReportLen,
-  INT32        CanvasW,
-  INT32        CanvasH,
-  INT32        *OutX,
-  INT32        *OutY,
-  BOOLEAN      *OutLeftDown
-  );
-
-BOOLEAN
-AuroraM6InDecodeRelPointerReport (
-  const UINT8              *Report,
-  UINTN                    ReportLen,
-  AURORA_MTP_INPUT_EVENTS  *Events
   );
 
 // ---------------------------------------------------------------------------

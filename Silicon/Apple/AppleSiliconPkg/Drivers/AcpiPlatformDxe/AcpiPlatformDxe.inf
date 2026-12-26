@@ -105,7 +105,6 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount                       ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ516cUnifiedDisplay        ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ313UnifiedDisplay         ## CONSUMES
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ804UnifiedDisplay         ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsbDisabledAcpiPolicy      ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleCpuFreqAcpiPolicy          ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpAcpiPolicy              ## CONSUMES

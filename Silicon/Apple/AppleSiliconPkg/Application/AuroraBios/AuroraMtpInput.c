@@ -17,7 +17,6 @@
 #include <Uefi.h>
 #include <PiDxe.h>
 #include <Guid/FileInfo.h>
-#include <AuroraCarrier.h>
 #include <IndustryStandard/AuraMtpHandoff.h>
 #include <Library/AppleDTLib.h>
 #include <Library/BaseLib.h>
@@ -907,130 +906,6 @@ AuroraMtpValidatePrebootHandoff (
   return (Handoff->Crc32 == MtpComputeHandoffCrc32 (Handoff));
 }
 
-// ---------------------------------------------------------------------------
-// J804 (M6 / T8152) Carrier I0 Input Mailbox ("M6IN") Portable HID Decoders
-// ---------------------------------------------------------------------------
-VOID
-AuroraM6InDecodeKeyboardReport (
-  AURORA_MTP_KB_STATE      *Kb,
-  UINT8                    PrevBitmap[AURORA_M6IN_KBD_BITMAP_LEN],
-  const UINT8              *Report,
-  UINTN                    ReportLen,
-  UINT32                   NowMs,
-  AURORA_MTP_INPUT_EVENTS  *Events
-  )
-{
-  UINT8    Modifiers;
-  BOOLEAN  ShiftHeld;
-  BOOLEAN  HeldStillPresent = FALSE;
-  UINT32   Usage;
-
-  if (Kb == NULL || PrevBitmap == NULL || Report == NULL || Events == NULL) {
-    return;
-  }
-  if (ReportLen < AURORA_M6IN_LEN_KEYBOARD || Report[0] != AURORA_M6IN_RID_KEYBOARD) {
-    return;
-  }
-
-  Modifiers = Report[1];
-  ShiftHeld = ((Modifiers & 0x22u) != 0u);
-
-  for (Usage = 0x04u; Usage < (AURORA_M6IN_KBD_BITMAP_LEN * 8u); Usage++) {
-    UINTN    ByteIdx = Usage >> 3;
-    UINT8    BitMask = (UINT8)(1u << (Usage & 7u));
-    BOOLEAN  IsDown  = ((Report[2u + ByteIdx] & BitMask) != 0u);
-    BOOLEAN  WasDown = ((PrevBitmap[ByteIdx] & BitMask) != 0u);
-
-    if (!IsDown) {
-      continue;
-    }
-    if ((UINT8)Usage == Kb->HeldKey) {
-      HeldStillPresent = TRUE;
-    }
-    if (!WasDown) {
-      AURORA_BIOS_KEY  Mapped = AuroraMtpHidUsageToKey ((UINT8)Usage, ShiftHeld);
-      PushEventKey (Events, Mapped);
-      if (IsUsageRepeatable ((UINT8)Usage)) {
-        Kb->HeldKey       = (UINT8)Usage;
-        Kb->HeldModifiers = Modifiers;
-        Kb->HeldStartMs   = NowMs;
-        Kb->LastRepeatMs  = NowMs;
-        HeldStillPresent  = TRUE;
-      }
-    }
-  }
-
-  if (!HeldStillPresent) {
-    Kb->HeldKey = 0;
-  }
-  MTP_COPY (PrevBitmap, Report + 2u, AURORA_M6IN_KBD_BITMAP_LEN);
-}
-
-BOOLEAN
-AuroraM6InDecodeAbsPointerReport (
-  const UINT8  *Report,
-  UINTN        ReportLen,
-  INT32        CanvasW,
-  INT32        CanvasH,
-  INT32        *OutX,
-  INT32        *OutY,
-  BOOLEAN      *OutLeftDown
-  )
-{
-  UINT16  RawX;
-  UINT16  RawY;
-
-  if (Report == NULL || OutX == NULL || OutY == NULL || OutLeftDown == NULL) {
-    return FALSE;
-  }
-  if (ReportLen < AURORA_M6IN_LEN_POINTER || Report[0] != AURORA_M6IN_RID_ABSOLUTE) {
-    return FALSE;
-  }
-  if (CanvasW <= 0 || CanvasH <= 0) {
-    return FALSE;
-  }
-
-  RawX = MtpRdLe16 (Report + 2u);
-  RawY = MtpRdLe16 (Report + 4u);
-  if (RawX > AURORA_M6IN_ABS_MAX) {
-    RawX = AURORA_M6IN_ABS_MAX;
-  }
-  if (RawY > AURORA_M6IN_ABS_MAX) {
-    RawY = AURORA_M6IN_ABS_MAX;
-  }
-
-  *OutX        = (INT32)(((UINT64)RawX * (UINT64)(CanvasW - 1)) / AURORA_M6IN_ABS_MAX);
-  *OutY        = (INT32)(((UINT64)RawY * (UINT64)(CanvasH - 1)) / AURORA_M6IN_ABS_MAX);
-  *OutLeftDown = ((Report[1] & 0x01u) != 0u);
-  return TRUE;
-}
-
-BOOLEAN
-AuroraM6InDecodeRelPointerReport (
-  const UINT8              *Report,
-  UINTN                    ReportLen,
-  AURORA_MTP_INPUT_EVENTS  *Events
-  )
-{
-  INT16  Dx;
-  INT16  Dy;
-
-  if (Report == NULL || Events == NULL) {
-    return FALSE;
-  }
-  if (ReportLen < AURORA_M6IN_LEN_POINTER || Report[0] != AURORA_M6IN_RID_RELATIVE) {
-    return FALSE;
-  }
-
-  Dx = MtpRdLeS16 (Report + 2u);
-  Dy = MtpRdLeS16 (Report + 4u);
-  Events->HasPointerEvent = TRUE;
-  Events->DeltaX         += (INT32)Dx;
-  Events->DeltaY         += (INT32)Dy;
-  Events->LeftDown        = ((Report[1] & 0x01u) != 0u);
-  return TRUE;
-}
-
 // ===========================================================================
 // UEFI Hardware Driver Section (AArch64 Mu Runtime)
 // ===========================================================================
@@ -1769,297 +1644,6 @@ MtpQuerySensorDimensions (
   return FALSE;
 }
 
-// ---------------------------------------------------------------------------
-// J804 (M6 / T8152) Carrier I0 Input Mailbox ("M6IN") UEFI Hardware Path
-// ---------------------------------------------------------------------------
-static UINT64
-MtpRdLe64 (
-  const UINT8  *P
-  )
-{
-  return (UINT64)MtpRdLe32 (P) | ((UINT64)MtpRdLe32 (P + 4u) << 32);
-}
-
-static BOOLEAN
-M6InValidateHandshake (
-  OUT UINT64  *OutBase,
-  OUT UINT32  *OutSize,
-  OUT UINT32  *OutFeatures
-  )
-{
-  dt_node_t    *Chosen;
-  CONST UINT8  *Prop;
-  UINTN        PropLen = 0;
-  UINT64       Base;
-  UINT32       Size;
-  UINT32       Gsiv;
-  UINT32       Features;
-  UINT32       Version;
-
-  if (!AuroraIsCarrierHosted (NULL)) {
-    return FALSE;
-  }
-
-  Chosen = dt_get ("/chosen");
-  if (Chosen == NULL) {
-    return FALSE;
-  }
-
-  Prop = (CONST UINT8 *)dt_node_prop (Chosen, AURORA_M6IN_ADT_PROP, &PropLen);
-  if (Prop == NULL || PropLen != AURORA_M6IN_ADT_PROP_SIZE) {
-    return FALSE;
-  }
-
-  Base     = MtpRdLe64 (Prop + 0x00u);
-  Size     = MtpRdLe32 (Prop + 0x08u);
-  Gsiv     = MtpRdLe32 (Prop + 0x0Cu);
-  Features = MtpRdLe32 (Prop + 0x10u);
-  Version  = MtpRdLe32 (Prop + 0x14u);
-
-  if (Base != AURORA_M6IN_BASE || Size != AURORA_M6IN_SIZE ||
-      Gsiv != AURORA_M6IN_GSIV || Version != AURORA_M6IN_VERSION_MAJOR) {
-    return FALSE;
-  }
-  if ((Features & AURORA_M6IN_FEAT_REPORTS) != AURORA_M6IN_FEAT_REPORTS) {
-    return FALSE;
-  }
-  if ((Features & ~(AURORA_M6IN_FEAT_REPORTS | AURORA_M6IN_FEAT_OPTIONAL | AURORA_M6IN_FEAT_SOURCES)) != 0u) {
-    return FALSE;
-  }
-  if ((Features & AURORA_M6IN_FEAT_SOURCES) == 0u) {
-    return FALSE;
-  }
-
-  *OutBase     = Base;
-  *OutSize     = Size;
-  *OutFeatures = Features;
-  return TRUE;
-}
-
-static BOOLEAN
-M6InMapPage (
-  IN UINT64  Base,
-  IN UINT32  Size
-  )
-{
-  EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Desc;
-  EFI_STATUS                       Status;
-
-  if (gDS == NULL) {
-    return FALSE;
-  }
-
-  Status = gDS->GetMemorySpaceDescriptor (Base, &Desc);
-  if (EFI_ERROR (Status)) {
-    return FALSE;
-  }
-
-  if (Desc.GcdMemoryType == EfiGcdMemoryTypeNonExistent) {
-    Status = gDS->AddMemorySpace (
-                    EfiGcdMemoryTypeMemoryMappedIo,
-                    Base,
-                    Size,
-                    EFI_MEMORY_UC
-                    );
-  } else if ((Desc.GcdMemoryType != EfiGcdMemoryTypeMemoryMappedIo) ||
-             (Desc.BaseAddress > Base) ||
-             (Desc.BaseAddress + Desc.Length < Base + Size)) {
-    return FALSE;
-  }
-
-  if (!EFI_ERROR (Status)) {
-    Status = gDS->SetMemorySpaceAttributes (Base, Size, EFI_MEMORY_UC);
-  }
-  return !EFI_ERROR (Status);
-}
-
-static BOOLEAN
-M6InHwInit (
-  OUT AURORA_MTP_CONTEXT  *Ctx
-  )
-{
-  UINT64  Base = 0;
-  UINT32  Size = 0;
-  UINT32  HsFeatures = 0;
-  UINT32  Id;
-  UINT32  Ver;
-  UINT32  Feat;
-  UINT32  Drain;
-
-  if (!M6InValidateHandshake (&Base, &Size, &HsFeatures)) {
-    return FALSE;
-  }
-
-  if (!M6InMapPage (Base, Size)) {
-    DEBUG ((DEBUG_ERROR, "[AURORA M6IN] Failed to map I0 input mailbox 0x%Lx\r\n", Base));
-    return FALSE;
-  }
-
-  Id  = MmioRead32 ((UINTN)(Base + AURORA_M6IN_REG_ID));
-  Ver = MmioRead32 ((UINTN)(Base + AURORA_M6IN_REG_VERSION));
-  if (Id != AURORA_M6IN_ID_VALUE || (Ver >> 16) != AURORA_M6IN_VERSION_MAJOR) {
-    DEBUG ((DEBUG_ERROR, "[AURORA M6IN] Unexpected mailbox ID=0x%08x ver=0x%08x\r\n", Id, Ver));
-    return FALSE;
-  }
-
-  Feat = MmioRead32 ((UINTN)(Base + AURORA_M6IN_REG_FEATURES));
-  if (Feat == 0u) {
-    Feat = HsFeatures;
-  }
-
-  // Enable polled mode only (NO IRQ_EN so GIC SPI 991 stays quiet during UEFI)
-  MmioWrite32 ((UINTN)(Base + AURORA_M6IN_REG_CTRL), AURORA_M6IN_CTRL_ENABLE | AURORA_M6IN_CTRL_RESET);
-
-  // Drain initial latched state reports so held hotkey from BDS isn't replayed
-  for (Drain = 0; Drain < 32u; Drain++) {
-    UINT32  St = MmioRead32 ((UINTN)(Base + AURORA_M6IN_REG_STATUS));
-    UINT32  Rl;
-    UINT8   Len;
-    UINT8   Rid;
-    UINT8   Buf[64];
-    UINT32  W;
-    if ((St & AURORA_M6IN_STATUS_PENDING) == 0u) {
-      break;
-    }
-    Rl  = MmioRead32 ((UINTN)(Base + AURORA_M6IN_REG_REPORT_LEN));
-    Len = (UINT8)(Rl & 0xFFu);
-    Rid = (UINT8)((Rl >> 8) & 0xFFu);
-    if (Len > 0u && Len <= sizeof (Buf)) {
-      UINT32  Words = ((UINT32)Len + 3u) / 4u;
-      for (W = 0; W < Words; W++) {
-        MtpWrLe32 (Buf + W * 4u, MmioRead32 ((UINTN)(Base + AURORA_M6IN_REG_REPORT + W * 4u)));
-      }
-      if (Rid == AURORA_M6IN_RID_KEYBOARD && Len >= AURORA_M6IN_LEN_KEYBOARD) {
-        MTP_COPY (Ctx->PrevM6InBitmap, Buf + 2u, AURORA_M6IN_KBD_BITMAP_LEN);
-      }
-    }
-    MmioWrite32 ((UINTN)(Base + AURORA_M6IN_REG_POP), 1u);
-  }
-
-  Ctx->UseCarrierMailbox   = TRUE;
-  Ctx->MailboxBase         = Base;
-  Ctx->MailboxFeatures     = Feat;
-  Ctx->Available           = TRUE;
-  Ctx->Initialized         = TRUE;
-  Ctx->Keyboard.Present    = TRUE;
-  Ctx->Keyboard.Enabled    = TRUE;
-  Ctx->Keyboard.Ready      = TRUE;
-  Ctx->MultiTouch.Present  = TRUE;
-  Ctx->MultiTouch.Enabled  = ((Feat & (AURORA_M6IN_FEAT_SRC_HOST | AURORA_M6IN_FEAT_SRC_TP)) != 0u);
-  Ctx->MultiTouch.Ready    = Ctx->MultiTouch.Enabled;
-  Ctx->FwLoaded            = ((Feat & AURORA_M6IN_FEAT_SRC_TP) != 0u);
-  if ((Feat & (AURORA_M6IN_FEAT_SRC_KBD | AURORA_M6IN_FEAT_SRC_TP)) != 0u) {
-    AsciiStrCpyS (Ctx->FwSource, sizeof (Ctx->FwSource), "M6IN-MTP");
-  } else {
-    AsciiStrCpyS (Ctx->FwSource, sizeof (Ctx->FwSource), "M6IN-HOST");
-  }
-
-  DEBUG ((
-    DEBUG_ERROR,
-    "[AURORA M6IN] Carrier I0 input mailbox LIVE at 0x%Lx features=0x%08x (%a)\r\n",
-    Base,
-    Feat,
-    Ctx->FwSource
-    ));
-  return TRUE;
-}
-
-static VOID
-M6InHwPoll (
-  IN OUT AURORA_MTP_CONTEXT  *Ctx,
-  IN     UINT32              NowMs,
-  IN OUT AURORA_BIOS_STATE   *BiosState
-  )
-{
-  AURORA_MTP_INPUT_EVENTS  Events;
-  UINT32                   Iter;
-  UINT32                   I;
-
-  ZeroMem (&Events, sizeof (Events));
-
-  for (Iter = 0; Iter < 64u; Iter++) {
-    UINT32  St = MmioRead32 ((UINTN)(Ctx->MailboxBase + AURORA_M6IN_REG_STATUS));
-    UINT32  Rl;
-    UINT8   Len;
-    UINT8   Rid;
-    UINT8   Buf[64];
-    UINT32  Words;
-    UINT32  W;
-
-    if ((St & AURORA_M6IN_STATUS_PENDING) == 0u) {
-      break;
-    }
-
-    Rl  = MmioRead32 ((UINTN)(Ctx->MailboxBase + AURORA_M6IN_REG_REPORT_LEN));
-    Len = (UINT8)(Rl & 0xFFu);
-    Rid = (UINT8)((Rl >> 8) & 0xFFu);
-
-    if (Len > 0u && Len <= sizeof (Buf)) {
-      Words = ((UINT32)Len + 3u) / 4u;
-      for (W = 0; W < Words; W++) {
-        MtpWrLe32 (
-          Buf + W * 4u,
-          MmioRead32 ((UINTN)(Ctx->MailboxBase + AURORA_M6IN_REG_REPORT + W * 4u))
-          );
-      }
-    }
-
-    MmioWrite32 ((UINTN)(Ctx->MailboxBase + AURORA_M6IN_REG_POP), 1u);
-    Ctx->PacketsRx++;
-
-    if (Rid == AURORA_M6IN_RID_KEYBOARD && Len >= AURORA_M6IN_LEN_KEYBOARD) {
-      Ctx->KbReports++;
-      AuroraM6InDecodeKeyboardReport (
-        &Ctx->KbState,
-        Ctx->PrevM6InBitmap,
-        Buf,
-        Len,
-        NowMs,
-        &Events
-        );
-    } else if (Rid == AURORA_M6IN_RID_ABSOLUTE && Len >= AURORA_M6IN_LEN_POINTER) {
-      INT32    Ax = 0;
-      INT32    Ay = 0;
-      BOOLEAN  Down = FALSE;
-      Ctx->TpReports++;
-      if (AuroraM6InDecodeAbsPointerReport (
-            Buf,
-            Len,
-            BiosState->Width,
-            BiosState->Height,
-            &Ax,
-            &Ay,
-            &Down
-            )) {
-        AuroraBiosHandleMouseMove (BiosState, Ax, Ay, Down);
-      }
-    } else if (Rid == AURORA_M6IN_RID_RELATIVE && Len >= AURORA_M6IN_LEN_POINTER) {
-      Ctx->TpReports++;
-      AuroraM6InDecodeRelPointerReport (Buf, Len, &Events);
-    }
-  }
-
-  AuroraMtpTickKeyboardRepeat (&Ctx->KbState, NowMs, &Events);
-
-  for (I = 0; I < Events.KeyCount; I++) {
-    AuroraBiosHandleKey (BiosState, (AURORA_BIOS_KEY)Events.Keys[I]);
-  }
-  if (Events.HasPointerEvent) {
-    if (Events.DeltaX != 0 || Events.DeltaY != 0 ||
-        Events.LeftDown != BiosState->MouseLeftDown) {
-      AuroraBiosHandleMouseDelta (BiosState, Events.DeltaX, Events.DeltaY, Events.LeftDown);
-    }
-  }
-
-  BiosState->Info.MtpActive    = Ctx->Available;
-  BiosState->Info.MtpKbReady   = Ctx->Keyboard.Ready;
-  BiosState->Info.MtpTpReady   = (Ctx->MultiTouch.Ready || Ctx->TpReports > 0u);
-  BiosState->Info.MtpFwLoaded  = Ctx->FwLoaded;
-  BiosState->Info.MtpPacketsRx = Ctx->PacketsRx;
-  BiosState->Info.MtpKbReports = Ctx->KbReports;
-  BiosState->Info.MtpTpReports = Ctx->TpReports;
-}
-
 static VOID
 MtpConsoleControlSuspend (
   VOID
@@ -2170,18 +1754,6 @@ AuroraMtpHwInit (
 
   ZeroMem (Ctx, sizeof (*Ctx));
   AsciiStrCpyS (Ctx->FwSource, sizeof (Ctx->FwSource), "NONE");
-
-  // 1. Prefer J804 (M6 / T8152) Carrier I0 Input Mailbox ("M6IN") when present.
-  if (M6InHwInit (Ctx)) {
-    return TRUE;
-  }
-
-  // On T8152 (J804), MTP uses ASCv8 owned by the EL2 carrier and stage-2 is a
-  // strict allowlist: never touch J813 DockChannel or J813 staging PA 0x10020000000.
-  if (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x8152u) {
-    DEBUG ((DEBUG_ERROR, "[AURORA MTP] T8152/J804 without I0 mailbox handshake; using UEFI ConIn/Pointer fallback\r\n"));
-    return FALSE;
-  }
 
   // Respect Aura's explicit disable flag if set
   Chosen = dt_get ("/chosen");
@@ -2442,16 +2014,6 @@ AuroraMtpHwPublishHandoff (
     return;
   }
 
-  // On J804 Carrier I0 Input Mailbox: reset and disable CTRL (ENABLE=0, IRQ_EN=0)
-  // so Windows' m6input.sys takes over a pristine, empty mailbox.
-  if (Ctx->UseCarrierMailbox) {
-    if (Ctx->MailboxBase != 0ULL) {
-      MmioWrite32 ((UINTN)(Ctx->MailboxBase + AURORA_M6IN_REG_CTRL), AURORA_M6IN_CTRL_RESET);
-      DEBUG ((DEBUG_ERROR, "[AURORA M6IN] Reset carrier I0 input mailbox for OS handoff\r\n"));
-    }
-    return;
-  }
-
   if (Ctx->StagingVa == 0ULL ||
       Ctx->StagingSize < AURORA_MTP_HANDOFF_OFFSET + sizeof (AURORA_MTP_PREBOOT_HANDOFF)) {
     return;
@@ -2486,7 +2048,7 @@ AuroraMtpHwYieldToConIn (
   )
 {
   AuroraMtpHwPublishHandoff (Ctx);
-  if (Ctx != NULL && !Ctx->UseCarrierMailbox) {
+  if (Ctx != NULL) {
     MtpConsoleControlResume ();
   }
 }
@@ -2497,10 +2059,6 @@ AuroraMtpHwResume (
   )
 {
   if (Ctx == NULL || !Ctx->Available) {
-    return;
-  }
-  if (Ctx->UseCarrierMailbox && Ctx->MailboxBase != 0ULL) {
-    MmioWrite32 ((UINTN)(Ctx->MailboxBase + AURORA_M6IN_REG_CTRL), AURORA_M6IN_CTRL_ENABLE | AURORA_M6IN_CTRL_RESET);
     return;
   }
 
@@ -2547,11 +2105,6 @@ AuroraMtpHwPoll (
     return;
   }
 
-  if (Ctx->UseCarrierMailbox) {
-    M6InHwPoll (Ctx, NowMs, BiosState);
-    return;
-  }
-
   ZeroMem (&Events, sizeof (Events));
   MtpDrainRx (Ctx, NowMs, &Events);
   AuroraMtpTickKeyboardRepeat (&Ctx->KbState, NowMs, &Events);
@@ -2593,9 +2146,6 @@ AuroraMtpHwPollRaw (
     return FALSE;
   }
   ZeroMem (Events, sizeof (*Events));
-  if (Ctx->UseCarrierMailbox) {
-    return FALSE;
-  }
   MtpDrainRx (Ctx, NowMs, Events);
   AuroraMtpTickKeyboardRepeat (&Ctx->KbState, NowMs, Events);
   return (Events->KeyCount > 0u || Events->HasPointerEvent || Events->TapPulse);

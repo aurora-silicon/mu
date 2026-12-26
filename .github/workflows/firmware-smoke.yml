@@ -79,7 +79,6 @@ jobs:
         run: |
           set -eu
           python3 Tools/check-j813-phase-policy.py
-          python3 Tools/check-j804-windows-inputs.py
           python3 Tests/e2e/phase-indicator.py --output /tmp/phase-indicator-smoke
 
       - name: Build and seal smoke firmware

@@ -306,7 +306,6 @@ BOOLEAN  HostPcd_PcdAppleN1BusHandoff          = TRUE;
 BOOLEAN  HostPcd_PcdAppleJ813GpuLocalPool      = FALSE;
 BOOLEAN  HostPcd_PcdAppleJ516cUnifiedDisplay   = FALSE;
 BOOLEAN  HostPcd_PcdAppleJ313UnifiedDisplay    = FALSE;
-BOOLEAN  HostPcd_PcdAppleJ804UnifiedDisplay    = FALSE;
 BOOLEAN  HostPcd_PcdAppleUsbDisabledAcpiPolicy = TRUE;
 BOOLEAN  HostPcd_PcdAppleCpuFreqAcpiPolicy     = TRUE;
 BOOLEAN  HostPcd_PcdAppleMtpAcpiPolicy         = TRUE;
@@ -647,13 +646,6 @@ IsStaticGpuSsdt (IN CONST EFI_ACPI_DESCRIPTION_HEADER *Table)
 }
 #endif
 
-static __attribute__((unused)) BOOLEAN
-IsStaticMesaSsdt (IN CONST EFI_ACPI_DESCRIPTION_HEADER *Table)
-{
-  (void)Table;
-  return FALSE;
-}
-
 static __attribute__((unused)) EFI_STATUS
 AppleApplyPcieHandoffPolicy (IN OUT EFI_ACPI_COMMON_HEADER **Table)
 {
@@ -717,7 +709,6 @@ RunDeviceTableLoop (EFI_ACPI_TABLE_PROTOCOL *AcpiTable, EFI_FIRMWARE_VOLUME2_PRO
   BOOLEAN                 Nv2Armed = FALSE;
   BOOLEAN                 StaticGpuTableSeen = FALSE;
   BOOLEAN                 StaticGpuTableInstalled = FALSE;
-  BOOLEAN                 StaticMesaTableInstalled = FALSE;
   UINT64                  LiveCpuUidMask = 0ULL;
   BOOLEAN                 HasLiveCpuMask = FALSE;
 
@@ -727,7 +718,6 @@ RunDeviceTableLoop (EFI_ACPI_TABLE_PROTOCOL *AcpiTable, EFI_FIRMWARE_VOLUME2_PRO
   (void)Nv2Armed;
   (void)StaticGpuTableSeen;
   (void)StaticGpuTableInstalled;
-  (void)StaticMesaTableInstalled;
   (void)LiveCpuUidMask;
   (void)HasLiveCpuMask;
 #include "loop.inc"

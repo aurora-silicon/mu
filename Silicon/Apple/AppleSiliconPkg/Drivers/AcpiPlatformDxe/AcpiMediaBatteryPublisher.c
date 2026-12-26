@@ -1215,7 +1215,9 @@ NtasiPlatformHasBattery (
       }
     }
 
-    if (dt_find (Root, "/arm-io/dockchannel-mtp") != NULL) {
+    if ((dt_find (Root, "/arm-io/dockchannel-mtp") != NULL) ||
+        (dt_find (Root, "/arm-io/mtp") != NULL))
+    {
       return TRUE;
     }
 

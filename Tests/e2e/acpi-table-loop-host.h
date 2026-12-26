@@ -79,7 +79,6 @@ extern BOOLEAN  HostPcd_PcdAppleN1BusHandoff;
 extern BOOLEAN  HostPcd_PcdAppleJ813GpuLocalPool;
 extern BOOLEAN  HostPcd_PcdAppleJ516cUnifiedDisplay;
 extern BOOLEAN  HostPcd_PcdAppleJ313UnifiedDisplay;
-extern BOOLEAN  HostPcd_PcdAppleJ804UnifiedDisplay;
 extern BOOLEAN  HostPcd_PcdAppleUsbDisabledAcpiPolicy;
 extern BOOLEAN  HostPcd_PcdAppleCpuFreqAcpiPolicy;
 extern BOOLEAN  HostPcd_PcdAppleMtpAcpiPolicy;

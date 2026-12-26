@@ -620,13 +620,6 @@ ScanUsbHidOnDemand (
   DiscoverInputProtocols (Host);
 }
 
-// J804 G0 GPU handoff contract constants (matches Include/J804GpuHandoff.h)
-#define AURORA_J804_GPU_ADT_PROP       "aura,windows-gpu-v1"
-#define AURORA_J804_GPU_ADT_PROP_SIZE  16u
-#define AURORA_J804_GPU_HANDOFF_SIZE   0x4000ULL
-#define AURORA_J804_GPU_HANDOFF_MAGIC  0x31484741u
-#define AURORA_J804_GPU_HO_POOL_SIZE   0x58u
-
 STATIC
 UINT64
 ReadTotalRamMiB (
@@ -653,54 +646,6 @@ ReadTotalRamMiB (
     Bytes = PcdGet64 (PcdSystemMemorySize);
   }
   return Bytes / (1024ULL * 1024ULL);
-}
-
-STATIC
-VOID
-ProbeJ804GpuPool (
-  OUT BOOLEAN  *OutActive,
-  OUT UINT32   *OutPoolMiB
-  )
-{
-  dt_node_t                        *Chosen;
-  CONST UINT8                      *Prop;
-  UINTN                           PropLen = 0;
-  UINT64                           Ipa;
-  UINT64                           Size;
-  EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Desc;
-
-  *OutActive  = FALSE;
-  *OutPoolMiB = 0;
-
-  Chosen = dt_get ("/chosen");
-  if (Chosen == NULL) {
-    return;
-  }
-  Prop = (CONST UINT8 *)dt_node_prop (Chosen, AURORA_J804_GPU_ADT_PROP, &PropLen);
-  if (Prop == NULL || PropLen != AURORA_J804_GPU_ADT_PROP_SIZE) {
-    return;
-  }
-
-  Ipa  = ReadUnaligned64 ((CONST UINT64 *)(Prop + 0));
-  Size = ReadUnaligned64 ((CONST UINT64 *)(Prop + 8));
-  if (Ipa == 0 || Size != AURORA_J804_GPU_HANDOFF_SIZE) {
-    return;
-  }
-
-  *OutActive = TRUE;
-  if (gDS != NULL &&
-      !EFI_ERROR (gDS->GetMemorySpaceDescriptor (Ipa, &Desc)) &&
-      Desc.GcdMemoryType != EfiGcdMemoryTypeNonExistent) {
-    CONST volatile UINT32  *Hdr   = (CONST volatile UINT32 *)(UINTN)Ipa;
-    UINT32                 Magic  = Hdr[0];
-    if (Magic == AURORA_J804_GPU_HANDOFF_MAGIC) {
-      UINT64  PoolBytes = (UINT64)Hdr[AURORA_J804_GPU_HO_POOL_SIZE / 4] |
-                          ((UINT64)Hdr[(AURORA_J804_GPU_HO_POOL_SIZE / 4) + 1] << 32);
-      if (PoolBytes >= (1024ULL * 1024ULL) && PoolBytes <= (32ULL * 1024ULL * 1024ULL * 1024ULL)) {
-        *OutPoolMiB = (UINT32)(PoolBytes / (1024ULL * 1024ULL));
-      }
-    }
-  }
 }
 
 STATIC
@@ -1272,8 +1217,6 @@ PopulateTelemetryAndBootOptions (
       BoardTag = AdtTgt;
     } else if (Sku != NULL && Sku[0] != '\0' && AsciiStrLen (Sku) <= 12u) {
       BoardTag = Sku;
-    } else if (SocId == 0x8152u) {
-      BoardTag = "J804";
     } else if (SocId == 0x8142u) {
       BoardTag = "J813";
     } else if (SocId == 0x6030u) {
@@ -1320,9 +1263,10 @@ PopulateTelemetryAndBootOptions (
 
   if (SocId == 0x8152u) {
     AsciiStrCpyS (Host->State.Info.GpuName, sizeof (Host->State.Info.GpuName), "Apple G18G (M6)");
-    AsciiStrCpyS (Host->State.Info.StorageName, sizeof (Host->State.Info.StorageName), "Carrier AHCI");
+    AsciiStrCpyS (Host->State.Info.StorageName, sizeof (Host->State.Info.StorageName), "Apple ANS2");
     AsciiStrCpyS (Host->State.Info.DisplayPanelName, sizeof (Host->State.Info.DisplayPanelName), "DCP Retina 120Hz");
-    ProbeJ804GpuPool (&Host->State.Info.GpuPoolActive, &Host->State.Info.GpuPoolMiB);
+    Host->State.Info.GpuPoolActive = PcdGetBool (PcdAppleJ813GpuLocalPool);
+    Host->State.Info.GpuPoolMiB    = Host->State.Info.GpuPoolActive ? 512u : 0u;
   } else if (SocId == 0x8142u) {
     STATIC CONST EFI_GUID  J813PoolGuid = AURA_J813_GPU_POOL_HOB_GUID;
     VOID                   *PoolHob;
@@ -2918,7 +2862,7 @@ AuroraBiosEntryPoint (
                                  AuroraBiosKblLevelToPwm (Host->State.Config.KbdBacklightLevel)
                                  );
 
-  // Bring up built-in Keyboard + Trackpad (J804 Carrier I0 Mailbox or DockChannel MTP)
+  // Bring up built-in Keyboard + Trackpad (DockChannel MTP)
   (VOID)AuroraMtpHwInit (&Host->Mtp);
   Host->State.Info.MtpActive    = Host->Mtp.Available;
   Host->State.Info.MtpKbReady   = Host->Mtp.Keyboard.Ready;
@@ -2929,7 +2873,7 @@ AuroraBiosEntryPoint (
   AsciiStrCpyS (
     Host->State.Info.InputBusName,
     sizeof (Host->State.Info.InputBusName),
-    Host->Mtp.UseCarrierMailbox ? "Carrier I0 Mailbox" : "DockChannel CH1"
+    "DockChannel CH1"
     );
 
   UpdateClock (Host);
