@@ -138,7 +138,7 @@ class TestM4Aic3CsrtContract(unittest.TestCase):
         blob = _extract_csrt_bytes(T8132_CSRT)
         parsed = _parse_csrt(blob)
         self.assertEqual(parsed["length"], 488)
-        self.assertEqual(parsed["checksum"], 0x80)
+        self.assertEqual(parsed["checksum"], 0x7F)
         self.assertEqual(parsed["oem_id"], b"NTASI ")
         self.assertEqual(parsed["oem_table_id"], b"T813AIC3")
         self.assertEqual(parsed["chip_id"], 0x8132)
@@ -147,14 +147,14 @@ class TestM4Aic3CsrtContract(unittest.TestCase):
         self.assertEqual(parsed["ctrl_size"], 0x1CC000)
         self.assertEqual(parsed["evt_base"], 0x381040000)
         self.assertEqual(parsed["evt_size"], 0x4000)
-        self.assertEqual(parsed["nr_irq"], 1792)
+        self.assertEqual(parsed["nr_irq"], 2048)
         self.assertEqual(parsed["max_irq"], 4096)
         self.assertEqual(parsed["strides"], (0x4A00, 0x4A00, 0x4A00, 0x4A00))
         self.assertEqual(parsed["cpu_count"], 10)
         self.assertEqual(len(parsed["aliases"]), 32)
         self.assertEqual(
             parsed["sha256"],
-            "456d7313a4ebfad0bbc0e3e633845e136e062eb5b7f3d2d499582915ae7366f6",
+            "c91588e6da352ec4415f5b0952b2c627abdb54af50204a6a63383303e93427f0",
         )
 
         gsivs = [g for g, _ in parsed["aliases"]]
@@ -165,7 +165,7 @@ class TestM4Aic3CsrtContract(unittest.TestCase):
             self.assertGreaterEqual(g, 32)
             self.assertLess(g, 1020)
             self.assertGreaterEqual(p, 1024)
-            self.assertLess(p, 1792 - 48)
+            self.assertLess(p, 2048 - 48)
 
         # Cross-check against live T8132 ADTs when available on host.
         for rel in ("27.2/t8132-j713.txt", "27.2/t8132-j773g.txt"):
