@@ -1,12 +1,11 @@
 # @file
-# stuart settings for the MacMini2026 platform (J873 (Mac mini, M5-class T8152) and J804 M1 profiles).
+# stuart settings for the MacMini2026 platform (J873, Mac mini, T8152).
 #
 # Everything except the platform name lives in Platform/PlatformBuildCommon.py,
 # so this package gets the same override generation (PlatformPreBuild), the
 # override proof and the clean-submodule check (PlatformPostBuild) as every
 # other platform. The profile is chosen with BLD_*_ defines on the stuart
-# command line (see Tools/build-j804-*.sh), not with a Features.py device, so
-# DEVICE stays None.
+# command line, not with a Features.py device, so DEVICE stays None.
 #
 # Copyright (c) Microsoft Corporation.
 # Copyright (c) 2026 Aurora Silicon

@@ -61,6 +61,8 @@ NtasiValidateEarlyGpuBackingPool (
   CONST NTASI_GPU_BACKING_POOL_V1    *Header;
   UINT64                             MemSizeActual;
   UINT64                             PhysicalTop;
+  UINT32                             ChipId;
+  UINT8                              Variant;
 
   mGpuBackingPoolValid = FALSE;
   BootArgs = (CONST struct boot_args *)(UINTN)FixedPcdGet64 (PcdBootArgsPointer);
@@ -88,12 +90,18 @@ NtasiValidateEarlyGpuBackingPool (
   {
     return;
   }
+  ChipId  = FixedPcdGet32 (PcdAppleSocIdentifier);
+  Variant = (ChipId == 0x6021U) ? (UINT8)'C' :
+            (ChipId == 0x6022U) ? (UINT8)'D' : (UINT8)'S';
   Header = (CONST VOID *)(UINTN)SystemMemoryTop;
   if (!NtasiValidateGpuBackingPoolV1 (
          Header,
          SystemMemoryTop,
          SystemMemoryBase,
-         PhysicalTop
+         PhysicalTop,
+         ChipId,
+         14U,
+         Variant
          ))
   {
     DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: AGBP v1 header invalid; pool withheld\n"));

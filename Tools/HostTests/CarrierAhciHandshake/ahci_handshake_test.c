@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 //
 // Host test of the carrier AHCI handshake (CarrierAhciHandshake.h): the board
-// table CarrierAhciDxe selects its row from, the property parser for every
-// row, and the J804 wrapper (J804AhciHandshake.h) the J804 platform drivers
-// use. The property bytes are built here from the layout written in the
+// table CarrierAhciDxe selects its row from, and the property parser for every
+// row. The property bytes are built here from the layout written in the
 // header, field by field, not from the parser's own code.
 //
 #include <Base.h>
 #include <stdio.h>
 #include <string.h>
-#include <J804AhciHandshake.h>
+#include <CarrierAhciHandshake.h>
 
 static int  failures;
 
@@ -75,11 +74,10 @@ find_compat (const char *compat)
   return CarrierAhciBoardFind (NULL, 0, compat, strlen (compat) + 1);
 }
 
-// Every parser case of the original J804 test, run against one board row.
+// Every parser case run against one board row.
 static void
 parser_cases (const CARRIER_AHCI_BOARD *b)
 {
-  // The 12 GiB worked example of D1-AHCI-DESIGN.md 4.1.
   const UINT64            sb = 0x1029c000000ULL, st = 0x1059d600000ULL;
   const UINT64            abar = b->AbarBase, size = b->AbarSize;
   const UINT32            gsiv = b->Gsiv;
@@ -101,8 +99,6 @@ parser_cases (const CARRIER_AHCI_BOARD *b)
          "24-byte fields");
 
   expect (b, "NULL value", NULL, 40, CarrierAhciHandshakeBadLength);
-  expect (b, "NULL board", p, 40, CarrierAhciHandshakeOk);  // placeholder, replaced below
-  failures -= 0;
   for (UINTN len = 0; len <= 64; len++) {
     if ((len != 24) && (len != 40) &&
         (CarrierAhciParseHandshake (p, len, b, &out) != CarrierAhciHandshakeBadLength))
@@ -168,21 +164,17 @@ main (void)
     return 1;
   }
 
-  // The J804 row is the J804 contract (J804Windows.h); J815 is aura's
-  // T8142 AHCI SPI on the same ABAR. Unique ids differ so the two boards'
-  // PciIo locations never collide in logs.
-  check ((j804->AbarBase == J804_AHCI_BASE) && (j804->AbarSize == J804_AHCI_SIZE) &&
-         (j804->Gsiv == J804_GSIV_AHCI),
-         "J804 row equals J804Windows.h");
+  check ((j804->AbarBase == 0xF40000000ULL) && (j804->AbarSize == 0x4000) && (j804->Gsiv == 990),
+         "J804 row: ABAR 0xF40000000/0x4000, GSIV 990");
   check ((j815->AbarBase == 0xF40000000ULL) && (j815->AbarSize == 0x4000) && (j815->Gsiv == 972),
          "J815 row: ABAR 0xF40000000/0x4000, GSIV 972");
   check (j804->UniqueId != j815->UniqueId, "unique ids differ");
-  check ((strcmp (CARRIER_AHCI_ADT_PROPERTY, J804_AHCI_ADT_PROPERTY) == 0) &&
-         (CARRIER_AHCI_ADT_PROPERTY_SIZE == J804_AHCI_ADT_PROPERTY_SIZE) &&
-         (CARRIER_AHCI_ADT_PROPERTY_SHORT == J804_AHCI_ADT_PROPERTY_SHORT) &&
-         (CARRIER_AHCI_BOOT_DISK == J804_AHCI_BOOT_DISK) &&
-         (CARRIER_AHCI_BOOT_RAMDISK == J804_AHCI_BOOT_RAMDISK),
-         "property name, sizes and boot values equal J804Windows.h");
+  check ((strcmp (CARRIER_AHCI_ADT_PROPERTY, "aura,windows-ahci-v1") == 0) &&
+         (CARRIER_AHCI_ADT_PROPERTY_SIZE == 40) &&
+         (CARRIER_AHCI_ADT_PROPERTY_SHORT == 24) &&
+         (CARRIER_AHCI_BOOT_DISK == 0) &&
+         (CARRIER_AHCI_BOOT_RAMDISK == 1),
+         "property name, sizes and boot values");
 
   parser_cases (j804);
   parser_cases (j815);
@@ -199,15 +191,6 @@ main (void)
   check ((CarrierAhciParseHandshake (p, 24, j815, &out) == CarrierAhciHandshakeOk) && !out.HasStore &&
          (out.Boot == CARRIER_AHCI_BOOT_DISK),
          "J815 24-byte disk handshake");
-
-  // The J804 wrapper checks against J804Windows.h.
-  J804_AHCI_HANDSHAKE  j804out;
-  build (p, J804_AHCI_BASE, J804_AHCI_SIZE, J804_GSIV_AHCI, 0, 0x1029c000000ULL, 0x1059d600000ULL);
-  check ((J804AhciParseHandshake (p, 40, &j804out) == J804AhciHandshakeOk) && j804out.HasStore,
-         "J804 wrapper accepts the J804 contract");
-  build (p, J804_AHCI_BASE, J804_AHCI_SIZE, 972, 0, 0, 0);
-  check (J804AhciParseHandshake (p, 24, &j804out) == CarrierAhciHandshakeBadGsiv,
-         "J804 wrapper refuses the J815 GSIV");
 
   // Overlap helper: half-open ranges.
   check (CarrierAhciRangesOverlap (0, 2, 1, 3) && !CarrierAhciRangesOverlap (0, 2, 2, 4) &&

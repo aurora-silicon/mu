@@ -61,6 +61,8 @@
 
 [Pcd]
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsb2HostVbusForce
+  gAppleSiliconPkgTokenSpaceGuid.PcdApplePowerOffUsb2WhenIdle
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Controllers
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsb3PipeSwitchPortMask
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsb4RoutedPipeSwitchPortMask

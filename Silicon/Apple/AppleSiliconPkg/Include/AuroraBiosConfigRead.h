@@ -90,7 +90,8 @@ AuroraBiosConfigValidateStruct (
       (Cfg->ArmBootDeviceOrder > AURORA_ARM_BOOT_PXE) ||
       (Cfg->UiTheme >= AURORA_THEME_COUNT) ||
       (Cfg->PcieResizableBar > 1u) ||
-      (Cfg->TbtIommuMode >= AURORA_TBT_IOMMU_COUNT))
+      (Cfg->TbtIommuMode >= AURORA_TBT_IOMMU_COUNT) ||
+      (Cfg->CsmFullHeightScale > 1u))
   {
     return FALSE;
   }
@@ -121,7 +122,9 @@ AuroraReadBiosConfigFromNvram (
                    &VarSize,
                    &Tmp
                    );
-  if (EFI_ERROR (Status) || (VarSize != sizeof (Tmp)) || !AuroraBiosConfigValidateStruct (&Tmp)) {
+  if (EFI_ERROR (Status) ||
+      ((VarSize != sizeof (Tmp)) && !AuroraBiosConfigMigrateV8InPlace (&Tmp, VarSize, AuroraBiosConfigReadCrc32)) ||
+      !AuroraBiosConfigValidateStruct (&Tmp)) {
     return FALSE;
   }
 

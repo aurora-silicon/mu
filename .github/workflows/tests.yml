@@ -73,11 +73,7 @@ jobs:
             AppleRtcCore \
             AppleUsbBoot \
             CarrierAhciHandshake \
-            GraphicsConsoleScale \
-            J804GpuHandoff \
-            J804InputHandshake \
-            J804ScanoutHandshake \
-            J804UsbHandshake; do
+            GraphicsConsoleScale; do
             echo "== Tools/HostTests/$suite"
             make -C "Tools/HostTests/$suite" clean
             make -C "Tools/HostTests/$suite"

@@ -82,8 +82,8 @@
   # these at their UINT64 default of 0 does not omit the GIC, it publishes one
   # at physical address 0 -- which Windows believes, maps, and faults on.
   #
-  gArmTokenSpaceGuid.PcdGicDistributorBase|0xf00000000
-  gArmTokenSpaceGuid.PcdGicRedistributorsBase|0xf10000000
+  gArmTokenSpaceGuid.PcdGicDistributorBase|0x5000000000
+  gArmTokenSpaceGuid.PcdGicRedistributorsBase|0x5100000000
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemRevision|0x00006032
 
 !if $(SECURE_BOOT_ENABLE) == TRUE

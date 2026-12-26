@@ -70,7 +70,7 @@
   #                    identity mapped, no CSRT entry.  Publishes NO pmgr_east
   #                    window, so unlike MCA0/ISP0 it cannot collide with KBL0.
   #   ISP0 (NTAS0090)  FaceTime camera ISP.  AIC 569, likewise no CSRT entry.
-  DEFINE NTASI_ENABLE_MCA_PUBLICATION = 0
+  DEFINE NTASI_ENABLE_MCA_PUBLICATION = 1
   DEFINE NTASI_ENABLE_AOP_PUBLICATION = 0
   DEFINE NTASI_ENABLE_ISP_PUBLICATION = 0
   # Battery: publish BAT0 (NTAS0053) from AcpiPlatformDxe, the devnode the
@@ -127,7 +127,7 @@
   BUILD_TARGETS                  = DEBUG|RELEASE
   SKUID_IDENTIFIER               = DEFAULT
   FLASH_DEFINITION               = MacBookPro16M3MaxPkg/MacBookPro16M3Max.fdf
-  SECURE_BOOT_ENABLE             = FALSE #disable secure boot for now
+  SECURE_BOOT_ENABLE             = TRUE
   AIC_BUILD                      = TRUE  # Mu uses native AIC; m1n1 supplies only the later Windows startup carrier
   NETWORK_TLS_ENABLE             = TRUE
   # Experimental only. Build with

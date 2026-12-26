@@ -37,6 +37,8 @@
 
 #include <IndustryStandard/Acpi.h>
 #include <IndustryStandard/Acpi63.h>
+#include <IndustryStandard/Acpi64.h>
+#include <IndustryStandard/WirelessHandoff.h>
 #include <Drivers/NtasiMadtTrim.h>
 #include <IndustryStandard/WirelessHandoff.h>
 #include <IndustryStandard/GpuBackingPool.h>
@@ -53,10 +55,36 @@
 #include <Drivers/NtasiMemoryMapDump.h>
 #include "AuraG17GpuDevice.h"
 #include "AuraJ813DisplayDevice.h"
-#include "AuraJ516cGpuDevice.h"
+#include "AuraGenericGpuDevice.h"
 #include "AuraUsbAcpiPublisher.h"
+#include "AuraPmpPublisher.h"
+#include "AuraSecBootPublisher.h"
+#include "AuraLps0Publisher.h"
+#include "AuraRtcPublisher.h"
+#include "AuraMesaPublisher.h"
 
 #include <AuroraNv2Ctl.h>
+
+STATIC
+BOOLEAN
+IsStaticGpuSsdt (
+  IN CONST EFI_ACPI_DESCRIPTION_HEADER  *Hdr
+  )
+{
+  if ((Hdr == NULL) ||
+      (Hdr->Signature != EFI_ACPI_6_3_SECONDARY_SYSTEM_DESCRIPTION_TABLE_SIGNATURE))
+  {
+    return FALSE;
+  }
+
+  return (CompareMem (&Hdr->OemTableId, "AURA817F", 8) == 0) ||
+         (CompareMem (&Hdr->OemTableId, "AURA817P", 8) == 0) ||
+         (CompareMem (&Hdr->OemTableId, "AURA817G", 8) == 0) ||
+         (CompareMem (&Hdr->OemTableId, "AURA815F", 8) == 0) ||
+         (CompareMem (&Hdr->OemTableId, "AURA603F", 8) == 0) ||
+         (CompareMem (&Hdr->OemTableId, "AURA810F", 8) == 0) ||
+         (CompareMem (&Hdr->OemTableId, "AURA6030", 8) == 0);
+}
 
 #define APPLE_ANS_ACPI_OEM_ID        "NTASP "
 
@@ -380,6 +408,489 @@ AppleAcpiTrimMadtToAdt (
           __FUNCTION__, Result.Kept, Result.Dropped));
 }
 
+STATIC
+BOOLEAN
+AppleAcpiBuildLiveCpuUidMask (
+  IN  EFI_FIRMWARE_VOLUME2_PROTOCOL  *FwVol,
+  OUT UINT64                         *UidMaskOut
+  )
+{
+  UINTN                           ScanIdx;
+  EFI_STATUS                      Status;
+  EFI_ACPI_COMMON_HEADER          *ScanTable;
+  UINTN                           Size;
+  UINT32                          FvStatus;
+  UINT64                          Mask;
+
+  *UidMaskOut = 0ULL;
+  if ((FwVol == NULL) || (dt_get ("/cpus") == NULL)) {
+    return FALSE;
+  }
+
+  for (ScanIdx = 0; ; ScanIdx++) {
+    ScanTable = NULL;
+    Size      = 0;
+    FvStatus  = 0;
+    Status    = FwVol->ReadSection (
+                         FwVol,
+                         (EFI_GUID *)PcdGetPtr (PcdSocAcpiTableStorageFile),
+                         EFI_SECTION_RAW,
+                         ScanIdx,
+                         (VOID **)&ScanTable,
+                         &Size,
+                         &FvStatus
+                         );
+    if (EFI_ERROR (Status)) {
+      break;
+    }
+
+    if ((Size >= sizeof (EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER)) &&
+        (((EFI_ACPI_DESCRIPTION_HEADER *)ScanTable)->Signature ==
+         EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_SIGNATURE))
+    {
+      UINT8   *Bytes   = (UINT8 *)ScanTable;
+      UINTN   TableLen = ((EFI_ACPI_DESCRIPTION_HEADER *)ScanTable)->Length;
+      UINTN   Off      = NTASI_MADT_HEADER_SIZE;
+
+      if (TableLen > Size) {
+        TableLen = Size;
+      }
+
+      Mask = 0ULL;
+      while (Off + 2u <= TableLen) {
+        UINT8  Type = Bytes[Off];
+        UINT8  Len  = Bytes[Off + 1u];
+
+        if ((Len < 2u) || (Off + Len > TableLen)) {
+          break;
+        }
+        if ((Type == NTASI_MADT_TYPE_GICC) &&
+            (Len >= NTASI_MADT_GICC_MPIDR_OFFSET + 8u))
+        {
+          UINT32  Uid;
+          UINT64  Mpidr;
+
+          CopyMem (&Uid, Bytes + Off + NTASI_MADT_GICC_UID_OFFSET, sizeof (Uid));
+          Mpidr = NtasiMadtGiccMpidr (Bytes + Off);
+          if ((Uid < 64u) &&
+              (AppleAcpiAdtHasCpu (NtasiMadtCpuIdFromMpidr (Mpidr), NULL) == NTASI_MADT_TRUE))
+          {
+            Mask |= (1ULL << Uid);
+          }
+        }
+        Off += Len;
+      }
+
+      gBS->FreePool (ScanTable);
+      if (Mask != 0ULL) {
+        *UidMaskOut = Mask;
+        return TRUE;
+      }
+      return FALSE;
+    }
+
+    gBS->FreePool (ScanTable);
+  }
+
+  return FALSE;
+}
+
+STATIC
+VOID
+AppleAcpiPatchCpuSsdtMask (
+  IN OUT EFI_ACPI_COMMON_HEADER  **Table,
+  IN OUT UINTN                   *TableSize,
+  IN     UINT64                  LiveCpuUidMask
+  )
+{
+  EFI_ACPI_DESCRIPTION_HEADER  *Header  = (EFI_ACPI_DESCRIPTION_HEADER *)*Table;
+  EFI_ACPI_DESCRIPTION_HEADER  *Updated = NULL;
+  AML_ROOT_NODE_HANDLE         Root     = NULL;
+  AML_NODE_HANDLE              MaskNode = NULL;
+  EFI_STATUS                   Status;
+
+  if ((Header == NULL) ||
+      ((Header->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')) &&
+       (Header->Signature != SIGNATURE_32 ('D', 'S', 'D', 'T'))))
+  {
+    return;
+  }
+
+  Status = AmlParseDefinitionBlock (Header, &Root);
+  if (EFI_ERROR (Status)) {
+    return;
+  }
+
+  Status = AmlFindNode (Root, "\\_SB.DIE0.CMAS", &MaskNode);
+  if (EFI_ERROR (Status) || (MaskNode == NULL)) {
+    Status = AmlFindNode (Root, "\\_SB.SOC_.CMAS", &MaskNode);
+  }
+  if (EFI_ERROR (Status) || (MaskNode == NULL)) {
+    Status = AmlFindNode (Root, "\\_SB.SOC.CMAS", &MaskNode);
+  }
+  if (EFI_ERROR (Status) || (MaskNode == NULL)) {
+    goto Done;
+  }
+
+  Status = AmlNameOpUpdateInteger ((AML_OBJECT_NODE_HANDLE)MaskNode, LiveCpuUidMask);
+  if (EFI_ERROR (Status)) {
+    goto Done;
+  }
+
+  Status = AmlSerializeDefinitionBlock (Root, &Updated);
+  if (!EFI_ERROR (Status) && (Updated != NULL)) {
+    gBS->FreePool (*Table);
+    *Table     = (EFI_ACPI_COMMON_HEADER *)Updated;
+    *TableSize = Updated->Length;
+    Updated    = NULL;
+    DEBUG ((
+      DEBUG_ERROR,
+      "%a: CPU SSDT CMAS patched to 0x%Lx\n",
+      __FUNCTION__,
+      LiveCpuUidMask
+      ));
+  }
+
+Done:
+  if (Updated != NULL) {
+    gBS->FreePool (Updated);
+  }
+  if (Root != NULL) {
+    AmlDeleteTree (Root);
+  }
+}
+
+STATIC
+BOOLEAN
+AppleAcpiPpttRemapOffset (
+  IN  CONST UINT32  *OldOffs,
+  IN  CONST UINT32  *NewOffs,
+  IN  UINTN         KeptCount,
+  IN  UINT32        OldOffset,
+  OUT UINT32        *NewOffset
+  )
+{
+  UINTN  Idx;
+
+  if (OldOffset == 0u) {
+    *NewOffset = 0u;
+    return TRUE;
+  }
+
+  for (Idx = 0; Idx < KeptCount; Idx++) {
+    if (OldOffs[Idx] == OldOffset) {
+      *NewOffset = NewOffs[Idx];
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+#define APPLE_PPTT_TRIM_MAX_NODES  256U
+
+STATIC
+BOOLEAN
+AppleAcpiPpttFindNodeIndex (
+  IN  CONST UINT32  *NodeOffs,
+  IN  UINTN         NodeCount,
+  IN  UINT32        TargetOffset,
+  OUT UINTN         *FoundIndex
+  )
+{
+  UINTN  Idx;
+
+  for (Idx = 0; Idx < NodeCount; Idx++) {
+    if (NodeOffs[Idx] == TargetOffset) {
+      *FoundIndex = Idx;
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+STATIC
+VOID
+AppleAcpiTrimPpttToUidMask (
+  IN OUT EFI_ACPI_DESCRIPTION_HEADER  *Table,
+  IN OUT UINTN                        *TableSize,
+  IN     UINT64                       LiveCpuUidMask
+  )
+{
+  UINT8    *Bytes;
+  UINTN    OrigLen;
+  UINTN    ReadOff;
+  UINTN    WriteOff;
+  UINTN    FinalLen;
+  UINT32   NodeOffs[APPLE_PPTT_TRIM_MAX_NODES];
+  UINT8    NodeTypes[APPLE_PPTT_TRIM_MAX_NODES];
+  UINT8    NodeLens[APPLE_PPTT_TRIM_MAX_NODES];
+  BOOLEAN  NodeDropped[APPLE_PPTT_TRIM_MAX_NODES];
+  BOOLEAN  CacheReachable[APPLE_PPTT_TRIM_MAX_NODES];
+  UINT32   OldOffs[APPLE_PPTT_TRIM_MAX_NODES];
+  UINT32   NewOffs[APPLE_PPTT_TRIM_MAX_NODES];
+  UINTN    NodeCount;
+  UINTN    KeptCount;
+  UINT32   DroppedCores;
+  UINT32   DroppedCaches;
+  UINTN    Idx;
+  BOOLEAN  Changed;
+
+  if ((Table == NULL) || (TableSize == NULL) ||
+      (*TableSize < sizeof (EFI_ACPI_DESCRIPTION_HEADER)) ||
+      (Table->Length < sizeof (EFI_ACPI_DESCRIPTION_HEADER)) ||
+      (Table->Length > *TableSize))
+  {
+    return;
+  }
+
+  Bytes        = (UINT8 *)Table;
+  OrigLen      = Table->Length;
+  ReadOff      = sizeof (EFI_ACPI_DESCRIPTION_HEADER);
+  NodeCount    = 0;
+  DroppedCores = 0;
+
+  while (ReadOff + sizeof (EFI_ACPI_6_4_PPTT_STRUCTURE_HEADER) <= OrigLen) {
+    EFI_ACPI_6_4_PPTT_STRUCTURE_HEADER  *Hdr =
+      (EFI_ACPI_6_4_PPTT_STRUCTURE_HEADER *)(Bytes + ReadOff);
+    BOOLEAN  Drop = FALSE;
+
+    if ((Hdr->Length < sizeof (EFI_ACPI_6_4_PPTT_STRUCTURE_HEADER)) ||
+        (ReadOff + Hdr->Length > OrigLen) ||
+        (NodeCount >= APPLE_PPTT_TRIM_MAX_NODES))
+    {
+      return;
+    }
+
+    if ((Hdr->Type == EFI_ACPI_6_4_PPTT_TYPE_PROCESSOR) &&
+        (Hdr->Length >= sizeof (EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR)))
+    {
+      EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR  Proc;
+
+      CopyMem (&Proc, Bytes + ReadOff, sizeof (Proc));
+      if ((Proc.Flags.NodeIsALeaf == EFI_ACPI_6_4_PPTT_NODE_IS_LEAF) &&
+          (Proc.Flags.AcpiProcessorIdValid == EFI_ACPI_6_4_PPTT_PROCESSOR_ID_VALID) &&
+          (Proc.AcpiProcessorId < 64u) &&
+          ((LiveCpuUidMask & (1ULL << Proc.AcpiProcessorId)) == 0ULL))
+      {
+        Drop = TRUE;
+        DroppedCores++;
+      }
+    }
+
+    NodeOffs[NodeCount]       = (UINT32)ReadOff;
+    NodeTypes[NodeCount]      = Hdr->Type;
+    NodeLens[NodeCount]       = Hdr->Length;
+    NodeDropped[NodeCount]    = Drop;
+    CacheReachable[NodeCount] = FALSE;
+    NodeCount++;
+    ReadOff += Hdr->Length;
+  }
+
+  if (DroppedCores == 0u) {
+    return;
+  }
+
+  // Mark every Type 1 cache structure reachable from a kept Type 0 processor
+  // hierarchy node, then propagate across NextLevelOfCache chains so private
+  // caches owned exclusively by dropped leaf cores are pruned cleanly too.
+  for (Idx = 0; Idx < NodeCount; Idx++) {
+    EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR  Proc;
+    UINT32                                 ResIdx;
+
+    if (NodeDropped[Idx] || (NodeTypes[Idx] != EFI_ACPI_6_4_PPTT_TYPE_PROCESSOR)) {
+      continue;
+    }
+
+    if (NodeLens[Idx] < sizeof (EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR)) {
+      return;
+    }
+
+    CopyMem (&Proc, Bytes + NodeOffs[Idx], sizeof (Proc));
+    if (Proc.NumberOfPrivateResources >
+        (UINT32)((NodeLens[Idx] - sizeof (Proc)) / sizeof (UINT32)))
+    {
+      return;
+    }
+
+    for (ResIdx = 0; ResIdx < Proc.NumberOfPrivateResources; ResIdx++) {
+      UINT32  ResOff;
+      UINTN   TargetIdx;
+
+      CopyMem (
+        &ResOff,
+        Bytes + NodeOffs[Idx] + sizeof (Proc) + (UINTN)ResIdx * sizeof (UINT32),
+        sizeof (ResOff)
+        );
+      if ((ResOff != 0u) &&
+          AppleAcpiPpttFindNodeIndex (NodeOffs, NodeCount, ResOff, &TargetIdx) &&
+          (NodeTypes[TargetIdx] == EFI_ACPI_6_4_PPTT_TYPE_CACHE))
+      {
+        CacheReachable[TargetIdx] = TRUE;
+      }
+    }
+  }
+
+  do {
+    Changed = FALSE;
+    for (Idx = 0; Idx < NodeCount; Idx++) {
+      UINT32  NextOff;
+      UINTN   TargetIdx;
+
+      if ((NodeTypes[Idx] != EFI_ACPI_6_4_PPTT_TYPE_CACHE) ||
+          !CacheReachable[Idx])
+      {
+        continue;
+      }
+
+      if (NodeLens[Idx] < sizeof (EFI_ACPI_6_3_PPTT_STRUCTURE_CACHE)) {
+        return;
+      }
+
+      CopyMem (
+        &NextOff,
+        Bytes + NodeOffs[Idx] + OFFSET_OF (EFI_ACPI_6_4_PPTT_STRUCTURE_CACHE, NextLevelOfCache),
+        sizeof (NextOff)
+        );
+      if ((NextOff != 0u) &&
+          AppleAcpiPpttFindNodeIndex (NodeOffs, NodeCount, NextOff, &TargetIdx) &&
+          (NodeTypes[TargetIdx] == EFI_ACPI_6_4_PPTT_TYPE_CACHE) &&
+          !CacheReachable[TargetIdx])
+      {
+        CacheReachable[TargetIdx] = TRUE;
+        Changed                   = TRUE;
+      }
+    }
+  } while (Changed);
+
+  DroppedCaches = 0;
+  WriteOff      = sizeof (EFI_ACPI_DESCRIPTION_HEADER);
+  KeptCount     = 0;
+  for (Idx = 0; Idx < NodeCount; Idx++) {
+    if ((NodeTypes[Idx] == EFI_ACPI_6_4_PPTT_TYPE_CACHE) && !CacheReachable[Idx]) {
+      NodeDropped[Idx] = TRUE;
+      DroppedCaches++;
+    }
+
+    if (!NodeDropped[Idx]) {
+      OldOffs[KeptCount] = NodeOffs[Idx];
+      NewOffs[KeptCount] = (UINT32)WriteOff;
+      KeptCount++;
+      WriteOff += NodeLens[Idx];
+    }
+  }
+
+  FinalLen = WriteOff;
+
+  // Validate all internal PPTT offset references before mutating the table so
+  // any unresolvable offset aborts the trim cleanly without corrupting PPTT.
+  for (Idx = 0; Idx < KeptCount; Idx++) {
+    UINTN   Off  = OldOffs[Idx];
+    UINT8   Type = Bytes[Off];
+    UINT8   Len  = Bytes[Off + 1u];
+    UINT32  Mapped;
+
+    if (Type == EFI_ACPI_6_4_PPTT_TYPE_PROCESSOR) {
+      EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR  Proc;
+      UINT32                                 ResIdx;
+
+      if (Len < sizeof (Proc)) {
+        return;
+      }
+      CopyMem (&Proc, Bytes + Off, sizeof (Proc));
+      if (Proc.NumberOfPrivateResources > (UINT32)((Len - sizeof (Proc)) / sizeof (UINT32))) {
+        return;
+      }
+      if (!AppleAcpiPpttRemapOffset (OldOffs, NewOffs, KeptCount, Proc.Parent, &Mapped)) {
+        return;
+      }
+      for (ResIdx = 0; ResIdx < Proc.NumberOfPrivateResources; ResIdx++) {
+        UINT32  ResOff;
+        CopyMem (&ResOff, Bytes + Off + sizeof (Proc) + (UINTN)ResIdx * sizeof (UINT32), sizeof (ResOff));
+        if (!AppleAcpiPpttRemapOffset (OldOffs, NewOffs, KeptCount, ResOff, &Mapped)) {
+          return;
+        }
+      }
+    } else if (Type == EFI_ACPI_6_4_PPTT_TYPE_CACHE) {
+      UINT32  NextOff;
+
+      if (Len < sizeof (EFI_ACPI_6_3_PPTT_STRUCTURE_CACHE)) {
+        return;
+      }
+      CopyMem (
+        &NextOff,
+        Bytes + Off + OFFSET_OF (EFI_ACPI_6_4_PPTT_STRUCTURE_CACHE, NextLevelOfCache),
+        sizeof (NextOff)
+        );
+      if (!AppleAcpiPpttRemapOffset (OldOffs, NewOffs, KeptCount, NextOff, &Mapped)) {
+        return;
+      }
+    }
+  }
+
+  for (Idx = 0; Idx < KeptCount; Idx++) {
+    UINT8  Type;
+    UINT8  Len;
+
+    ReadOff  = OldOffs[Idx];
+    WriteOff = NewOffs[Idx];
+    Type     = Bytes[ReadOff];
+    Len      = Bytes[ReadOff + 1u];
+
+    if (WriteOff != ReadOff) {
+      CopyMem (Bytes + WriteOff, Bytes + ReadOff, Len);
+    }
+
+    if (Type == EFI_ACPI_6_4_PPTT_TYPE_PROCESSOR) {
+      EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR  Proc;
+      UINT32                                 ResIdx;
+
+      CopyMem (&Proc, Bytes + WriteOff, sizeof (Proc));
+      if (Proc.Parent != 0u) {
+        UINT32  NewParent;
+        AppleAcpiPpttRemapOffset (OldOffs, NewOffs, KeptCount, Proc.Parent, &NewParent);
+        Proc.Parent = NewParent;
+        CopyMem (Bytes + WriteOff, &Proc, sizeof (Proc));
+      }
+      for (ResIdx = 0; ResIdx < Proc.NumberOfPrivateResources; ResIdx++) {
+        UINTN   ResByteOff = WriteOff + sizeof (Proc) + (UINTN)ResIdx * sizeof (UINT32);
+        UINT32  ResOff;
+        UINT32  NewResOff;
+
+        CopyMem (&ResOff, Bytes + ResByteOff, sizeof (ResOff));
+        if (ResOff != 0u) {
+          AppleAcpiPpttRemapOffset (OldOffs, NewOffs, KeptCount, ResOff, &NewResOff);
+          CopyMem (Bytes + ResByteOff, &NewResOff, sizeof (NewResOff));
+        }
+      }
+    } else if (Type == EFI_ACPI_6_4_PPTT_TYPE_CACHE) {
+      UINTN   NextByteOff = WriteOff + OFFSET_OF (EFI_ACPI_6_4_PPTT_STRUCTURE_CACHE, NextLevelOfCache);
+      UINT32  NextOff;
+      UINT32  NewNext;
+
+      CopyMem (&NextOff, Bytes + NextByteOff, sizeof (NextOff));
+      if (NextOff != 0u) {
+        AppleAcpiPpttRemapOffset (OldOffs, NewOffs, KeptCount, NextOff, &NewNext);
+        CopyMem (Bytes + NextByteOff, &NewNext, sizeof (NewNext));
+      }
+    }
+  }
+
+  Table->Length = (UINT32)FinalLen;
+  *TableSize    = FinalLen;
+  (VOID)DroppedCaches;
+  DEBUG ((
+    DEBUG_ERROR,
+    "%a: PPTT trimmed %u absent leaf core(s) and %u private cache(s) (len %u -> %u)\n",
+    __FUNCTION__,
+    DroppedCores,
+    DroppedCaches,
+    (UINT32)OrigLen,
+    (UINT32)FinalLen
+    ));
+}
+
 // EFI_STATUS AcpiPlatformInstallMadtTable(VOID) {
 //   //
 //   // We need to install an MADT - we can use the same table regardless of
@@ -388,6 +899,80 @@ AppleAcpiTrimMadtToAdt (
   
 //   return EFI_UNSUPPORTED;
 // }
+
+//
+// Modern Standby (S0 low-power idle) on aura's Windows boot.  aura publishes
+// /chosen/aura,windows-s0ix-v1 = 1 only when its boot config asks for it
+// (winsleep=1), and /chosen/aura,windows-psci-suspend-v1 = 1 when it
+// implements PSCI CPU_SUSPEND, which the board's _LPI states (and so
+// Windows' idle path under Modern Standby) depend on.  With both, set
+// LOW_POWER_S0_IDLE_CAPABLE in whichever FADT is being installed; otherwise
+// explicitly clear it so family or board FADTs that ship with the bit pre-set
+// never advertise Modern Standby on non-sleep boots.  Callers run this before
+// the table is checksummed.
+//
+STATIC
+BOOLEAN
+AppleAuraChosenFlag (
+  IN dt_node_t    *Chosen,
+  IN CONST CHAR8  *Name
+  )
+{
+  CONST VOID  *Property;
+  UINTN       Length = 0;
+  UINT32      Value;
+
+  // dt_prop, not dt_get_prop: an absent marker is the normal default and
+  // must not print a missing-property warning.
+  Property = (Chosen != NULL) ? dt_prop (Chosen, Name, &Length) : NULL;
+  if ((Property == NULL) || (Length != sizeof (Value))) {
+    return FALSE;
+  }
+
+  CopyMem (&Value, Property, sizeof (Value));
+  return (BOOLEAN)(Value == 1);
+}
+
+STATIC
+VOID
+AppleApplyS0ixPolicy (
+  IN OUT EFI_ACPI_DESCRIPTION_HEADER  *Header
+  )
+{
+  EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE  *Fadt;
+  dt_node_t                                  *Chosen;
+  BOOLEAN                                    S0ixRequested;
+  BOOLEAN                                    PsciSuspend;
+  BOOLEAN                                    WasSet;
+
+  if (Header->Signature != EFI_ACPI_1_0_FIXED_ACPI_DESCRIPTION_TABLE_SIGNATURE) {
+    return;
+  }
+
+  if (Header->Length < OFFSET_OF (EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE, Flags) + sizeof (UINT32)) {
+    DEBUG ((DEBUG_ERROR, "Aura S0ix: FADT too short (%u); flags untouched\n", Header->Length));
+    return;
+  }
+
+  Fadt          = (EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE *)Header;
+  Chosen        = dt_get ("/chosen");
+  S0ixRequested = AppleAuraChosenFlag (Chosen, "aura,windows-s0ix-v1");
+  PsciSuspend   = AppleAuraChosenFlag (Chosen, "aura,windows-psci-suspend-v1");
+
+  if (S0ixRequested && PsciSuspend) {
+    Fadt->Flags |= EFI_ACPI_6_3_LOW_POWER_S0_IDLE_CAPABLE;
+    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura S0ix: FADT LOW_POWER_S0_IDLE_CAPABLE set (flags 0x%08x)\n", Fadt->Flags));
+    return;
+  }
+
+  WasSet       = (BOOLEAN)((Fadt->Flags & EFI_ACPI_6_3_LOW_POWER_S0_IDLE_CAPABLE) != 0);
+  Fadt->Flags &= ~EFI_ACPI_6_3_LOW_POWER_S0_IDLE_CAPABLE;
+  if (S0ixRequested) {
+    DEBUG ((DEBUG_WARN, "Aura S0ix: requested without PSCI CPU_SUSPEND; FADT LOW_POWER_S0_IDLE_CAPABLE cleared (flags 0x%08x)\n", Fadt->Flags));
+  } else if (WasSet) {
+    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura S0ix: FADT LOW_POWER_S0_IDLE_CAPABLE cleared (flags 0x%08x)\n", Fadt->Flags));
+  }
+}
 
 STATIC
 EFI_STATUS
@@ -441,9 +1026,11 @@ AppleApplyUsbDisabledPolicy (
     AML_NODE_HANDLE  X0Node = NULL;
     AML_NODE_HANDLE  X1Node = NULL;
     AML_NODE_HANDLE  X2Node = NULL;
+    AML_NODE_HANDLE  X3Node = NULL;
     UINT64           X0En   = (!Disabled && (dt_get ("usb-drd0") != NULL)) ? 1 : 0;
     UINT64           X1En   = (!Disabled && (dt_get ("usb-drd1") != NULL)) ? 1 : 0;
     UINT64           X2En   = (!Disabled && (dt_get ("usb-drd2") != NULL)) ? 1 : 0;
+    UINT64           X3En   = (!Disabled && (dt_get ("usb-drd3") != NULL)) ? 1 : 0;
 
     if (!EFI_ERROR (AmlFindNode (Root, "\\_SB.X0EN", &X0Node)) && (X0Node != NULL)) {
       Status = AmlNameOpUpdateInteger ((AML_OBJECT_NODE_HANDLE)X0Node, X0En);
@@ -463,6 +1050,12 @@ AppleApplyUsbDisabledPolicy (
         goto Done;
       }
     }
+    if (!EFI_ERROR (AmlFindNode (Root, "\\_SB.X3EN", &X3Node)) && (X3Node != NULL)) {
+      Status = AmlNameOpUpdateInteger ((AML_OBJECT_NODE_HANDLE)X3Node, X3En);
+      if (EFI_ERROR (Status)) {
+        goto Done;
+      }
+    }
     Status = AmlSerializeDefinitionBlock (Root, &Updated);
     if (!EFI_ERROR (Status)) {
       gBS->FreePool (*Table);
@@ -470,8 +1063,8 @@ AppleApplyUsbDisabledPolicy (
       Updated = NULL;
       DEBUG ((
         DEBUG_INIT | DEBUG_INFO,
-        "Aura USB: policy applied (AUSD=%u X0EN=%llu X1EN=%llu X2EN=%llu)\n",
-        Disabled, X0En, X1En, X2En
+        "Aura USB: policy applied (AUSD=%u X0EN=%llu X1EN=%llu X2EN=%llu X3EN=%llu)\n",
+        Disabled, X0En, X1En, X2En, X3En
         ));
     }
   }
@@ -525,6 +1118,114 @@ AppleCpuFreqTableAdmitted (
     return FALSE;
   }
   DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura CPU frequency: SoC 0x%x manual ownership; publishing AURA8142\n", Value));
+  return TRUE;
+}
+
+//
+// TRUE when PEI published the wireless DART reservation HOB. It does so only
+// after authenticating the NWH2 v2 descriptor, which Aura writes once it has
+// powered apcie and armed its DART: the root complex behind PCI0 is up.
+//
+STATIC
+BOOLEAN
+ApplePcieHandoffPresent (
+  VOID
+  )
+{
+  STATIC CONST EFI_GUID                      HobGuid = NTASI_WIRELESS_DART_RESERVATION_HOB_GUID;
+  VOID                                       *GuidHob;
+  CONST NTASI_WIRELESS_DART_RESERVATION_HOB  *Reservation;
+
+  GuidHob = GetFirstGuidHob (&HobGuid);
+  if (GuidHob == NULL) {
+    return FALSE;
+  }
+  Reservation = GET_GUID_HOB_DATA (GuidHob);
+  return (GET_GUID_HOB_DATA_SIZE (GuidHob) >= sizeof (*Reservation)) &&
+         (Reservation->Signature == NTASI_WIRELESS_DART_RESERVATION_HOB_SIGNATURE) &&
+         (Reservation->Version == NTASI_WIRELESS_DART_RESERVATION_HOB_VERSION) &&
+         (Reservation->StructureSize == sizeof (*Reservation));
+}
+
+//
+// Boards that opt in via PcdApplePcieHandoffAcpiPolicy define \_SB.PCEN and
+// gate PCI0's _STA on it. Set it from ApplePcieHandoffPresent().
+//
+STATIC
+EFI_STATUS
+AppleApplyPcieHandoffPolicy (
+  IN OUT EFI_ACPI_COMMON_HEADER  **Table
+  )
+{
+  EFI_ACPI_DESCRIPTION_HEADER  *Header  = (EFI_ACPI_DESCRIPTION_HEADER *)*Table;
+  EFI_ACPI_DESCRIPTION_HEADER  *Updated = NULL;
+  AML_ROOT_NODE_HANDLE         Root     = NULL;
+  AML_NODE_HANDLE              Enable   = NULL;
+  BOOLEAN                      Present;
+  EFI_STATUS                   Status;
+
+  if (!FixedPcdGetBool (PcdApplePcieHandoffAcpiPolicy) ||
+      (Header->Signature != SIGNATURE_32 ('D', 'S', 'D', 'T')))
+  {
+    return EFI_SUCCESS;
+  }
+
+  Present = ApplePcieHandoffPresent ();
+  Status  = AmlParseDefinitionBlock (Header, &Root);
+  if (EFI_ERROR (Status)) {
+    goto Done;
+  }
+  Status = AmlFindNode (Root, "\\_SB.PCEN", &Enable);
+  if (EFI_ERROR (Status) || (Enable == NULL)) {
+    Status = EFI_COMPROMISED_DATA;
+    goto Done;
+  }
+  Status = AmlNameOpUpdateInteger ((AML_OBJECT_NODE_HANDLE)Enable, Present ? 1 : 0);
+  if (EFI_ERROR (Status)) {
+    goto Done;
+  }
+  Status = AmlSerializeDefinitionBlock (Root, &Updated);
+  if (!EFI_ERROR (Status)) {
+    gBS->FreePool (*Table);
+    *Table  = (EFI_ACPI_COMMON_HEADER *)Updated;
+    Updated = NULL;
+    DEBUG ((
+      DEBUG_INIT | DEBUG_INFO,
+      "Aura PCIe: %a (PCEN=%u)\n",
+      Present ? "handoff present; PCI0 published" : "no handoff from Aura this boot; PCI0 hidden",
+      Present ? 1U : 0U
+      ));
+  }
+
+Done:
+  if (Updated != NULL) {
+    gBS->FreePool (Updated);
+  }
+  if (Root != NULL) {
+    AmlDeleteTree (Root);
+  }
+  return Status;
+}
+
+STATIC
+BOOLEAN
+AppleMcfgTableAdmitted (
+  IN CONST EFI_ACPI_DESCRIPTION_HEADER  *Table,
+  IN UINTN                              Size
+  )
+{
+  if (Size < sizeof (*Table)) {
+    return FALSE;
+  }
+  if ((Table->Signature != SIGNATURE_32 ('M', 'C', 'F', 'G')) ||
+      !FixedPcdGetBool (PcdApplePcieHandoffAcpiPolicy))
+  {
+    return TRUE;
+  }
+  if (!ApplePcieHandoffPresent ()) {
+    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura PCIe: no handoff from Aura this boot; MCFG withheld\n"));
+    return FALSE;
+  }
   return TRUE;
 }
 
@@ -621,6 +1322,51 @@ AppleN1TableAdmitted (
   DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura N1: cold ROM and clean SID0 verified; publishing AURA8130\n"));
   return TRUE;
 }
+
+#define J804_MEDIA_CAPS_CALL  0x4A384D4544434150ULL /* "J8MEDCAP" */
+#define J804_MEDIA_CAPS_ACK   0x4A384D45444F4BULL   /* "J8MEDOK\0" */
+#define J804_MEDIA_CAP_AUDIO  (1ULL << 0)
+#define J804_MEDIA_CAP_ISP    (1ULL << 1)
+
+STATIC
+BOOLEAN
+AppleJ804MediaTableAdmitted (
+  IN CONST EFI_ACPI_DESCRIPTION_HEADER  *Table,
+  IN UINTN                              Size
+  )
+{
+  UINT64        RequiredCap = 0;
+  ARM_HVC_ARGS  Call;
+
+  if ((Size < sizeof (*Table)) ||
+      (Table->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')))
+  {
+    return TRUE;
+  }
+
+  if (CompareMem (&Table->OemTableId, "J804AUD0", 8) == 0) {
+    RequiredCap = J804_MEDIA_CAP_AUDIO;
+  } else if (CompareMem (&Table->OemTableId, "J804ISP0", 8) == 0) {
+    RequiredCap = J804_MEDIA_CAP_ISP;
+  } else {
+    return TRUE;
+  }
+
+  ZeroMem (&Call, sizeof (Call));
+  Call.Arg0 = J804_MEDIA_CAPS_CALL;
+  ArmCallHvc (&Call);
+  if ((Call.Arg0 != J804_MEDIA_CAPS_ACK) || ((Call.Arg1 & RequiredCap) == 0ULL)) {
+    DEBUG ((
+      DEBUG_INIT | DEBUG_INFO,
+      "Aura J804 media: cap 0x%lx not armed by EL2; withholding %.8a\n",
+      RequiredCap,
+      (CONST CHAR8 *)&Table->OemTableId
+      ));
+    return FALSE;
+  }
+
+  return TRUE;
+}
 /**
   Entrypoint of Acpi Platform driver.
 
@@ -651,13 +1397,17 @@ AcpiPlatformEntryPoint (
   UINTN                          Size;
   UINT32                         Signature;
   BOOLEAN                        BoardFadtInstalled;
+  BOOLEAN                        StaticGpuTableSeen;
+  BOOLEAN                        StaticGpuTableInstalled;
   BOOLEAN                        Nv2Armed;
 
-  Instance           = 0;
-  CurrentTable       = NULL;
-  TableHandle        = 0;
-  BoardFadtInstalled = FALSE;
-  Nv2Armed           = FALSE;
+  Instance                 = 0;
+  CurrentTable             = NULL;
+  TableHandle              = 0;
+  BoardFadtInstalled       = FALSE;
+  StaticGpuTableSeen       = FALSE;
+  StaticGpuTableInstalled  = FALSE;
+  Nv2Armed                 = FALSE;
 
   DEBUG((DEBUG_ERROR, "%a: AcpiPlatform driver started\n", __FUNCTION__));
 
@@ -686,6 +1436,17 @@ AcpiPlatformEntryPoint (
   //
   // Read tables from the storage file.
   //
+  Nv2Armed = AuroraNv2IsArmed ();
+  UINT64   LiveCpuUidMask = 0ULL;
+  BOOLEAN  HasLiveCpuMask = FALSE;
+  {
+    EFI_FIRMWARE_VOLUME2_PROTOCOL  *SocFwVol = NULL;
+    if (!EFI_ERROR (LocateFvInstanceWithTables ((EFI_GUID *)PcdGetPtr (PcdSocAcpiTableStorageFile), &SocFwVol)) &&
+        (SocFwVol != NULL))
+    {
+      HasLiveCpuMask = AppleAcpiBuildLiveCpuUidMask (SocFwVol, &LiveCpuUidMask);
+    }
+  }
   while (Status == EFI_SUCCESS) {
     Status = FwVol->ReadSection (
                       FwVol,
@@ -698,6 +1459,23 @@ AcpiPlatformEntryPoint (
                       );
     if (!EFI_ERROR (Status)) {
       //
+      // Under FEAT_NV2 Virtual EL2, Hyper-V (hvaa64.exe) owns the MADT GICv3
+      // controller and Aura emulates GICD/GICR/CPUIF. Suppress board-FV CSRT
+      // (e.g. J514sBoardPkg/AcpiTables/CSRT.aslc) just like SoC-FV CSRT so
+      // Windows does not bind HalExtAppleInterruptController against AIC3.
+      //
+      if (Nv2Armed &&
+          (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
+           SIGNATURE_32 ('C', 'S', 'R', 'T')))
+      {
+        DEBUG ((DEBUG_ERROR, "%a: FEAT_NV2 armed -> skipping device CSRT (Hyper-V uses MADT GICv3)\n", __FUNCTION__));
+        gBS->FreePool (CurrentTable);
+        Instance++;
+        CurrentTable = NULL;
+        continue;
+      }
+
+      //
       // Add the table
       //
       TableHandle = 0;
@@ -705,6 +1483,15 @@ AcpiPlatformEntryPoint (
       TableSize = ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Length;
       ASSERT (Size >= TableSize);
       Signature = ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature;
+
+      // Record before any fail-closed admission gate runs so a board that
+      // ships a static GPU SSDT and intentionally withholds it never falls
+      // back to publishing generic AURAAGX0.
+      if ((Size >= sizeof (EFI_ACPI_DESCRIPTION_HEADER)) &&
+          IsStaticGpuSsdt ((CONST EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable))
+      {
+        StaticGpuTableSeen = TRUE;
+      }
 
       // A withheld table is released and skipped like any other: the next
       // ReadSection must allocate afresh (CurrentTable == NULL) and read the
@@ -718,9 +1505,11 @@ AcpiPlatformEntryPoint (
       }
       if (!AppleN1TableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
           !AppleMtpTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
+          !AppleJ804MediaTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
+          !AppleMcfgTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
           !AppleG17GpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
           !AppleJ813DisplayTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
-          !AppleJ516cGpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size))
+          !AuraBoardGpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size))
       {
         gBS->FreePool (CurrentTable);
         CurrentTable = NULL;
@@ -733,12 +1522,31 @@ AcpiPlatformEntryPoint (
         gBS->FreePool (CurrentTable);
         return EFI_ABORTED;
       }
+      Status = AppleApplyPcieHandoffPolicy (&CurrentTable);
+      if (EFI_ERROR (Status)) {
+        DEBUG ((DEBUG_ERROR, "Aura PCIe: policy rejected; DSDT publication aborted: %r\n", Status));
+        gBS->FreePool (CurrentTable);
+        return EFI_ABORTED;
+      }
       TableSize = ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Length;
+      if (HasLiveCpuMask &&
+          ((((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
+            SIGNATURE_32 ('S', 'S', 'D', 'T')) ||
+           (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
+            SIGNATURE_32 ('D', 'S', 'D', 'T'))))
+      {
+        AppleAcpiPatchCpuSsdtMask (&CurrentTable, &TableSize, LiveCpuUidMask);
+      }
+      AppleApplyS0ixPolicy ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable);
 
       //
       // Checksum ACPI table
       //
       AppleAcpiPlatformChecksum ((UINT8 *)CurrentTable, TableSize);
+
+      if (IsStaticGpuSsdt ((CONST EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)) {
+        StaticGpuTableInstalled = TRUE;
+      }
 
       //
       // Install ACPI table
@@ -793,6 +1601,8 @@ AcpiPlatformEntryPoint (
   // Read tables from the storage file.
   //
   Nv2Armed = AuroraNv2IsArmed ();
+  {
+
   while (Status == EFI_SUCCESS) {
     Status = FwVol2->ReadSection (
                       FwVol2,
@@ -842,12 +1652,34 @@ AcpiPlatformEntryPoint (
         if (!Nv2Armed) {
           AppleAcpiStripMadtGicMsiFrames ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, &TableSize);
         }
+      } else if (HasLiveCpuMask &&
+                 ((((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
+                   SIGNATURE_32 ('S', 'S', 'D', 'T')) ||
+                  (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
+                   SIGNATURE_32 ('D', 'S', 'D', 'T'))))
+      {
+        AppleAcpiPatchCpuSsdtMask (&CurrentTable, &TableSize, LiveCpuUidMask);
+      } else if (HasLiveCpuMask &&
+                 (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
+                  EFI_ACPI_6_3_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE_STRUCTURE_SIGNATURE))
+      {
+        AppleAcpiTrimPpttToUidMask (
+          (EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable,
+          &TableSize,
+          LiveCpuUidMask
+          );
       }
+
+      AppleApplyS0ixPolicy ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable);
 
       //
       // Checksum ACPI table
       //
       AppleAcpiPlatformChecksum ((UINT8 *)CurrentTable, TableSize);
+
+      if (IsStaticGpuSsdt ((CONST EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)) {
+        StaticGpuTableInstalled = TRUE;
+      }
 
       //
       // Install ACPI table
@@ -874,6 +1706,7 @@ AcpiPlatformEntryPoint (
       Instance++;
       CurrentTable = NULL;
     }
+  }
   }
 
 
@@ -910,10 +1743,16 @@ AcpiPlatformEntryPoint (
       TableSize = ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Length;
       ASSERT (Size >= TableSize);
 
+      AppleApplyS0ixPolicy ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable);
+
       //
       // Checksum ACPI table
       //
       AppleAcpiPlatformChecksum ((UINT8 *)CurrentTable, TableSize);
+
+      if (IsStaticGpuSsdt ((CONST EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)) {
+        StaticGpuTableInstalled = TRUE;
+      }
 
       //
       // Install ACPI table
@@ -1001,10 +1840,16 @@ AcpiPlatformEntryPoint (
       TableSize = ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Length;
       ASSERT (Size >= TableSize);
 
+      AppleApplyS0ixPolicy ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable);
+
       //
       // Checksum ACPI table
       //
       AppleAcpiPlatformChecksum ((UINT8 *)CurrentTable, TableSize);
+
+      if (IsStaticGpuSsdt ((CONST EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)) {
+        StaticGpuTableInstalled = TRUE;
+      }
 
       //
       // Install ACPI table
@@ -1048,7 +1893,7 @@ AcpiPlatformEntryPoint (
   // a POST display PDO only when one translated memory resource contains the
   // boot framebuffer interval; a static ASL table cannot satisfy that rule.
   Status = NtasiInstallDisplayTable (AcpiTable);
-  if (EFI_ERROR (Status)) {
+  if (EFI_ERROR (Status) && (Status != EFI_NOT_FOUND)) {
     DEBUG ((DEBUG_ERROR, "AppleDisplay ACPI: SSDT installation failed: %r\n", Status));
     return EFI_ABORTED;
   }
@@ -1065,7 +1910,19 @@ AcpiPlatformEntryPoint (
 
 #if NTASI_GPU_RESOURCE_PROFILE
   NtasiPublishGpuIfEnabled (AcpiTable);
+  StaticGpuTableInstalled = TRUE;
 #endif
+
+  // Fallback live-ADT unified GPU + Display SSDT (AURAAGX0) for boards that do
+  // not ship a board-specific GPU SSDT. Non-fatal and opt-in via Aura marker.
+  // Never fall back when a board shipped a static GPU SSDT whose fail-closed
+  // gate intentionally withheld it.
+  if (!StaticGpuTableSeen && !StaticGpuTableInstalled) {
+    EFI_STATUS  GenGpuStatus = AuraInstallGenericGpuTable (AcpiTable);
+    if (EFI_ERROR (GenGpuStatus) && (GenGpuStatus != EFI_NOT_FOUND)) {
+      DEBUG ((DEBUG_ERROR, "Aura Generic GPU ACPI: SSDT installation failed: %r\n", GenGpuStatus));
+    }
+  }
 
 #if NTASI_ENABLE_WIRELESS_DART_HANDOFF
   //
@@ -1111,12 +1968,11 @@ AcpiPlatformEntryPoint (
   // resource away from a devnode that boots -- see the block comment on
   // NtasiInstallBatteryTable for why the SMC windows stay with SMCG.
   //
-  // Unconditional: every build publishes BAT0. The publication is empty-_CRS
-  // and read-only, so it cannot take a resource from a devnode that boots or
-  // touch power hardware; see the block comment on NtasiInstallBatteryTable.
-  //
+  // Publish BAT0 (NTAS0053) on laptop platforms; desktops return EFI_NOT_FOUND
+  // cleanly so Windows does not enumerate a phantom battery on Mac mini /
+  // Mac Studio / Mac Pro / iMac.
   Status = NtasiInstallBatteryTable (AcpiTable);
-  if (EFI_ERROR (Status)) {
+  if (EFI_ERROR (Status) && (Status != EFI_NOT_FOUND)) {
     DEBUG ((DEBUG_ERROR, "AppleBattery ACPI: SSDT installation failed: %r\n", Status));
   }
 
@@ -1125,6 +1981,45 @@ AcpiPlatformEntryPoint (
   EFI_STATUS  UsbAcpiStatus = AuraInstallUsbTables (AcpiTable);
   if (EFI_ERROR (UsbAcpiStatus) && (UsbAcpiStatus != EFI_NOT_FOUND)) {
     DEBUG ((DEBUG_ERROR, "Aura USB-C/USB4 ACPI: SSDT installation failed: %r\n", UsbAcpiStatus));
+  }
+
+  // Publish universal Apple M-Series PMP (\_SB.PMP0, _HID "AURAPMP0") +
+  // CRC32-verified 'PMPH' live-ADT handoff blob when /arm-io/pmp* is present.
+  // Non-fatal by construction (empty _CRS, no IRQ, no shared-window conflict).
+  EFI_STATUS  PmpAcpiStatus = AuraInstallPmpTable (AcpiTable);
+  if (EFI_ERROR (PmpAcpiStatus) && (PmpAcpiStatus != EFI_NOT_FOUND)) {
+    DEBUG ((DEBUG_ERROR, "Aura PMP ACPI: SSDT installation failed: %r\n", PmpAcpiStatus));
+  }
+
+  // Publish Aurora Windows Secure Boot & SEP Attestation (\_SB.SEC0, _HID "AURASEC0")
+  // + CRC32-verified 'SEC1' reserved handoff blob when /chosen/aura,windows-secboot-v1
+  // is present. Non-fatal by construction (empty _CRS, no IRQ).
+  EFI_STATUS  SecBootAcpiStatus = AuraInstallSecBootTable (AcpiTable);
+  if (EFI_ERROR (SecBootAcpiStatus) && (SecBootAcpiStatus != EFI_NOT_FOUND)) {
+    DEBUG ((DEBUG_ERROR, "Aura SecBoot ACPI: SSDT installation failed: %r\n", SecBootAcpiStatus));
+  }
+
+  // Publish universal Modern Standby LPS0 (\_SB.LPS0, _HID PNP0D80) SSDT only
+  // when both /chosen/aura,windows-s0ix-v1 == 1 and
+  // /chosen/aura,windows-psci-suspend-v1 == 1. Non-fatal by construction.
+  EFI_STATUS  Lps0AcpiStatus = AuraInstallLps0Table (AcpiTable);
+  if (EFI_ERROR (Lps0AcpiStatus) && (Lps0AcpiStatus != EFI_NOT_FOUND)) {
+    DEBUG ((DEBUG_ERROR, "Aura LPS0 ACPI: SSDT installation failed: %r\n", Lps0AcpiStatus));
+  }
+
+  // Publish universal ACPI Time and Alarm Device (\_SB.AWAC, _HID ACPI000E)
+  // SSDT only when Aura advertises /chosen/aura,rtc-tad-v1 == 1.
+  EFI_STATUS  RtcAcpiStatus = AuraInstallRtcTable (AcpiTable);
+  if (EFI_ERROR (RtcAcpiStatus) && (RtcAcpiStatus != EFI_NOT_FOUND)) {
+    DEBUG ((DEBUG_ERROR, "Aura RTC ACPI: SSDT installation failed: %r\n", RtcAcpiStatus));
+  }
+
+  // Publish universal Touch ID (\_SB.MESA, _HID "NTAS00B0") SSDT from live ADT
+  // SPI discovery when Aura EL2 arms J8MEDCAP bit 2 + "MESAJ804" handoff.
+  // Non-fatal by construction.
+  EFI_STATUS  MesaAcpiStatus = AuraInstallMesaTable (AcpiTable);
+  if (EFI_ERROR (MesaAcpiStatus) && (MesaAcpiStatus != EFI_NOT_FOUND)) {
+    DEBUG ((DEBUG_ERROR, "Aura MESA ACPI: SSDT installation failed: %r\n", MesaAcpiStatus));
   }
 
   //

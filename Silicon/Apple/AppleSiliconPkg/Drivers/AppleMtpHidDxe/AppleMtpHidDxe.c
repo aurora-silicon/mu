@@ -1087,29 +1087,66 @@ MtpLoadTrackpadFirmware (
   *OutLen = 0u;
   AsciiStrCpyS (SourceOut, SourceCap, "NONE");
 
-  // 1. Fast path: FAT ESP (\EFI\Aurora\tpmtfw.bin)
+  // 1. Fast path: FAT ESP (\EFI\Aurora\tpmtfw-<target>.bin, then \EFI\Aurora\tpmtfw.bin)
+  //    Never cross-load another board's suffixed blob on a shared ESP.
   if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &Count, &Handles)) &&
       (Handles != NULL))
   {
-    STATIC CONST CHAR16 *CONST  EspPaths[] = {
-      L"\\EFI\\Aurora\\tpmtfw.bin",
-      L"\\EFI\\Aurora\\tpmtfw-j813.bin",
-      L"\\EFI\\Aurora\\tpmtfw-j516c.bin"
-    };
-    for (I = 0u; I < Count; I++) {
-      EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs   = NULL;
-      EFI_FILE_PROTOCOL                *Root = NULL;
-      UINTN                            P;
+    CHAR16       BoardPath[64];
+    CONST CHAR16 *EspPaths[2];
+    UINTN        PathCount = 0u;
+    dt_node_t    *DtRoot   = dt_get ("/");
 
-      if (EFI_ERROR (gBS->HandleProtocol (Handles[I], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs)) ||
-          (Fs == NULL) || EFI_ERROR (Fs->OpenVolume (Fs, &Root)) || (Root == NULL))
-      {
-        continue;
+    if (DtRoot != NULL) {
+      UINTN        TargetLen = 0u;
+      CONST CHAR8  *Target   = (CONST CHAR8 *)dt_node_prop (DtRoot, "target-type", &TargetLen);
+      if ((Target != NULL) && (TargetLen > 0u)) {
+        STATIC CONST CHAR16  Prefix[] = L"\\EFI\\Aurora\\tpmtfw-";
+        STATIC CONST CHAR16  Suffix[] = L".bin";
+        UINTN                Pos      = 0u;
+        UINTN                TIdx;
+        UINTN                Added    = 0u;
+
+        for (TIdx = 0u; Prefix[TIdx] != L'\0'; TIdx++) {
+          BoardPath[Pos++] = Prefix[TIdx];
+        }
+        for (TIdx = 0u; (TIdx < TargetLen) && (Target[TIdx] != '\0') && (Added < 24u); TIdx++) {
+          CHAR8  Ch = Target[TIdx];
+          if ((Ch >= 'A') && (Ch <= 'Z')) {
+            Ch = (CHAR8)(Ch - 'A' + 'a');
+          }
+          if (((Ch >= 'a') && (Ch <= 'z')) || ((Ch >= '0') && (Ch <= '9')) || (Ch == '-') || (Ch == '_')) {
+            BoardPath[Pos++] = (CHAR16)(UINT8)Ch;
+            Added++;
+          } else {
+            Added = 0u;
+            break;
+          }
+        }
+        if (Added > 0u) {
+          for (TIdx = 0u; Suffix[TIdx] != L'\0'; TIdx++) {
+            BoardPath[Pos++] = Suffix[TIdx];
+          }
+          BoardPath[Pos]         = L'\0';
+          EspPaths[PathCount++] = BoardPath;
+        }
       }
+    }
+    EspPaths[PathCount++] = L"\\EFI\\Aurora\\tpmtfw.bin";
 
-      for (P = 0u; P < ARRAY_SIZE (EspPaths); P++) {
-        EFI_FILE_PROTOCOL  *File  = NULL;
-        UINTN              ReadSz = MaxBytes;
+    for (UINTN P = 0u; P < PathCount; P++) {
+      for (I = 0u; I < Count; I++) {
+        EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs   = NULL;
+        EFI_FILE_PROTOCOL                *Root = NULL;
+        EFI_FILE_PROTOCOL                *File = NULL;
+        UINTN                            ReadSz = MaxBytes;
+
+        if (EFI_ERROR (gBS->HandleProtocol (Handles[I], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs)) ||
+            (Fs == NULL) || EFI_ERROR (Fs->OpenVolume (Fs, &Root)) || (Root == NULL))
+        {
+          continue;
+        }
+
         if (!EFI_ERROR (Root->Open (Root, &File, (CHAR16 *)EspPaths[P], EFI_FILE_MODE_READ, 0)) && (File != NULL)) {
           if (!EFI_ERROR (File->Read (File, &ReadSz, OutBuf)) &&
               (ReadSz >= APPLE_MTP_FW_HDR_SIZE) &&
@@ -1125,9 +1162,9 @@ MtpLoadTrackpadFirmware (
 
           File->Close (File);
         }
-      }
 
-      Root->Close (Root);
+        Root->Close (Root);
+      }
     }
 
     FreePool (Handles);
@@ -1221,18 +1258,24 @@ MtpBoardRequiresSmcGpioReset (
   VOID
   )
 {
-  dt_node_t    *Root;
-  CONST CHAR8  *Target;
-  UINTN        Len = 0u;
+  dt_node_t  *Root;
+  dt_node_t  *MtNode;
+  UINTN      Len = 0u;
+
+  if (PcdGetBool (PcdAppleMtpRequireSmcGpioReset)) {
+    return TRUE;
+  }
 
   Root = dt_get ("/");
   if (Root == NULL) {
     return FALSE;
   }
 
-  Target = (CONST CHAR8 *)dt_node_prop (Root, "target-type", &Len);
-  if ((Target != NULL) && (Len >= 4u) && (AsciiStrnCmp (Target, "J815", 4u) == 0)) {
-    // J815 macOS 27.x trackpad FW requires SMC GPIO 28 (gP1c) AFE reset around FW load.
+  MtNode = dt_find (Root, "/arm-io/dockchannel-mtp/mtp-transport/multi-touch");
+  if ((MtNode != NULL) && (dt_prop (MtNode, "function-ipd-pwr-seq-control", &Len) != NULL)) {
+    // Boards declaring an IPD power-sequence GPIO (e.g. J700/J804) require SMC
+    // GPIO sequencing around trackpad firmware load. Plain function-afe-reset
+    // is intentionally NOT matched so J813/J516c UEFI SimplePointer stays active.
     return TRUE;
   }
 
@@ -1452,6 +1495,93 @@ MtpStagingRangeIsReservedInGcd (
   return Safe;
 }
 
+/**
+  Where this guest reaches the MTP staging carveout.
+
+  The carveout's physical address (PcdAppleMtpStagingBase) is only identity-mapped for the guest
+  while it lies inside guest RAM; MemoryInitPeiLib then reserves it. When the host keeps it
+  outside guest RAM (MemoryInitPeiLib: "active J813 MTP lies outside guest RAM", the J813
+  layout with a chainloaded resident), the only guest view is the window the hypervisor backs
+  with the same pages at the IOP's DART address, IPA PcdAppleMtpStagingDva (mtp_handoff.c
+  mtp_handoff_map_guest_staging()). That is also the address Windows' AppleMtpHid maps (MTP.asl
+  _CRS). Writing the physical address there faulted in this driver (FAR 0x100200F8000).
+
+  Map that window as uncached-capable MMIO space, write-back, non-executable, and use it. It is
+  not RAM in the UEFI memory map, so no OS allocates it.
+**/
+STATIC
+EFI_STATUS
+MtpResolveStagingVa (
+  IN  UINT64  StagingPa,
+  IN  UINT32  StagingSize,
+  OUT UINT64  *StagingVa
+  )
+{
+  EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Desc;
+  UINT64                           Window;
+  EFI_STATUS                       Status;
+
+  *StagingVa = 0ULL;
+  if ((StagingPa == 0ULL) || (StagingSize == 0u) || (gDS == NULL)) {
+    return EFI_NOT_FOUND;
+  }
+
+  Status = gDS->GetMemorySpaceDescriptor (StagingPa, &Desc);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  if (Desc.GcdMemoryType != EfiGcdMemoryTypeNonExistent) {
+    // Inside guest RAM: PEI reserved it (or it is system memory, which the gate refuses).
+    *StagingVa = StagingPa;
+    return EFI_SUCCESS;
+  }
+
+  Window = PcdGet64 (PcdAppleMtpStagingDva);
+  if ((Window == 0ULL) || (Window > MAX_UINT64 - StagingSize)) {
+    return EFI_NOT_FOUND;
+  }
+
+  Status = gDS->GetMemorySpaceDescriptor (Window, &Desc);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  if (Desc.GcdMemoryType == EfiGcdMemoryTypeNonExistent) {
+    Status = gDS->AddMemorySpace (
+                    EfiGcdMemoryTypeMemoryMappedIo,
+                    Window,
+                    StagingSize,
+                    EFI_MEMORY_UC | EFI_MEMORY_WC | EFI_MEMORY_WT | EFI_MEMORY_WB | EFI_MEMORY_XP
+                    );
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_ERROR, "MTPHID: cannot add staging window 0x%Lx/+0x%x: %r\n", Window, StagingSize, Status));
+      return Status;
+    }
+  } else if ((Desc.GcdMemoryType != EfiGcdMemoryTypeMemoryMappedIo) ||
+             (Desc.BaseAddress + Desc.Length < Window + StagingSize))
+  {
+    DEBUG ((DEBUG_ERROR, "MTPHID: staging window 0x%Lx is already GCD type %d; refusing\n", Window, Desc.GcdMemoryType));
+    return EFI_ACCESS_DENIED;
+  }
+
+  Status = gDS->SetMemorySpaceAttributes (Window, StagingSize, EFI_MEMORY_WB | EFI_MEMORY_XP);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "MTPHID: cannot map staging window 0x%Lx/+0x%x: %r\n", Window, StagingSize, Status));
+    return Status;
+  }
+
+  DEBUG ((
+    DEBUG_INFO,
+    "MTPHID: staging 0x%Lx lies outside guest RAM; using its guest window 0x%Lx/+0x%x\n",
+    StagingPa,
+    Window,
+    StagingSize
+    ));
+  *StagingVa = Window;
+  return EFI_SUCCESS;
+}
+
 STATIC
 BOOLEAN
 MtpPolicyDisabledInAdt (
@@ -1555,8 +1685,11 @@ AppleMtpHidDxeInitialize (
   // [StagingVa, StagingVa + StagingSize) DMA + 'MTPH' handoff window without
   // overlapping live DXE SystemMemory in the GCD map.
   //
-  StagingVa   = PcdGet64 (PcdAppleMtpStagingBase);
   StagingSize = PcdGet32 (PcdAppleMtpStagingSize);
+  if (EFI_ERROR (MtpResolveStagingVa (PcdGet64 (PcdAppleMtpStagingBase), StagingSize, &StagingVa))) {
+    StagingVa = 0ULL;
+  }
+
   if ((StagingVa == 0ULL) ||
       (StagingSize < (APPLE_MTP_HANDOFF_OFFSET + sizeof (APPLE_MTP_PREBOOT_HANDOFF_RECORD))) ||
       !MtpStagingRangeIsReservedInGcd (StagingVa, (UINT64)StagingSize))

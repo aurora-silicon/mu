@@ -1222,16 +1222,16 @@ AppleMtpCoreAdoptHandoff (
 //
 #define MTP_TP_REPORT_ID         0x75u
 #define MTP_TP_HDR_LEN           38u
-#define MTP_TP_FINGER_COUNT_OFF  18u
-#define MTP_TP_BUTTONS_OFF       24u
+#define MTP_TP_FINGER_COUNT_OFF  22u
+#define MTP_TP_BUTTONS_OFF       23u
 #define MTP_TP_FINGER_STRIDE     30u
 #define MTP_TP_FINGER_X_OFF      4u
 #define MTP_TP_FINGER_Y_OFF      6u
 #define MTP_TP_FINGER_MAJOR_OFF  18u
 #define SPI_TP_REPORT_ID         0x02u
 #define SPI_TP_HDR_LEN           46u
-#define SPI_TP_FINGER_COUNT_OFF  20u
-#define SPI_TP_BUTTONS_OFF       1u
+#define SPI_TP_FINGER_COUNT_OFF  30u
+#define SPI_TP_BUTTONS_OFF       31u
 #define TP_JUMP_GUARD_RAW        3500
 #define TP_MOTION_DIVISOR        4
 #define TP_MOTION_STEP_CLAMP     96

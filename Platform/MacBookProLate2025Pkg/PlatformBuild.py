@@ -23,6 +23,7 @@ from edk2toolext.invocables.edk2_setup import SetupSettingsManager
 from edk2toolext.invocables.edk2_update import UpdateSettingsManager
 
 PLATFORM = "MacBookProLate2025"
+DEVICE = "j704"
 
 
 class SettingsManager(ApplePlatformSettings, UpdateSettingsManager, SetupSettingsManager,
@@ -32,6 +33,7 @@ class SettingsManager(ApplePlatformSettings, UpdateSettingsManager, SetupSetting
 
 class PlatformBuilder(ApplePlatformBuilder, UefiBuilder, BuildSettingsManager):
     PLATFORM = PLATFORM
+    DEVICE = DEVICE
 
     def __init__(self):
         UefiBuilder.__init__(self)

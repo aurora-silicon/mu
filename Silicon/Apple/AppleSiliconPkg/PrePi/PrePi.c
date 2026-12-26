@@ -169,7 +169,7 @@ VOID Main(IN VOID *StackBase, IN UINTN StackSize, IN VOID *DeviceTreePtr, IN UIN
         CpuDeadLoop();
     }
 
-    MuCheckpoint(0x12); J804_GPU_RESERVE_POOL_HOB ();
+    MuCheckpoint(0x12);
 
     //
     // Publish where m1n1 actually loaded us, for consumers in later phases.
@@ -254,12 +254,8 @@ UINT32 InitializeUART(VOID)
     // whenever handing a new .fd over, and grep the log for it before trusting
     // anything else in that log.
     //
-#if defined(J804_WINDOWS)
-    DEBUG((EFI_D_INFO | EFI_D_LOAD, "J804 firmware build marker: J804-MU-WIN-001 (from J804-MU-M1-001)\n"));
-#elif defined(J804_M1)
-    DEBUG((EFI_D_INFO | EFI_D_LOAD, "J804 firmware build marker: J804-MU-M1-001 (from J873-MU-005)\n"));
-#elif SILICON_PLATFORM == 8152
-    DEBUG((EFI_D_INFO | EFI_D_LOAD, "J873 firmware build marker: J873-MU-005\n"));
+#if defined (SILICON_PLATFORM) && (SILICON_PLATFORM == 8152)
+    DEBUG((EFI_D_INFO | EFI_D_LOAD, "Aurora Mu UEFI (unified-windows, T8152)\n"));
 #else
     DEBUG((EFI_D_INFO | EFI_D_LOAD, "Aurora Mu UEFI (unified-windows)\n"));
 #endif

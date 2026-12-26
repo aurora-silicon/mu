@@ -1,0 +1,18 @@
+## @file
+#  J616sBoardPkg -- ACPI describing the logic board of MacBook Pro (16-inch, M4 Pro, 2024).
+#
+#  Copyright (c) 2026 Aurora Silicon
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  DEC_SPECIFICATION              = 0x00010005
+  PACKAGE_NAME                   = J616sBoardPkg
+  PACKAGE_GUID                   = BB571DC9-805C-4B6B-8AD2-3D1E2C41EF6E
+  PACKAGE_VERSION                = 1.0
+
+[Includes.common]
+  AcpiTables
+
+[Guids.common]
+  gJ616sBoardPkgTokenSpaceGuid = { 0xd92d7de7, 0x7d32, 0x45bf, { 0xa2, 0x1d, 0x5f, 0x90, 0x9b, 0x6f, 0x84, 0x2b } }

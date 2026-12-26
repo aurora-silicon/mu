@@ -1,0 +1,18 @@
+## @file
+#  J714sBoardPkg -- ACPI describing the logic board of the MacBook Pro (14-inch, M5 Pro, 2026).
+#
+#  Copyright (c) 2026 Aurora Silicon
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  DEC_SPECIFICATION              = 0x00010005
+  PACKAGE_NAME                   = J714sBoardPkg
+  PACKAGE_GUID                   = A2ECF1F9-A8E3-48E4-878D-788CB58358DA
+  PACKAGE_VERSION                = 1.0
+
+[Includes.common]
+  AcpiTables
+
+[Guids.common]
+  gJ714sBoardPkgTokenSpaceGuid = { 0x4b77c034, 0xb695, 0x4527, { 0x90, 0x8a, 0x82, 0x37, 0x86, 0xef, 0x02, 0x61 } }

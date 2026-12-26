@@ -3465,6 +3465,7 @@ static JIT_INSN_STATUS JitTranslateOne(JIT_EMIT *E, const CSM_U8 *Code, CSM_U32 
         EmitMul(E, CSM_TRUE, A64_X0, A64_X0, A64_X1);
         EmitLdrX(E, A64_X1, A64_X19, (CSM_U32)CSM_OFFSETOF(CSM_CPU_STATE, LastRawTsc));
         EmitCmpReg(E, CSM_TRUE, A64_X0, A64_X1);
+        E->NzcvKind = NZCV_NONE;
         EmitAddImm12(E, CSM_TRUE, CSM_FALSE, A64_X2, A64_X1, 24u, CSM_FALSE);
         EmitCsel(E, CSM_TRUE, A64_X0, A64_X0, A64_X2, A64_CC_HI);
         EmitStrX(E, A64_X0, A64_X19, (CSM_U32)CSM_OFFSETOF(CSM_CPU_STATE, LastRawTsc));
@@ -3490,6 +3491,7 @@ static JIT_INSN_STATUS JitTranslateOne(JIT_EMIT *E, const CSM_U8 *Code, CSM_U32 
       EmitMul(E, CSM_TRUE, A64_X0, A64_X0, A64_X1);
       EmitLdrX(E, A64_X1, A64_X19, (CSM_U32)CSM_OFFSETOF(CSM_CPU_STATE, LastRawTsc));
       EmitCmpReg(E, CSM_TRUE, A64_X0, A64_X1);
+      E->NzcvKind = NZCV_NONE;
       EmitAddImm12(E, CSM_TRUE, CSM_FALSE, A64_X2, A64_X1, 24u, CSM_FALSE);
       EmitCsel(E, CSM_TRUE, A64_X0, A64_X0, A64_X2, A64_CC_HI);
       EmitStrX(E, A64_X0, A64_X19, (CSM_U32)CSM_OFFSETOF(CSM_CPU_STATE, LastRawTsc));

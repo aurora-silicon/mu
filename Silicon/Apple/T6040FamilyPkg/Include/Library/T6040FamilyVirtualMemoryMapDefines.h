@@ -1,0 +1,88 @@
+/** @file
+  Virtual memory map defines for T6040 / T6041 (Apple M4 Pro / M4 Max).
+
+  Derived from live macOS 26.6.2 J616s (Mac16,7) and J616c (Mac16,5) ADTs
+  (/arm-io MMIO apertures and apcie0 / apciec0..2 PCIe ranges). Covers:
+    - Core system MMIO 0x200000000..0x680000000 (MCC/SLC, ATC/USB/ACIO
+      0x380..0x3A0, ANS/NVMe 0x400..0x460, PCIe/SIO/UART0 0x410..0x430,
+      ANE0 0x484, PMGR/AIC3/SMC/AOP/MTP 0x500..0x520, ISP0 0x580,
+      dcpext1/2 & dispext1/2 0x600..0x680).
+    - PCIe ECAM (0x1c40000000..0x1cc0000000) and MMIO32/MMIO64 BAR windows
+      for apcie0 and apciec0..3 (0x800000000..0x1680000000).
+    - Aura 42-bit vGICv3 carrier window (0x5000000000..0x5300000000).
+
+  None of these ranges overlap system DRAM at 0x10000000000+.
+
+  Copyright (c) 2026 Aurora Silicon
+  SPDX-License-Identifier: BSD-2-Clause-Patent
+**/
+
+#include <Base.h>
+
+#ifndef T6040_FAMILY_VIRTUAL_MEMORY_MAP_DEFINES_H_
+#define T6040_FAMILY_VIRTUAL_MEMORY_MAP_DEFINES_H_
+
+//
+// Core system MMIO (nGnRnE): 0x200000000..0x680000000 (18 GiB total).
+//
+#define APPLE_CORE_SYSTEM_MMIO_RANGE_COUNT   3
+
+#define APPLE_CORE_SYSTEM_MMIO_RANGE_1_BASE  0x200000000
+#define APPLE_CORE_SYSTEM_MMIO_RANGE_1_SIZE  SIZE_8GB
+
+#define APPLE_CORE_SYSTEM_MMIO_RANGE_2_BASE  0x400000000
+#define APPLE_CORE_SYSTEM_MMIO_RANGE_2_SIZE  SIZE_8GB
+
+#define APPLE_CORE_SYSTEM_MMIO_RANGE_3_BASE  0x600000000
+#define APPLE_CORE_SYSTEM_MMIO_RANGE_3_SIZE  SIZE_2GB
+
+//
+// PCIe MMIO (ECAM + internal apcie0 + Thunderbolt/USB4 apciec0..3 BAR windows).
+//
+#define APPLE_PCIE_MMIO_RANGE_COUNT          10
+
+#define APPLE_PCIE_MMIO_RANGE_1_BASE         0x1C40000000
+#define APPLE_PCIE_MMIO_RANGE_1_SIZE         SIZE_2GB
+
+#define APPLE_PCIE_MMIO_RANGE_2_BASE         0x800000000
+#define APPLE_PCIE_MMIO_RANGE_2_SIZE         SIZE_8GB
+
+#define APPLE_PCIE_MMIO_RANGE_3_BASE         0xA00000000
+#define APPLE_PCIE_MMIO_RANGE_3_SIZE         SIZE_2GB
+
+#define APPLE_PCIE_MMIO_RANGE_4_BASE         0xB80000000
+#define APPLE_PCIE_MMIO_RANGE_4_SIZE         SIZE_2GB
+
+#define APPLE_PCIE_MMIO_RANGE_5_BASE         0xC00000000
+#define APPLE_PCIE_MMIO_RANGE_5_SIZE         SIZE_8GB
+
+#define APPLE_PCIE_MMIO_RANGE_6_BASE         0xE00000000
+#define APPLE_PCIE_MMIO_RANGE_6_SIZE         SIZE_2GB
+
+#define APPLE_PCIE_MMIO_RANGE_7_BASE         0x1000000000
+#define APPLE_PCIE_MMIO_RANGE_7_SIZE         SIZE_8GB
+
+#define APPLE_PCIE_MMIO_RANGE_8_BASE         0x1200000000
+#define APPLE_PCIE_MMIO_RANGE_8_SIZE         SIZE_2GB
+
+#define APPLE_PCIE_MMIO_RANGE_9_BASE         0x1400000000
+#define APPLE_PCIE_MMIO_RANGE_9_SIZE         SIZE_8GB
+
+#define APPLE_PCIE_MMIO_RANGE_10_BASE        0x1600000000
+#define APPLE_PCIE_MMIO_RANGE_10_SIZE        SIZE_2GB
+
+//
+// 42-bit vGICv3 carrier window (0x5000000000..0x5300000000: GICD, GICR, tail).
+//
+#define APPLE_VGIC_MMIO_RANGE_COUNT          3
+
+#define APPLE_VGIC_MMIO_RANGE_1_BASE         0x5000000000
+#define APPLE_VGIC_MMIO_RANGE_1_SIZE         SIZE_4GB
+
+#define APPLE_VGIC_MMIO_RANGE_2_BASE         0x5100000000
+#define APPLE_VGIC_MMIO_RANGE_2_SIZE         SIZE_4GB
+
+#define APPLE_VGIC_MMIO_RANGE_3_BASE         0x5200000000
+#define APPLE_VGIC_MMIO_RANGE_3_SIZE         SIZE_4GB
+
+#endif /* T6040_FAMILY_VIRTUAL_MEMORY_MAP_DEFINES_H_ */

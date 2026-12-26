@@ -109,8 +109,27 @@ TestConfigAndUi (
   AURORA_BIOS_CONFIG Cfg;
 
   AuroraBiosConfigSetDefaults (&Cfg);
-  assert (Cfg.Version == 8u);
+  assert (Cfg.Version == AURORA_BIOS_CONFIG_VERSION);
   assert (AuroraBiosConfigValidate (&Cfg));
+  assert (Cfg.CsmFullHeightScale == 1u);
+  // Verify v8 -> v9 in-place migration defaults CsmFullHeightScale=1 (ON)
+  {
+    AURORA_BIOS_CONFIG  V8 = Cfg;
+    UINT32              V8Crc;
+    UINT8               *Raw;
+    V8.Version            = AURORA_BIOS_CONFIG_V8_VERSION;
+    V8.CsmFullHeightScale = 0u;
+    V8Crc                 = AuroraBiosCrc32 (&V8, AURORA_BIOS_CONFIG_V8_CRC_OFFSET);
+    Raw                   = (UINT8 *)&V8 + AURORA_BIOS_CONFIG_V8_CRC_OFFSET;
+    Raw[0] = (UINT8)(V8Crc & 0xFFu);
+    Raw[1] = (UINT8)((V8Crc >> 8) & 0xFFu);
+    Raw[2] = (UINT8)((V8Crc >> 16) & 0xFFu);
+    Raw[3] = (UINT8)((V8Crc >> 24) & 0xFFu);
+    assert (AuroraBiosConfigMigrateV8InPlace (&V8, AURORA_BIOS_CONFIG_V8_SIZE, AuroraBiosCrc32));
+    assert (V8.Version == AURORA_BIOS_CONFIG_VERSION);
+    assert (V8.CsmFullHeightScale == 1u);
+    assert (AuroraBiosConfigValidate (&V8));
+  }
   assert (Cfg.UiTheme == AURORA_THEME_AURORA);
   assert (Cfg.PcieResizableBar == 1u);
   assert (Cfg.TbtIommuMode == AURORA_TBT_IOMMU_IDENTITY);
@@ -297,7 +316,7 @@ TestConfigAndUi (
   assert (S.Config.UiTheme == AURORA_THEME_AURORA);
   assert (AuroraBiosCountModified (&S) == 0u);
 
-  // Verify zero control overlap at compact 1280x720 (1x scale) across Easy & Settings tab
+  // Verify zero control overlap at compact 1280x720 (1x scale) across Easy, Settings, Security & SysInfo tabs
   {
     AURORA_BIOS_STATE  S720;
     AuroraBiosStateInit (&S720, 1280, 720);
@@ -308,6 +327,12 @@ TestConfigAndUi (
     S720.ActiveTab = AURORA_TAB_SETTINGS;
     AuroraBiosBuildLayout (&S720);
     AssertNoControlOverlap (&S720);
+    S720.ActiveTab = AURORA_TAB_SECURITY;
+    AuroraBiosBuildLayout (&S720);
+    AssertNoControlOverlap (&S720);
+    S720.ActiveTab = AURORA_TAB_SYSINFO;
+    AuroraBiosBuildLayout (&S720);
+    AssertNoControlOverlap (&S720);
   }
 
   // Test switching to Advanced Mode via F2 key
@@ -316,24 +341,24 @@ TestConfigAndUi (
   assert (S.ActiveTab == AURORA_TAB_TWEAKER);
   AssertNoControlOverlap (&S);
 
-  // Navigate to Keyboard Backlight row (4th setting in Tweaker: index 13 + 3 = 16) and press Right
-  S.FocusedCtrlIdx = 16;
+  // Navigate to Keyboard Backlight row (4th setting in Tweaker: index 14 + 3 = 17) and press Right
+  S.FocusedCtrlIdx = 17;
   AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
   assert (S.Config.KbdBacklightLevel == 4u);
   assert (S.PendingAction == AURORA_ACTION_SET_KBD_BACKLIGHT);
   assert (S.PendingActionArg == 255u);
   S.PendingAction = AURORA_ACTION_NONE;
 
-  // Toggle CPU Virtualization row (8th setting in Tweaker: index 13 + 7 = 20)
-  S.FocusedCtrlIdx = 20;
+  // Toggle CPU Virtualization row (8th setting in Tweaker: index 14 + 7 = 21)
+  S.FocusedCtrlIdx = 21;
   assert (S.Config.VirtualizationEnable == 1u);
   AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.VirtualizationEnable == 0u);
   AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.VirtualizationEnable == 1u);
 
-  // Toggle BIOS Theme row in Advanced -> Tweaker (9th setting: index 13 + 8 = 21)
-  S.FocusedCtrlIdx = 21;
+  // Toggle BIOS Theme row in Advanced -> Tweaker (9th setting: index 14 + 8 = 22)
+  S.FocusedCtrlIdx = 22;
   assert (S.Config.UiTheme == AURORA_THEME_AURORA);
   AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
   assert (S.Config.UiTheme == AURORA_THEME_ORANGE);
@@ -346,9 +371,9 @@ TestConfigAndUi (
   S.ActiveTab = AURORA_TAB_SETTINGS;
   AuroraBiosBuildLayout (&S);
   AssertNoControlOverlap (&S);
-  // Rows 5..6 = Thunderbolt IOMMU (18), PCIe Resizable BAR (19)
+  // Rows 5..6 = Thunderbolt IOMMU (19), PCIe Resizable BAR (20)
   assert (S.Config.TbtIommuMode == AURORA_TBT_IOMMU_IDENTITY);
-  S.FocusedCtrlIdx = 18;
+  S.FocusedCtrlIdx = 19;
   AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
   assert (S.Config.TbtIommuMode == AURORA_TBT_IOMMU_STRICT);
   AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
@@ -358,31 +383,94 @@ TestConfigAndUi (
   AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
   assert (S.Config.TbtIommuMode == AURORA_TBT_IOMMU_IDENTITY);
   assert (S.Config.PcieResizableBar == 1u);
-  S.FocusedCtrlIdx = 19;
+  S.FocusedCtrlIdx = 20;
   AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.PcieResizableBar == 0u);
   AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.PcieResizableBar == 1u);
-  // Rows 7..10 = Intel e1000 NIC (20), CSM PXE (21), Audio (22), USB (23)
-  S.FocusedCtrlIdx = 20; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  // Rows 7..10 = Intel e1000 NIC (21), CSM PXE (22), Audio (23), USB (24)
+  S.FocusedCtrlIdx = 21; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.CsmNicEnable == 0u);
   AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.CsmNicEnable == 1u);
-  S.FocusedCtrlIdx = 21; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  S.FocusedCtrlIdx = 22; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.CsmPxeEnable == 0u);
   AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.CsmPxeEnable == 1u);
-  S.FocusedCtrlIdx = 22; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  S.FocusedCtrlIdx = 23; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.CsmAudioEnable == 0u);
   AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.CsmAudioEnable == 1u);
-  S.FocusedCtrlIdx = 23; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  S.FocusedCtrlIdx = 24; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.CsmUsbEnable == 0u);
   AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.CsmUsbEnable == 1u);
-  S.FocusedCtrlIdx = 18;
+  // Row 11 = CSM Full-Height Scale (index 14 + 11 = 25), default ON (1) and toggleable OFF/ON
+  assert (S.Config.CsmFullHeightScale == 1u);
+  S.FocusedCtrlIdx = 25;
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmFullHeightScale == 0u);
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmFullHeightScale == 1u);
+  S.FocusedCtrlIdx = 19;
   AuroraBiosRender (&S, Fb);
   SavePpm (PreviewDir, "settings_tab.ppm", Fb, S.Width, S.Height);
+
+  // Exercise Advanced -> Security tab (UEFI Secure Boot + Apple SEP Measured Boot)
+  S.ActiveTab              = AURORA_TAB_SECURITY;
+  S.Info.AuraSecBootPresent = TRUE;
+  S.Info.AuraPolicy         = 1u;
+  S.Info.AuraState          = 1u;
+  S.Info.AuraFlavour        = 2u;
+  S.Info.SepCsrPresent      = TRUE;
+  S.Info.SepCsrLocked       = FALSE;
+  S.Info.SepEventCount      = 7u;
+  S.Info.PkCount            = 0u;
+  S.Info.KekCount           = 2u;
+  S.Info.DbCount            = 5u;
+  S.Info.DbxCount           = 0u;
+  strcpy (S.Info.SepDigestPrefix, "A1B2C3D4E5F60718");
+  AuroraBiosBuildLayout (&S);
+  AssertNoControlOverlap (&S);
+  // Row 0 = Secure Boot Mode (index 14): Disabled -> Audit -> Enforce -> Disabled
+  S.FocusedCtrlIdx = 14;
+  assert (S.Info.SecureBootMode == AURORA_SECBOOT_MODE_DISABLED);
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Info.SecureBootMode == AURORA_SECBOOT_MODE_AUDIT);
+  assert (S.PendingAction == AURORA_ACTION_SECBOOT_SET_MODE);
+  assert (S.PendingActionArg == AURORA_SECBOOT_MODE_AUDIT);
+  S.PendingAction = AURORA_ACTION_NONE;
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Info.SecureBootMode == AURORA_SECBOOT_MODE_ENFORCE);
+  assert (S.PendingAction == AURORA_ACTION_SECBOOT_SET_MODE);
+  assert (S.PendingActionArg == AURORA_SECBOOT_MODE_ENFORCE);
+  S.PendingAction = AURORA_ACTION_NONE;
+  AuroraBiosHandleKey (&S, AURORA_KEY_LEFT);
+  assert (S.Info.SecureBootMode == AURORA_SECBOOT_MODE_AUDIT);
+  S.PendingAction = AURORA_ACTION_NONE;
+  // Row 1 = Key Store Profile (index 15): MS + 3rd Party <-> MS Only
+  S.FocusedCtrlIdx = 15;
+  assert (S.Info.KeyProfile == AURORA_SECBOOT_PROFILE_MS_AND_3P);
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Info.KeyProfile == AURORA_SECBOOT_PROFILE_MS_ONLY);
+  assert (S.PendingAction == AURORA_ACTION_SECBOOT_SET_PROFILE);
+  assert (S.PendingActionArg == AURORA_SECBOOT_PROFILE_MS_ONLY);
+  S.PendingAction = AURORA_ACTION_NONE;
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Info.KeyProfile == AURORA_SECBOOT_PROFILE_MS_AND_3P);
+  S.PendingAction = AURORA_ACTION_NONE;
+  // Buttons: Enroll Defaults (16) and Clear All Keys (17)
+  S.FocusedCtrlIdx = 16;
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.PendingAction == AURORA_ACTION_SECBOOT_ENROLL_DEFAULTS);
+  S.PendingAction = AURORA_ACTION_NONE;
+  S.FocusedCtrlIdx = 17;
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.PendingAction == AURORA_ACTION_SECBOOT_CLEAR_ALL_KEYS);
+  S.PendingAction = AURORA_ACTION_NONE;
+  S.FocusedCtrlIdx = 14;
+  AuroraBiosRender (&S, Fb);
+  SavePpm (PreviewDir, "security_tab.ppm", Fb, S.Width, S.Height);
 
   // Exercise Advanced -> Boot tab v6 controls (ARM64 Boot Order, CSM Boot Order, HW MMU, vCPUs, RAM, ISO/USB)
   S.ActiveTab = AURORA_TAB_BOOT;
@@ -392,8 +480,8 @@ TestConfigAndUi (
   assert (S.Config.CsmVcpuCount == 0u);
   assert (S.Config.ArmBootDeviceOrder == AURORA_ARM_BOOT_UEFI_ORDER);
   assert (S.Config.CsmBootDeviceOrder == AURORA_CSM_BOOT_AUTO);
-  // Row 1 = ARM64 Boot Order (index 13 + 1 = 14)
-  S.FocusedCtrlIdx = 14; AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  // Row 1 = ARM64 Boot Order (index 14 + 1 = 15)
+  S.FocusedCtrlIdx = 15; AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
   assert (S.Config.ArmBootDeviceOrder == AURORA_ARM_BOOT_NVME_FIRST);
   AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
   assert (S.Config.ArmBootDeviceOrder == AURORA_ARM_BOOT_USB_FIRST);
@@ -401,8 +489,8 @@ TestConfigAndUi (
   assert (S.Config.ArmBootDeviceOrder == AURORA_ARM_BOOT_PXE);
   AuroraBiosHandleKey (&S, AURORA_KEY_LEFT);
   assert (S.Config.ArmBootDeviceOrder == AURORA_ARM_BOOT_USB_FIRST);
-  // Row 4 = CSM Boot Order (index 13 + 4 = 17)
-  S.FocusedCtrlIdx = 17; AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  // Row 4 = CSM Boot Order (index 14 + 4 = 18)
+  S.FocusedCtrlIdx = 18; AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
   assert (S.Config.CsmBootDeviceOrder == AURORA_CSM_BOOT_ISO_FIRST);
   AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
   assert (S.Config.CsmBootDeviceOrder == AURORA_CSM_BOOT_USB_FIRST);
@@ -412,18 +500,18 @@ TestConfigAndUi (
   assert (S.Config.CsmBootDeviceOrder == AURORA_CSM_BOOT_PXE);
   AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
   assert (S.Config.CsmBootDeviceOrder == AURORA_CSM_BOOT_AUTO);
-  // Row 7 = CSM HW MMU (20), Row 8 = vCPUs (21), Row 9 = RAM (22), Row 10 = ISO/Media (23)
-  S.FocusedCtrlIdx = 20; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  // Row 7 = CSM HW MMU (21), Row 8 = vCPUs (22), Row 9 = RAM (23), Row 10 = ISO/Media (24)
+  S.FocusedCtrlIdx = 21; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.CsmHwMmuEnable == 0u);
   AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.CsmHwMmuEnable == 1u);
-  S.FocusedCtrlIdx = 21; AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
-  assert (S.Config.CsmVcpuCount == 1u);
   S.FocusedCtrlIdx = 22; AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Config.CsmVcpuCount == 1u);
+  S.FocusedCtrlIdx = 23; AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
   assert (S.Config.CsmRamMiB == 3072u);
   AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
   assert (S.Config.CsmRamMiB == 4096u);
-  S.FocusedCtrlIdx = 23; AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  S.FocusedCtrlIdx = 24; AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
   assert (strcmp (S.Config.CsmIsoName, "win7.iso") == 0);
   AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
   assert (strcmp (S.Config.CsmIsoName, "winxp-x64.iso") == 0);
@@ -435,9 +523,9 @@ TestConfigAndUi (
 
   // Test moving [USB] Ubuntu Linux USB (ARM64) up to Boot #1 -> updates ArmPreferredBootPath/Label!
   S.SelectedBootIdx = 1u;
-  // Find Move Up button (CTRL_BTN_BOOT_UP = index 13 + 11 + 5 = 29)
-  assert (S.Controls[29].Kind == AURORA_CTRL_BUTTON);
-  S.FocusedCtrlIdx = 29;
+  // Find Move Up button (CTRL_BTN_BOOT_UP = index 14 + 11 + 5 = 30)
+  assert (S.Controls[30].Kind == AURORA_CTRL_BUTTON);
+  S.FocusedCtrlIdx = 30;
   AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.SelectedBootIdx == 0u);
   assert (S.BootOrderDirty == TRUE);
@@ -448,12 +536,69 @@ TestConfigAndUi (
   assert (AuroraBiosCountModified (&S) > 0u);
   S.PendingAction = AURORA_ACTION_NONE;
 
-  // Test Boot Selected Entry button (index 31) works for dynamically discovered ARM64 USB entry!
-  S.FocusedCtrlIdx = 31;
+  // Test Boot Selected Entry button (index 32) works for dynamically discovered ARM64 USB entry!
+  S.FocusedCtrlIdx = 32;
   AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.PendingAction == AURORA_ACTION_BOOT_OPTION);
   assert (S.PendingActionArg == 0u);
   S.PendingAction = AURORA_ACTION_NONE;
+
+  // Test Secure Boot Enforce <-> CSM mutual exclusion (standard UEFI Class-2/3 policy)
+  // 1. In Audit Mode (SecureBootEnabled == FALSE), CSM can be enabled, selected, and launched.
+  assert (S.Info.SecureBootMode == AURORA_SECBOOT_MODE_AUDIT);
+  assert (S.Info.SecureBootEnabled == FALSE);
+  S.FocusedCtrlIdx = 17; // Row 3 = CTRL_SET_CSM_ENABLE
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmEnable == 1u);
+  S.FocusedCtrlIdx = 14; // Row 0 = CTRL_SET_DEFAULT_TARGET (OS -> Shell -> BIOS -> CSM)
+  AuroraBiosHandleKey (&S, AURORA_KEY_LEFT);
+  assert (S.Config.DefaultBootTarget == AURORA_BOOT_TARGET_CSM);
+  S.FocusedCtrlIdx = 33; // CTRL_BTN_LAUNCH_CSM
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.PendingAction == AURORA_ACTION_LAUNCH_CSM);
+  S.PendingAction = AURORA_ACTION_NONE;
+
+  // 2. Switching Secure Boot to Enforce auto-disables CsmEnable and clears DefaultBootTarget=CSM.
+  S.ActiveTab = AURORA_TAB_SECURITY;
+  AuroraBiosBuildLayout (&S);
+  S.FocusedCtrlIdx = 14; // CTRL_SET_SECBOOT_MODE (Audit -> Enforce)
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Info.SecureBootMode == AURORA_SECBOOT_MODE_ENFORCE);
+  assert (S.Config.CsmEnable == 0u);
+  assert (S.Config.DefaultBootTarget == AURORA_BOOT_TARGET_OS);
+  S.PendingAction = AURORA_ACTION_NONE;
+  S.Info.SecureBootEnabled = TRUE;
+
+  // 3. While Secure Boot is Enforced, CSM enable, CSM default target, and Launch CSM are blocked.
+  S.ActiveTab = AURORA_TAB_BOOT;
+  AuroraBiosBuildLayout (&S);
+  S.FocusedCtrlIdx = 17; // CTRL_SET_CSM_ENABLE
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmEnable == 0u);
+  S.FocusedCtrlIdx = 14; // CTRL_SET_DEFAULT_TARGET must skip AURORA_BOOT_TARGET_CSM both ways
+  AuroraBiosHandleKey (&S, AURORA_KEY_LEFT);
+  assert (S.Config.DefaultBootTarget == AURORA_BOOT_TARGET_BIOS);
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Config.DefaultBootTarget == AURORA_BOOT_TARGET_OS);
+  S.FocusedCtrlIdx = 33; // CTRL_BTN_LAUNCH_CSM must be blocked
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.PendingAction == AURORA_ACTION_NONE);
+
+  // 4. Returning Secure Boot to Audit unlocks CSM again.
+  S.ActiveTab = AURORA_TAB_SECURITY;
+  AuroraBiosBuildLayout (&S);
+  S.FocusedCtrlIdx = 14;
+  AuroraBiosHandleKey (&S, AURORA_KEY_LEFT);
+  assert (S.Info.SecureBootMode == AURORA_SECBOOT_MODE_AUDIT);
+  S.Info.SecureBootEnabled = FALSE;
+  S.PendingAction = AURORA_ACTION_NONE;
+  S.ActiveTab = AURORA_TAB_BOOT;
+  AuroraBiosBuildLayout (&S);
+  S.FocusedCtrlIdx = 17;
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmEnable == 1u);
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.CsmEnable == 0u);
 
   AuroraBiosConfigFinalize (&S.Config);
   assert (AuroraBiosConfigValidate (&S.Config));
@@ -909,24 +1054,16 @@ TestNtfsReader (
 }
 
 static void
-TestJ804PanelAndM6In (
+TestJ804PanelLayout (
   const char  *PreviewDir
   )
 {
-  AURORA_BIOS_STATE        S;
-  UINT32                   *Fb;
-  AURORA_DIRTY_RECT        Dyn[3];
-  UINT32                   DynCount;
-  AURORA_MTP_KB_STATE      Kb;
-  UINT8                    PrevBitmap[AURORA_M6IN_KBD_BITMAP_LEN];
-  AURORA_MTP_INPUT_EVENTS  Ev;
-  UINT8                    KbdRpt[AURORA_M6IN_LEN_KEYBOARD];
-  UINT8                    AbsRpt[AURORA_M6IN_LEN_POINTER];
-  UINT8                    RelRpt[AURORA_M6IN_LEN_POINTER];
-  INT32                    Ax = 0, Ay = 0;
-  BOOLEAN                  Down = FALSE;
+  AURORA_BIOS_STATE  S;
+  UINT32             *Fb;
+  AURORA_DIRTY_RECT  Dyn[3];
+  UINT32             DynCount;
 
-  // 1. J804 MacBook Pro 14-inch M6 panel: 3024x1964 with 74px camera notch
+  // J804 MacBook Pro 14-inch M6 panel: 3024x1964 with 74px camera notch
   AuroraBiosStateInit (&S, 3024, 1964);
   assert (S.TopInsetPx == 74);
   assert (S.UiScale == 2);
@@ -946,7 +1083,7 @@ TestJ804PanelAndM6In (
   S.Info.CsmTsoSupported   = TRUE;
   S.Info.CsmHwMmuSupported = TRUE;
   S.Info.CsmMaxVcpus       = 4u;
-  strcpy (S.Info.MtpFwSource, "M6IN-MTP");
+  strcpy (S.Info.MtpFwSource, "NONE");
 
   S.BootEntryCount = 6u;
   strcpy (S.BootEntries[0].Description, "Windows Boot Manager (ARM64)");
@@ -1003,50 +1140,7 @@ TestJ804PanelAndM6In (
   assert (DynCount == 2u);
   free (Fb);
 
-  // 2. J804 Carrier I0 Input Mailbox ("M6IN") HID report decoders
-  memset (&Kb, 0, sizeof (Kb));
-  memset (PrevBitmap, 0, sizeof (PrevBitmap));
-  memset (&Ev, 0, sizeof (Ev));
-  memset (KbdRpt, 0, sizeof (KbdRpt));
-  KbdRpt[0] = AURORA_M6IN_RID_KEYBOARD;
-  KbdRpt[1] = 0x02u;  // Left Shift
-  // Set HID usage 0x2B (Tab -> Shift+Tab) and 0x51 (Down Arrow)
-  KbdRpt[2u + (0x2Bu >> 3)] |= (UINT8)(1u << (0x2Bu & 7u));
-  KbdRpt[2u + (0x51u >> 3)] |= (UINT8)(1u << (0x51u & 7u));
-  AuroraM6InDecodeKeyboardReport (&Kb, PrevBitmap, KbdRpt, sizeof (KbdRpt), 100u, &Ev);
-  assert (Ev.KeyCount == 2u);
-  assert (Ev.Keys[0] == AURORA_KEY_SHIFT_TAB);
-  assert (Ev.Keys[1] == AURORA_KEY_DOWN);
-
-  // Same bitmap held -> no duplicate edge, only key repeat after 360ms
-  memset (&Ev, 0, sizeof (Ev));
-  AuroraM6InDecodeKeyboardReport (&Kb, PrevBitmap, KbdRpt, sizeof (KbdRpt), 200u, &Ev);
-  assert (Ev.KeyCount == 0u);
-  AuroraMtpTickKeyboardRepeat (&Kb, 500u, &Ev);
-  assert (Ev.KeyCount == 1u && Ev.Keys[0] == AURORA_KEY_DOWN);
-
-  // Absolute pointer (ID 2): center of 1512x945 with left button down
-  memset (AbsRpt, 0, sizeof (AbsRpt));
-  AbsRpt[0] = AURORA_M6IN_RID_ABSOLUTE;
-  AbsRpt[1] = 0x01u;
-  WrLe16 (AbsRpt + 2u, 16384u);
-  WrLe16 (AbsRpt + 4u, 16384u);
-  assert (AuroraM6InDecodeAbsPointerReport (AbsRpt, sizeof (AbsRpt), 1512, 945, &Ax, &Ay, &Down));
-  assert (Ax >= 755 && Ax <= 756);
-  assert (Ay >= 471 && Ay <= 473);
-  assert (Down == TRUE);
-
-  // Relative pointer / M6 trackpad (ID 3)
-  memset (&Ev, 0, sizeof (Ev));
-  memset (RelRpt, 0, sizeof (RelRpt));
-  RelRpt[0] = AURORA_M6IN_RID_RELATIVE;
-  RelRpt[1] = 0x01u;
-  WrLe16 (RelRpt + 2u, (UINT16)(INT16)-14);
-  WrLe16 (RelRpt + 4u, (UINT16)(INT16)27);
-  assert (AuroraM6InDecodeRelPointerReport (RelRpt, sizeof (RelRpt), &Ev));
-  assert (Ev.HasPointerEvent && Ev.DeltaX == -14 && Ev.DeltaY == 27 && Ev.LeftDown == TRUE);
-
-  printf ("  [PASS] J804 3024x1964 (74px notch, 1512x945) UI + M6IN I0 mailbox decoders\n");
+  printf ("  [PASS] J804 3024x1964 (74px notch, 1512x945) UI layout\n");
 }
 
 int
@@ -1060,7 +1154,7 @@ main (
   TestConfigAndUi (PreviewDir);
   TestMtpProtocolAndDecoders ();
   TestNtfsReader ();
-  TestJ804PanelAndM6In (PreviewDir);
+  TestJ804PanelLayout (PreviewDir);
   printf ("ALL AURORA BIOS HOST TESTS PASSED!\n");
   return 0;
 }

@@ -181,6 +181,12 @@ static int dt_find_cb(void *a, dt_node_t *node, int depth, const char *key, void
 
 dt_node_t* dt_find(dt_node_t *node, const char *name)
 {
+    if ((node == NULL) || (name == NULL)) {
+        return NULL;
+    }
+    if ((name[0] == '/') && (name[1] == '\0')) {
+        return node;
+    }
     dt_find_cb_t arg = { name, NULL, 1 };
     dt_parse(node, 0, NULL, NULL, NULL, &dt_find_cb, &arg);
     return arg.node;

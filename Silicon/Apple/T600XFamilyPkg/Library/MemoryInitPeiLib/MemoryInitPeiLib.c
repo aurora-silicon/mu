@@ -619,10 +619,11 @@ EFI_STATUS EFIAPI MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 U
     WirelessDartBase = PcdGet64 (PcdAppleWirelessDartPageTableBase);
     WirelessDartSize = PcdGet32 (PcdAppleWirelessDartPageTableSize);
     if (WirelessDartBase != 0) {
-      if (!NtasiValidateWirelessHandoffV2 (
+      if (!NtasiValidateWirelessHandoffV2ForDart (
              WirelessDartBase,
              WirelessDartSize,
-             SystemMemoryTop
+             SystemMemoryTop,
+             NTASI_WIRELESS_HANDOFF_V2_DART_BASE_T6000
              ))
       {
         DEBUG ((

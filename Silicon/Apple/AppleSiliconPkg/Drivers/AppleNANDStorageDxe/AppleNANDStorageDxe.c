@@ -259,6 +259,8 @@ typedef struct {
   UINT64                            EspWriteStartLba[8];
   UINT64                            EspWriteEndLba[8];
   UINTN                             EspWriteRangeCount;
+  BOOLEAN                           HiberWriteRangeValid;
+  UINTN                             HiberWriteRangeIndex;
   BOOLEAN                           WriteOccurred;
   BOOLEAN                           WriteRejectLogged;
   UINT32                            PartitionReadSeen;
@@ -704,6 +706,59 @@ AscMailboxWrite64 (
 {
   APPLE_ANS_DEVICE  *Device = Opaque;
   MmioWrite64 (Device->MailboxBase + Offset, Value);
+}
+
+STATIC VOID
+AscMailboxReadPair (
+  IN  VOID   *Opaque,
+  IN  UINT32 Offset,
+  OUT UINT64 *Lo,
+  OUT UINT64 *Hi
+  )
+{
+  APPLE_ANS_DEVICE  *Device = Opaque;
+  UINTN             Addr    = Device->MailboxBase + Offset;
+  UINT64            R0;
+  UINT64            R1;
+
+#if defined (__aarch64__) || defined (MDE_CPU_AARCH64)
+  __asm__ volatile ("ldp %0, %1, [%2]" : "=r" (R0), "=r" (R1) : "r" (Addr) : "memory");
+#else
+  R0 = MmioRead64 (Addr);
+  R1 = MmioRead64 (Addr + 8);
+#endif
+  *Lo = R0;
+  *Hi = R1;
+}
+
+STATIC VOID
+AscMailboxWritePair (
+  IN VOID   *Opaque,
+  IN UINT32 Offset,
+  IN UINT64 Lo,
+  IN UINT64 Hi
+  )
+{
+  APPLE_ANS_DEVICE  *Device = Opaque;
+  UINTN             Addr    = Device->MailboxBase + Offset;
+
+#if defined (__aarch64__) || defined (MDE_CPU_AARCH64)
+  __asm__ volatile ("stp %0, %1, [%2]" : : "r" (Lo), "r" (Hi), "r" (Addr) : "memory");
+#else
+  MmioWrite64 (Addr, Lo);
+  MmioWrite64 (Addr + 8, Hi);
+#endif
+}
+
+STATIC VOID
+AscMailboxWrite32 (
+  IN VOID   *Opaque,
+  IN UINT32 Offset,
+  IN UINT32 Value
+  )
+{
+  APPLE_ANS_DEVICE  *Device = Opaque;
+  MmioWrite32 (Device->MailboxBase + Offset, Value);
 }
 
 STATIC VOID
@@ -1507,6 +1562,8 @@ AnsReadBlocks (
   return Status;
 }
 
+STATIC BOOLEAN AnsHiberWriteRequested (VOID);
+
 STATIC BOOLEAN
 AnsLbaRangeInEsp (
   IN CONST APPLE_ANS_DEVICE  *Device,
@@ -1523,12 +1580,251 @@ AnsLbaRangeInEsp (
   for (Index = 0; Index < Device->EspWriteRangeCount; Index++) {
     UINT64  Start = Device->EspWriteStartLba[Index];
     UINT64  End   = Device->EspWriteEndLba[Index];
+    if (Device->HiberWriteRangeValid && (Index == Device->HiberWriteRangeIndex) && !AnsHiberWriteRequested ()) {
+      continue;
+    }
     if ((Lba >= Start) && (Lba <= End) && ((UINT64)Blocks <= (End - Lba + 1ULL))) {
       return TRUE;
     }
   }
 
   return FALSE;
+}
+
+
+#define ANS_FAT_LABEL_LEN  11u
+
+/**
+  TRUE when Buffer[0..Length) has CRC32 Expected.
+**/
+STATIC
+BOOLEAN
+AnsCrc32Matches (
+  IN CONST VOID  *Buffer,
+  IN UINTN       Length,
+  IN UINT32      Expected
+  )
+{
+  UINT32  Crc = 0;
+
+  return (BOOLEAN)(!EFI_ERROR (gBS->CalculateCrc32 ((VOID *)Buffer, Length, &Crc)) && (Crc == Expected));
+}
+
+/**
+  TRUE when the GPT header's own CRC32 (over HeaderSize bytes, the CRC field
+  taken as zero) matches. The caller checked HeaderSize against the block.
+**/
+STATIC
+BOOLEAN
+AnsGptHeaderCrcValid (
+  IN EFI_PARTITION_TABLE_HEADER  *Hdr
+  )
+{
+  UINT32   Stored = Hdr->Header.CRC32;
+  BOOLEAN  Valid;
+
+  Hdr->Header.CRC32 = 0;
+  Valid             = AnsCrc32Matches (Hdr, Hdr->Header.HeaderSize, Stored);
+  Hdr->Header.CRC32 = Stored;
+  return Valid;
+}
+
+/**
+  The board's FAT32 data-partition volume label, space-padded to 11 bytes as
+  BS_VolLab holds it. FALSE (no data partition is writable) when
+  PcdAppleAnsFat32DataWriteVolumeLabel is empty or longer than 11 bytes.
+**/
+STATIC
+BOOLEAN
+AnsFat32DataWriteLabel (
+  OUT CHAR8  Label[ANS_FAT_LABEL_LEN]
+  )
+{
+  CONST CHAR8  *Pcd = (CONST CHAR8 *)PcdGetPtr (PcdAppleAnsFat32DataWriteVolumeLabel);
+  UINTN        Len;
+
+  SetMem (Label, ANS_FAT_LABEL_LEN, ' ');
+  if (Pcd == NULL) {
+    return FALSE;
+  }
+
+  Len = AsciiStrnLenS (Pcd, ANS_FAT_LABEL_LEN + 1u);
+  if ((Len == 0u) || (Len > ANS_FAT_LABEL_LEN)) {
+    return FALSE;
+  }
+
+  CopyMem (Label, Pcd, Len);
+  return TRUE;
+}
+
+/**
+  TRUE when entry Index's LBA range shares a block with any other in-use entry
+  (nonzero type GUID) of the array.
+**/
+STATIC
+BOOLEAN
+AnsGptEntryOverlapsAnother (
+  IN CONST UINT8  *EntryBuf,
+  IN UINT32       EntrySize,
+  IN UINT32       NumEntries,
+  IN UINTN        Index
+  )
+{
+  CONST EFI_PARTITION_ENTRY  *Entry = (CONST EFI_PARTITION_ENTRY *)(EntryBuf + Index * EntrySize);
+  UINTN                      Other;
+
+  for (Other = 0; Other < NumEntries; Other++) {
+    CONST EFI_PARTITION_ENTRY  *Peer = (CONST EFI_PARTITION_ENTRY *)(EntryBuf + Other * EntrySize);
+
+    if ((Other == Index) || IsZeroGuid (&Peer->PartitionTypeGUID)) {
+      continue;
+    }
+
+    if ((Peer->StartingLBA <= Entry->EndingLBA) && (Entry->StartingLBA <= Peer->EndingLBA)) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+/**
+  TRUE when the FAT32 volume of partition [StartLba..EndLba] is labelled Label.
+
+  Buf holds the volume's boot sector (the partition's first block) on entry
+  and may be overwritten. The label counts in either place FAT32 keeps it:
+  BS_VolLab at offset 71, which newfs_msdos sets, or the volume-label entry of
+  the root directory, which is the only copy a Windows format writes (its
+  BS_VolLab reads "NO NAME"). The root directory is found from the BPB and
+  only its first block is searched; the label entry is the first entry there.
+**/
+STATIC
+BOOLEAN
+AnsFat32VolumeLabelMatches (
+  IN     APPLE_ANS_DEVICE  *Device,
+  IN     UINT64            StartLba,
+  IN     UINT64            EndLba,
+  IN     UINT32            BlockSize,
+  IN OUT UINT8             *Buf,
+  IN     CONST CHAR8       Label[ANS_FAT_LABEL_LEN]
+  )
+{
+  UINT32  BytesPerSector;
+  UINT32  SectorsPerCluster;
+  UINT32  ReservedSectors;
+  UINT32  NumFats;
+  UINT32  FatSectors;
+  UINT32  RootCluster;
+  UINT64  RootByte;
+  UINT64  ClusterBytes;
+  UINTN   Offset;
+  UINTN   End;
+
+  if (CompareMem (&Buf[71], Label, ANS_FAT_LABEL_LEN) == 0) {
+    return TRUE;
+  }
+
+  BytesPerSector    = ReadUnaligned16 ((CONST UINT16 *)&Buf[11]);
+  SectorsPerCluster = Buf[13];
+  ReservedSectors   = ReadUnaligned16 ((CONST UINT16 *)&Buf[14]);
+  NumFats           = Buf[16];
+  FatSectors        = ReadUnaligned32 ((CONST UINT32 *)&Buf[36]);
+  RootCluster       = ReadUnaligned32 ((CONST UINT32 *)&Buf[44]);
+  if (((BytesPerSector != 512u) && (BytesPerSector != 1024u) &&
+       (BytesPerSector != 2048u) && (BytesPerSector != 4096u)) ||
+      (SectorsPerCluster == 0u) || ((SectorsPerCluster & (SectorsPerCluster - 1u)) != 0u) ||
+      (ReservedSectors == 0u) || (NumFats == 0u) || (NumFats > 2u) ||
+      (FatSectors == 0u) || (RootCluster < 2u) || (RootCluster >= 0x0FFFFFF0u))
+  {
+    return FALSE;
+  }
+
+  //
+  // All terms are at most 32 bits wide, so the 64-bit sums cannot wrap.
+  //
+  ClusterBytes = (UINT64)SectorsPerCluster * BytesPerSector;
+  RootByte     = ((UINT64)ReservedSectors + (UINT64)NumFats * FatSectors) * BytesPerSector +
+                 (UINT64)(RootCluster - 2u) * ClusterBytes;
+  if (RootByte / BlockSize > EndLba - StartLba) {
+    return FALSE;
+  }
+
+  if (ntasi_ans_block_read (&Device->BlockDevice, StartLba + RootByte / BlockSize, 1ULL, Buf, BlockSize) != 0) {
+    return FALSE;
+  }
+
+  Offset = (UINTN)(RootByte % BlockSize);
+  End    = (ClusterBytes < BlockSize - Offset) ? Offset + (UINTN)ClusterBytes : BlockSize;
+  for ( ; Offset + 32u <= End; Offset += 32u) {
+    CONST UINT8  *DirEntry = &Buf[Offset];
+    UINT8        Attr      = DirEntry[11];
+
+    if (DirEntry[0] == 0x00) {
+      break;
+    }
+
+    if ((DirEntry[0] == 0xE5) || ((Attr & 0x3Fu) == 0x0Fu)) {
+      continue;
+    }
+
+    if ((Attr & 0x18u) == 0x08u) {
+      return (BOOLEAN)(CompareMem (DirEntry, Label, ANS_FAT_LABEL_LEN) == 0);
+    }
+  }
+
+  return FALSE;
+}
+
+/**
+  TRUE when aura asked for Windows hibernation writes on this boot:
+  /chosen/aura,windows-hiber-write-v1 is a 4-byte 1. aura publishes it only
+  for its opt-in winhib=1 boot. Read with dt_prop so that its absence (the
+  default) prints nothing.
+**/
+STATIC
+BOOLEAN
+AnsHiberWriteRequested (
+  VOID
+  )
+{
+#if defined (APPLE_ANS_QEMU_TEST)
+  return FALSE;
+#else
+  dt_node_t   *Chosen;
+  CONST VOID  *Property;
+  UINTN       Length = 0;
+  UINT32      Value;
+
+  Chosen   = dt_get ("/chosen");
+  Property = (Chosen != NULL) ? dt_prop (Chosen, "aura,windows-hiber-write-v1", &Length) : NULL;
+  if ((Property == NULL) || (Length != sizeof (Value))) {
+    return FALSE;
+  }
+
+  CopyMem (&Value, Property, sizeof (Value));
+  return (BOOLEAN)(Value == 1);
+#endif
+}
+
+/**
+  TRUE when Buf (a partition's first block) is an NTFS boot sector: 55 AA,
+  the "NTFS    " OEM ID at offset 3, and a power-of-two sector size of 512 to
+  4096 bytes at offset 11.
+**/
+STATIC
+BOOLEAN
+AnsIsNtfsBootSector (
+  IN CONST UINT8  *Buf
+  )
+{
+  UINT16  BytesPerSector = (UINT16)(Buf[11] | (Buf[12] << 8));
+
+  return (BOOLEAN)((Buf[510] == 0x55) &&
+                   (Buf[511] == 0xAA) &&
+                   (CompareMem (&Buf[3], "NTFS    ", 8) == 0) &&
+                   (BytesPerSector >= 512u) &&
+                   (BytesPerSector <= 4096u) &&
+                   ((BytesPerSector & (BytesPerSector - 1u)) == 0u));
 }
 
 STATIC VOID
@@ -1571,7 +1867,10 @@ AnsScanEspWriteRanges (
       (Hdr->PartitionEntryLBA < 2ULL) ||
       (Hdr->FirstUsableLBA < 2ULL) ||
       (Hdr->FirstUsableLBA > Hdr->LastUsableLBA) ||
-      (Hdr->LastUsableLBA >= BlockCount))
+      (Hdr->LastUsableLBA >= BlockCount) ||
+      (Hdr->Header.HeaderSize < sizeof (EFI_PARTITION_TABLE_HEADER)) ||
+      (Hdr->Header.HeaderSize > BlockSize) ||
+      !AnsGptHeaderCrcValid (Hdr))
   {
     FreePool (BlockBuf);
     return;
@@ -1592,24 +1891,87 @@ AnsScanEspWriteRanges (
     return;
   }
 
-  if (ntasi_ans_block_read (
-        &Device->BlockDevice,
-        Hdr->PartitionEntryLBA,
-        EntryBlocks,
-        EntryBuf,
-        EntryBlocks * BlockSize
-        ) == 0)
+  if ((ntasi_ans_block_read (
+         &Device->BlockDevice,
+         Hdr->PartitionEntryLBA,
+         EntryBlocks,
+         EntryBuf,
+         EntryBlocks * BlockSize
+         ) == 0) &&
+      AnsCrc32Matches (EntryBuf, EntryBytes, Hdr->PartitionEntryArrayCRC32))
   {
-    for (Index = 0; Index < Hdr->NumberOfPartitionEntries; Index++) {
+    STATIC CONST EFI_GUID  MsBasicDataGuid = {
+      0xEBD0A0A2, 0xB9E5, 0x4433, { 0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7 }
+    };
+    CHAR8   DataLabel[ANS_FAT_LABEL_LEN];
+    BOOLEAN DataWrites  = AnsFat32DataWriteLabel (DataLabel);
+    BOOLEAN HiberWrites = AnsHiberWriteRequested ();
+    UINTN   HiberCount  = 0;
+    UINTN   HiberIndex  = 0;
+    UINT32  NumEntries  = Hdr->NumberOfPartitionEntries;
+    UINT32  EntrySize   = Hdr->SizeOfPartitionEntry;
+    UINT64  FirstUsable = Hdr->FirstUsableLBA;
+    UINT64  LastUsable  = Hdr->LastUsableLBA;
+
+    for (Index = 0; Index < NumEntries; Index++) {
       EFI_PARTITION_ENTRY  *Entry;
-      Entry = (EFI_PARTITION_ENTRY *)(EntryBuf + Index * Hdr->SizeOfPartitionEntry);
-      if (!CompareGuid (&Entry->PartitionTypeGUID, &gEfiPartTypeSystemPartGuid)) {
+      BOOLEAN              AllowWrite;
+
+      Entry = (EFI_PARTITION_ENTRY *)(EntryBuf + Index * EntrySize);
+      if ((Entry->StartingLBA < FirstUsable) ||
+          (Entry->EndingLBA < Entry->StartingLBA) ||
+          (Entry->EndingLBA > LastUsable))
+      {
         continue;
       }
-      if ((Entry->StartingLBA < Hdr->FirstUsableLBA) ||
-          (Entry->EndingLBA < Entry->StartingLBA) ||
-          (Entry->EndingLBA > Hdr->LastUsableLBA))
+
+      AllowWrite = CompareGuid (&Entry->PartitionTypeGUID, &gEfiPartTypeSystemPartGuid);
+      if (!AllowWrite &&
+          DataWrites &&
+          CompareGuid (&Entry->PartitionTypeGUID, &MsBasicDataGuid) &&
+          (((Entry->EndingLBA - Entry->StartingLBA + 1ULL) * BlockSize) <= SIZE_1GB))
       {
+        //
+        // FAT32 boot sector: 55 AA, BS_FilSysType "FAT32   " at 82, and the
+        // board's volume label (boot sector or root directory).
+        //
+        if ((ntasi_ans_block_read (&Device->BlockDevice, Entry->StartingLBA, 1ULL, BlockBuf, BlockSize) == 0) &&
+            (BlockBuf[510] == 0x55) &&
+            (BlockBuf[511] == 0xAA) &&
+            (CompareMem (&BlockBuf[82], "FAT32   ", 8) == 0) &&
+            AnsFat32VolumeLabelMatches (Device, Entry->StartingLBA, Entry->EndingLBA, BlockSize, BlockBuf, DataLabel))
+        {
+          AllowWrite = TRUE;
+        }
+      }
+
+      //
+      // Windows hibernation (opt-in): winresume marks hiberfil.sys consumed
+      // through this Block I/O. Note each NTFS basic-data volume here; one is
+      // admitted after the scan only if it is the only one.
+      //
+      if (!AllowWrite &&
+          HiberWrites &&
+          CompareGuid (&Entry->PartitionTypeGUID, &MsBasicDataGuid) &&
+          (ntasi_ans_block_read (&Device->BlockDevice, Entry->StartingLBA, 1ULL, BlockBuf, BlockSize) == 0) &&
+          AnsIsNtfsBootSector (BlockBuf))
+      {
+        HiberCount++;
+        HiberIndex = Index;
+        continue;
+      }
+
+      if (!AllowWrite) {
+        continue;
+      }
+      if (AnsGptEntryOverlapsAnother (EntryBuf, EntrySize, NumEntries, Index)) {
+        ANS_DEBUG ((
+          DEBUG_WARN,
+          "AppleANS: partition %u LBA [0x%Lx..0x%Lx] overlaps another GPT entry; not writable\n",
+          (UINT32)(Index + 1),
+          (UINT64)Entry->StartingLBA,
+          (UINT64)Entry->EndingLBA
+          ));
         continue;
       }
       if (Device->EspWriteRangeCount < ARRAY_SIZE (Device->EspWriteStartLba)) {
@@ -1620,6 +1982,36 @@ AnsScanEspWriteRanges (
           DEBUG_INFO,
           "AppleANS: ESP write allowlist #%u: LBA [0x%Lx..0x%Lx]\n",
           (UINT32)Device->EspWriteRangeCount,
+          (UINT64)Entry->StartingLBA,
+          (UINT64)Entry->EndingLBA
+          ));
+      }
+    }
+
+    if (HiberWrites) {
+      CONST EFI_PARTITION_ENTRY  *Entry = (CONST EFI_PARTITION_ENTRY *)(EntryBuf + HiberIndex * EntrySize);
+
+      if (HiberCount != 1u) {
+        ANS_DEBUG ((
+          DEBUG_WARN,
+          "AppleANS: hibernation writes requested but %u NTFS data volumes found (need exactly 1); not writable\n",
+          (UINT32)HiberCount
+          ));
+      } else if (AnsGptEntryOverlapsAnother (EntryBuf, EntrySize, NumEntries, HiberIndex)) {
+        ANS_DEBUG ((DEBUG_WARN, "AppleANS: NTFS volume overlaps another GPT entry; hibernation writes stay blocked\n"));
+      } else if (Device->EspWriteRangeCount >= ARRAY_SIZE (Device->EspWriteStartLba)) {
+        ANS_DEBUG ((DEBUG_WARN, "AppleANS: no free write range for the NTFS volume; hibernation writes stay blocked\n"));
+      } else {
+        Device->HiberWriteRangeValid                         = TRUE;
+        Device->HiberWriteRangeIndex                         = Device->EspWriteRangeCount;
+        Device->EspWriteStartLba[Device->EspWriteRangeCount] = Entry->StartingLBA;
+        Device->EspWriteEndLba[Device->EspWriteRangeCount]   = Entry->EndingLBA;
+        Device->EspWriteRangeCount++;
+        ANS_DEBUG ((
+          DEBUG_WARN,
+          "AppleANS: hibernation write allowlist #%u (aura winhib): NTFS partition %u LBA [0x%Lx..0x%Lx]\n",
+          (UINT32)Device->EspWriteRangeCount,
+          (UINT32)(HiberIndex + 1),
           (UINT64)Entry->StartingLBA,
           (UINT64)Entry->EndingLBA
           ));
@@ -2848,6 +3240,13 @@ ReportAnsPmgrDomains (
                     "APCIE_SYS_ST0",
                     &SystemStorageDomain,
                     &DomainAddress
+                    )) ||
+      !EFI_ERROR (AppleAnsPmgrSelectDomain (
+                    Tag,
+                    "APCIE_SYS_ST0_O",
+                    "APCIE_SYS_ST0_O",
+                    &SystemStorageDomain,
+                    &DomainAddress
                     )))
   {
     Domains[DomainCount].Name     = SystemStorageDomain;
@@ -3035,9 +3434,14 @@ DiscoverHardware (
   BOOLEAN    T8103;
   BOOLEAN    T603x;
   BOOLEAN    T8142;
+  BOOLEAN    T8152;
+  BOOLEAN    T8132;
   BOOLEAN    T604x;
+  BOOLEAN    AscV8;
   BOOLEAN    SecureQueueMap;
   BOOLEAN    SecureNvmeBar;
+  UINT64     MailboxBase;
+  UINT64     MailboxSize;
 #endif
 
 #if defined (APPLE_ANS_QEMU_TEST)
@@ -3095,15 +3499,39 @@ DiscoverHardware (
            (PropertyContains (RootNode, "compatible", "j514") ||
             PropertyContains (RootNode, "compatible", "j516")));
 #endif
-#if defined (SILICON_PLATFORM) && (SILICON_PLATFORM == 8142)
+#if defined (SILICON_PLATFORM) && \
+    ((SILICON_PLATFORM == 8142) || (SILICON_PLATFORM == 6050))
   // The J813 ADT identifies /arm-io/ans only as iop,ascwrap-v6, and the
   // AppleDTLib path walker historically does not resolve "/" to the root
-  // node.  Never let a platform-sealed T8142 build silently select the T8103
-  // register map just because either runtime identity hint is unavailable.
+  // node.  Never let a platform-sealed T8142/T6050 build silently select the
+  // T8103 register map just because either runtime identity hint is unavailable.
   T8142 = TRUE;
 #else
   T8142 = PropertyContains (AnsNode, "compatible", "t8142") ||
-          ((RootNode != NULL) && PropertyContains (RootNode, "compatible", "j813"));
+          ((ArmIoNode != NULL) &&
+           (PropertyContains (ArmIoNode, "compatible", "t8142") ||
+            PropertyContains (ArmIoNode, "compatible", "t6050"))) ||
+          ((RootNode != NULL) &&
+           (PropertyContains (RootNode, "compatible", "j813") ||
+            PropertyContains (RootNode, "compatible", "j815") ||
+            PropertyContains (RootNode, "compatible", "j704") ||
+            PropertyContains (RootNode, "compatible", "j714") ||
+            PropertyContains (RootNode, "compatible", "j716") ||
+            PropertyContains (RootNode, "compatible", "k114") ||
+            PropertyContains (RootNode, "compatible", "k116")));
+#endif
+#if defined (SILICON_PLATFORM) && (SILICON_PLATFORM == 8132)
+  T8132 = TRUE;
+#else
+  T8132 = PropertyContains (AnsNode, "compatible", "t8132") ||
+          ((ArmIoNode != NULL) && PropertyContains (ArmIoNode, "compatible", "t8132")) ||
+          ((RootNode != NULL) &&
+           (PropertyContains (RootNode, "compatible", "j604") ||
+            PropertyContains (RootNode, "compatible", "j713") ||
+            PropertyContains (RootNode, "compatible", "j715") ||
+            PropertyContains (RootNode, "compatible", "j773g") ||
+            PropertyContains (RootNode, "compatible", "j623") ||
+            PropertyContains (RootNode, "compatible", "j624")));
 #endif
 #if defined (SILICON_PLATFORM) && \
     ((SILICON_PLATFORM == 6040) || (SILICON_PLATFORM == 6041))
@@ -3114,9 +3542,20 @@ DiscoverHardware (
             PropertyContains (ArmIoNode, "compatible", "t6041"))) ||
           ((RootNode != NULL) &&
            (PropertyContains (RootNode, "compatible", "j614") ||
-            PropertyContains (RootNode, "compatible", "j616")));
+            PropertyContains (RootNode, "compatible", "j616") ||
+            PropertyContains (RootNode, "compatible", "j773s") ||
+            PropertyContains (RootNode, "compatible", "j575c")));
 #endif
-  SecureQueueMap = T604x || T8142;
+#if defined (SILICON_PLATFORM) && (SILICON_PLATFORM == 8152)
+  T8152 = TRUE;
+#else
+  T8152 = PropertyContains (AnsNode, "compatible", "t8152") ||
+          ((ArmIoNode != NULL) && PropertyContains (ArmIoNode, "compatible", "t8152")) ||
+          ((RootNode != NULL) && (PropertyContains (RootNode, "compatible", "j804") ||
+                                  PropertyContains (RootNode, "compatible", "j873")));
+#endif
+  AscV8 = T8152 || PropertyContains (AnsNode, "compatible", "ascwrap-v8");
+  SecureQueueMap = T8132 || T604x || T8142;
   NvmeStandardBase = NvmeBase;
   NvmeStandardSize = NvmeSize;
   //
@@ -3170,8 +3609,52 @@ DiscoverHardware (
   } else if (SartVersion == 3) {
     *SartParams = &ntasi_sart_params_v3;
     SartMinimumSize = APPLE_ANS_SART_V3_MIN_SIZE;
+  } else if (SartVersion == 4) {
+    *SartParams = &ntasi_sart_params_v4;
+    SartMinimumSize = APPLE_ANS_SART_V4_MIN_SIZE;
   } else {
     return EFI_UNSUPPORTED;
+  }
+
+  MailboxBase = CpuBase + APPLE_ANS_MAILBOX_OFFSET;
+  MailboxSize = 0x1000u;
+  if (AscV8) {
+    UINT64  PoBase = 0;
+    UINT64  PoSize = 0;
+    UINT32  *MboxNumProp;
+    UINT32  MboxNum = 0;
+    UINT64  MboxOff;
+
+    if (dt_node_reg (AnsNode, 2, &PoBase, &PoSize) != 0) {
+      ANS_DEBUG ((DEBUG_ERROR, "AppleANS: ASCWrap-v8 post-office reg[2] unavailable\n"));
+      return EFI_NOT_FOUND;
+    }
+
+    MboxNumProp = dt_node_prop (AnsNode, "msgbox-mailbox-num", &PropertySize);
+    if ((MboxNumProp != NULL) && (PropertySize >= sizeof (*MboxNumProp))) {
+      MboxNum = *MboxNumProp;
+    }
+
+    // Match Aura src/asc.c: non-alias post-office aperture 1 (+0x10000) unless
+    // msgbox-using-alias is present (+0x20000); post-office stride 0x100/slot
+    // or +0x80 for single-mailbox blocks.
+    if (dt_node_prop (AnsNode, "msgbox-using-postoffice", &PropertySize) != NULL) {
+      MboxOff = (dt_node_prop (AnsNode, "msgbox-using-alias", &PropertySize) != NULL)
+                ? 0x20000ULL : 0x10000ULL;
+      MboxOff += (UINT64)MboxNum * 0x100ULL;
+    } else {
+      MboxOff = 0x10080ULL;
+    }
+
+    if ((PoSize < MboxOff + APPLE_ANS_MBOX_V8_MIN_SIZE) ||
+        !AppleAnsMmioRangeValid (PoBase + MboxOff, APPLE_ANS_MBOX_V8_MIN_SIZE, APPLE_ANS_MBOX_V8_MIN_SIZE))
+    {
+      ANS_DEBUG ((DEBUG_ERROR, "AppleANS: ASCWrap-v8 mailbox out of range po=%Lx/%Lx off=%Lx\n", PoBase, PoSize, MboxOff));
+      return EFI_DEVICE_ERROR;
+    }
+
+    MailboxBase = PoBase + MboxOff;
+    MailboxSize = APPLE_ANS_MBOX_V8_MIN_SIZE;
   }
 
   if (!AppleAnsMmioRangeValid (CpuBase, CpuSize, APPLE_ANS_CPU_MIN_SIZE) ||
@@ -3179,8 +3662,9 @@ DiscoverHardware (
       !AppleAnsMmioRangeValid (
          NvmeStandardBase,
          NvmeStandardSize,
-         (SecureQueueMap ? NTASI_ANS_REG_SECURE_IOQA :
-                           NTASI_ANS_REG_DB_IOCQ) +
+         (T8152 ? (NTASI_ANS_REG_SECURE_IOQA + NTASI_ANS_T8152_QUEUE_REG_SHIFT) :
+                  (SecureQueueMap ? NTASI_ANS_REG_SECURE_IOQA :
+                                    NTASI_ANS_REG_DB_IOCQ)) +
            sizeof (UINT32)
          ) ||
       !AppleAnsMmioRangeValid (SartBase, SartSize, SartMinimumSize))
@@ -3203,20 +3687,23 @@ DiscoverHardware (
     return EFI_DEVICE_ERROR;
   }
 
-  Device->CpuBase     = (UINTN)CpuBase;
+  Device->CpuBase          = (UINTN)CpuBase;
   Device->NvmeStandardBase = (UINTN)NvmeStandardBase;
-  Device->NvmeBase    = (UINTN)NvmeBase;
-  Device->SartBase    = (UINTN)SartBase;
-  Device->MailboxBase = Device->CpuBase + APPLE_ANS_MAILBOX_OFFSET;
-  Device->NvmeHw      = Legacy ? &ntasi_ans_hw_t8015 :
-                        (T604x ? &ntasi_ans_hw_t604x :
-                         (T8142 ? &ntasi_ans_hw_t8142 :
-                          ((T603x || T8103) ? &ntasi_ans_hw_t603x : &ntasi_ans_hw_t8103)));
-  *AscHw              = Legacy ? &ntasi_asc_hw_t8015 : &ntasi_asc_hw_v4;
+  Device->NvmeBase         = (UINTN)NvmeBase;
+  Device->SartBase         = (UINTN)SartBase;
+  Device->MailboxBase      = (UINTN)MailboxBase;
+  (VOID)MailboxSize;
+  Device->NvmeHw           = Legacy ? &ntasi_ans_hw_t8015 :
+                             (T8152 ? &ntasi_ans_hw_t8152 :
+                              ((T604x || T8132) ? &ntasi_ans_hw_t604x :
+                               (T8142 ? &ntasi_ans_hw_t8142 :
+                                ((T603x || T8103) ? &ntasi_ans_hw_t603x : &ntasi_ans_hw_t8103))));
+  *AscHw                   = Legacy ? &ntasi_asc_hw_t8015 :
+                             (AscV8 ? &ntasi_asc_hw_v8 : &ntasi_asc_hw_v4);
 
   ANS_DEBUG ((
     DEBUG_INFO,
-    "AppleANS: cpu=%Lx/%Lx mailbox=%lx nvme=%Lx/%Lx standard=%Lx/%Lx secure=%d sart=%Lx/%Lx legacy=%d t603x=%d t604x=%d t8142=%d sartv%d\n",
+    "AppleANS: cpu=%Lx/%Lx mailbox=%lx nvme=%Lx/%Lx standard=%Lx/%Lx secure=%d sart=%Lx/%Lx legacy=%d t603x=%d t8132=%d t604x=%d t8142=%d t8152=%d ascv8=%d sartv%d\n",
     CpuBase,
     CpuSize,
     Device->MailboxBase,
@@ -3229,8 +3716,11 @@ DiscoverHardware (
     SartSize,
     Legacy,
     T603x,
+    T8132,
     T604x,
     T8142,
+    T8152,
+    AscV8,
     SartVersion
     ));
   return EFI_SUCCESS;
@@ -3244,14 +3734,17 @@ AppleNANDStorageDxeInitialize (
   )
 {
   STATIC CONST struct ntasi_asc_ops AscOps = {
-    .cpu_read32       = AscCpuRead32,
-    .cpu_write32      = AscCpuWrite32,
-    .mailbox_read32   = AscMailboxRead32,
-    .mailbox_read64   = AscMailboxRead64,
-    .mailbox_write64  = AscMailboxWrite64,
-    .dma_read_barrier = DmaBarrier,
-    .dma_write_barrier = DmaBarrier,
-    .service          = PollService,
+    .cpu_read32         = AscCpuRead32,
+    .cpu_write32        = AscCpuWrite32,
+    .mailbox_read32     = AscMailboxRead32,
+    .mailbox_write32    = AscMailboxWrite32,
+    .mailbox_read64     = AscMailboxRead64,
+    .mailbox_write64    = AscMailboxWrite64,
+    .mailbox_read_pair  = AscMailboxReadPair,
+    .mailbox_write_pair = AscMailboxWritePair,
+    .dma_read_barrier   = DmaBarrier,
+    .dma_write_barrier  = DmaBarrier,
+    .service            = PollService,
   };
   STATIC CONST struct ntasi_sart_runtime_ops SartOps = {
     .read32       = SartRead32,
@@ -3556,6 +4049,20 @@ AppleNANDStorageDxeInitialize (
   Device->Rtkit.boot_mode = Device->InheritedCoprocessor
                                 ? NTASI_RTKIT_BOOT_MODE_WAKE
                                 : NTASI_RTKIT_BOOT_MODE_COLD;
+  //
+  // T8142 (selected at runtime from the ADT; the J813 DSC defines no
+  // SILICON_PLATFORM): the previous owner may have idled ANS (I2A disabled) or powered it
+  // off; aura re-enables I2A before every start, drains I2A before its run
+  // bit, and its cold start sends INIT.
+  // A WAKE of iBoot's session finds I2A already enabled, so this is a no-op
+  // there.
+  //
+  if ((Device->NvmeHw == &ntasi_ans_hw_t8142) ||
+      (Device->NvmeHw == &ntasi_ans_hw_t604x)) {
+    Device->Rtkit.enable_i2a         = true;
+    Device->Rtkit.cold_init_fallback = true;
+    Device->Rtkit.cold_drain_stale   = true;
+  }
 
 #if !defined (APPLE_ANS_QEMU_TEST)
   if (!Device->InheritedCoprocessor) {
@@ -3607,6 +4114,18 @@ AppleNANDStorageDxeInitialize (
   AnsCheckpoint (0x290);
   ANS_DEBUG ((DEBUG_INFO, "AppleANS: stage \"%a\" (bounded at %u polls per wait)\n", Stage, (UINT32)APPLE_ANS_POLL_LIMIT));
   Result = ntasi_rtkit_runtime_boot (&Device->Rtkit);
+  ANS_DEBUG ((
+    (Result != 0) ? DEBUG_ERROR : DEBUG_INFO,
+    "AppleANS: rtkit-boot %a: result=%d I2A %a (control 0x%08x) stale-drained=%u HELLO %a CPU_CONTROL=0x%08x CPU_STATUS=0x%08x\n",
+    Device->InheritedCoprocessor ? "WAKE" : "COLD",
+    Result,
+    Device->Rtkit.i2a_enabled ? "enabled" : "untouched",
+    AscMailboxRead32 (Device, Device->Asc.hw->i2a_control),
+    Device->Rtkit.stale_drained,
+    Device->Rtkit.cold_hello_after_init ? "after INIT" : "unprompted-or-wake",
+    AscCpuRead32 (Device, NTASI_ASC_CPU_CONTROL),
+    AscCpuRead32 (Device, 0x48)
+    ));
   if (Result != 0) {
     ANS_DEBUG ((DEBUG_ERROR, "AppleANS: stage \"%a\" failed: %d\n", Stage, Result));
     Status = EFI_DEVICE_ERROR;

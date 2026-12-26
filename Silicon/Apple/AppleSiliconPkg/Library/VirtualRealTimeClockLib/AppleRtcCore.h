@@ -45,10 +45,12 @@ extern "C" {
 //
 // Valid calendar bounds:
 //   - General epoch conversion supports 1970-01-01 00:00:00 UTC .. 9999-12-31 23:59:59 UTC.
-//   - Hardware PMU RTC admission additionally requires >= 2020-01-01 00:00:00 UTC
-//     so uninitialized/zeroed PMU offset registers fall back cleanly to build epoch.
+//   - Hardware PMU RTC and /chosen/aura,boot-epoch admission additionally require
+//     [2020-01-01, 2100-01-01] UTC so uninitialized, zeroed, or corrupted far-future
+//     PMU offset registers (e.g. multi-millennium values) fall back cleanly to build epoch.
 //
 #define APPLE_RTC_MIN_HW_EPOCH    1577836800ULL   // 2020-01-01 00:00:00 UTC
+#define APPLE_RTC_MAX_HW_EPOCH    4102444800ULL   // 2100-01-01 00:00:00 UTC
 #define APPLE_RTC_MAX_EPOCH       253402300799ULL // 9999-12-31 23:59:59 UTC
 #define APPLE_RTC_FALLBACK_EPOCH  1767225600ULL   // 2026-01-01 00:00:00 UTC
 

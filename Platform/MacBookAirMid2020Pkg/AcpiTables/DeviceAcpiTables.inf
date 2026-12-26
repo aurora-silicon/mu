@@ -22,6 +22,8 @@
   FADT.aslc
   #EINJ.asl
   DSDT.asl
+  GPUF.asl
+  MCA0.asl
   MCFG.aslc
   PBTN.asl
   SENS.asl

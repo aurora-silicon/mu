@@ -232,7 +232,6 @@ DefinitionBlock ("SENS.aml", "SSDT", 2, "AURORA", "J516SENS", 0x00000001)
 
         /* ==============================================================
          * AOP Coprocessor Sensors Hub (ACPI\AURA8156) -> AppleAopSensors.sys
-         * 3-window layout (T6031 has no Exclave Setup Port mailbox)
          * ============================================================== */
         Device (AOPS)
         {
@@ -240,20 +239,9 @@ DefinitionBlock ("SENS.aml", "SSDT", 2, "AURORA", "J516SENS", 0x00000001)
             Name (_UID, Zero)
             Name (_CCA, One)
 
+            /* AOPA.asl's AppleAopAudio owns the T6031 AOP; sensors are brokered over it. */
             Name (_CRS, ResourceTemplate ()
             {
-                // 0: AOP ASC + RTKit Mailbox (+0x8000)
-                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    0x00000002A8400000, 0x00000002A840BFFF, 0, 0x0000C000)
-                // 1: AOP SRAM (2.625 MiB)
-                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    0x00000002A8C00000, 0x00000002A8E9FFFF, 0, 0x002A0000)
-                // 2: DART-AOP (dart,t8110, 0x4000)
-                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    0x00000002A8818000, 0x00000002A881BFFF, 0, 0x00004000)
             })
 
             Method (_STA, 0, NotSerialized)

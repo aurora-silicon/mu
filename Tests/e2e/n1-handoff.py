@@ -31,7 +31,8 @@ SOURCES = [
 ]
 CASES = """success prefetch64 prefetch32 bar-io bar-below1m bar-reserved prefetch-high radios-present missing truncated version flags identity stream
 resource read-failure link-down root-id control-id bme bar bar-high rom geometry
-protected live-tcr live-ttbr""".split()
+protected live-tcr live-ttbr t6050-success t6051-success t6050-perst-low
+t6050-perst-high t6050-perst-misaligned t6050-perst-size t6050-dart-wrong""".split()
 
 
 def sha256(path):

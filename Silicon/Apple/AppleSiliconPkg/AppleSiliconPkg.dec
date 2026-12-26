@@ -15,6 +15,8 @@
   gAppleSiliconPkgFdInfoHobGuid = { 0x9a1d4e6b, 0x2f7c, 0x4a88, { 0xbc, 0x31, 0x5e, 0x0a, 0x77, 0xd2, 0x64, 0x19} }
   gAppleSiliconPkgEmbeddedUsbFirmwareGuid = { 0xd730ab59, 0x670e, 0x4a92, { 0x84, 0x75, 0xb3, 0x19, 0x39, 0xd0, 0x5b, 0xb4 } }
   gAppleMtpConsoleDevicePathGuid = { 0x73c9e2d4, 0x84a1, 0x4f2b, { 0x9e, 0x3a, 0x1d, 0x5c, 0x6f, 0x8a, 0x20, 0xb4 } }
+  gAppleSpi3HidDevicePathGuid = { 0xee44d04a, 0xa14f, 0x4ec4, { 0x9b, 0xbb, 0xb0, 0x5a, 0x44, 0x94, 0x7b, 0xc0 } }
+  gAuroraSecBootStateGuid = { 0x8a3d5f12, 0x4b7e, 0x4c91, { 0x92, 0x15, 0x6e, 0x3a, 0x7c, 0x0b, 0x44, 0xd9 } }
   
 [Protocols]
   # Private read-only view of AppleANS' EFI_BLOCK_IO_PROTOCOL implementation.
@@ -36,6 +38,9 @@
 
   # Live Thunderbolt/USB4 PCIe IOMMU & Resizable BAR policy sync protocol.
   gAuroraUsb4PolicyProtocolGuid = { 0x3a7c9e14, 0x5b28, 0x4f61, { 0x8d, 0x42, 0x9e, 0x10, 0xc6, 0xa7, 0xb3, 0x51 } }
+
+  # Interactive physical-presence coordination protocol between AuroraBios and ApplePlatformSecureLib.
+  gApplePlatformPhysicalPresenceProtocolGuid = { 0x7e41c9b2, 0x5d83, 0x4f16, { 0xa8, 0x2c, 0x91, 0x3f, 0x6b, 0x04, 0x8d, 0xe5 } }
 
 [PcdsFixedAtBuild.common]
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier|0|UINT32|0x0000389e
@@ -97,6 +102,14 @@
   # AppleNvme can take its explicit warm-adoption path. Only internal-storage
   # boot builds may enable this together with DXE bring-up and Block I/O.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPreserveForOs|FALSE|BOOLEAN|0x00004722
+  # Also allow ESP-range writes to one Microsoft Basic Data partition: one of
+  # at most 1 GiB whose first sector is a FAT32 boot sector with this volume
+  # label (BS_VolLab, compared space-padded to 11 bytes). Empty (default)
+  # allows writes to EFI System Partitions only. A board whose Windows boot
+  # files live on a FAT32 data partition (macOS diskutil gives a new FAT32
+  # partition the Basic Data type, and no GPT name) names its label in its
+  # BoardPkg .dsc.inc.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsFat32DataWriteVolumeLabel|""|VOID*|0x00004791
   # Exact four-byte PMGR power-state registers, exported to NTAS2003's ACPI
   # _CRS. RETRACTED 2026-07-30: earlier comments here and on Mu's own ANS
   # bring-up code claimed touching ANS/SART/mailbox MMIO before this PMGR
@@ -168,10 +181,30 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsbDisabledAcpiPolicy|FALSE|BOOLEAN|0x00004739
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleCpuFreqAcpiPolicy|FALSE|BOOLEAN|0x0000473A
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpAcpiPolicy|FALSE|BOOLEAN|0x0000473B
+  # The board DSDT defines \_SB.PCEN and gates PCI0 on it: AcpiPlatformDxe sets
+  # PCEN, and publishes MCFG, only when PEI published the wireless DART
+  # reservation HOB, i.e. it authenticated the NWH2 descriptor Aura writes after
+  # powering the PCIe root complex. Needs NTASI_ENABLE_WIRELESS_DART_HANDOFF.
+  gAppleSiliconPkgTokenSpaceGuid.PcdApplePcieHandoffAcpiPolicy|FALSE|BOOLEAN|0x00004794
+  # USB2 PHY host-mode bring-up on ATC ports with a USB2 event block, for boards
+  # whose USB2 goes through an eUSB2 repeater (J514s). The defaults keep the
+  # behaviour of every other board.
+  #   Usb2HostVbusForce: the USB2PHY_SIG VBUS force bits to leave set (the
+  #     others in 0x0F are cleared); 0x0F forces all four, 0x03 only VBUSDET.
+  #   PowerOffUsb2WhenIdle: FALSE keeps GUSB2PHYCFG SUSPHY and ENBLSLPM clear,
+  #     so the host never parks or L1-sleeps the USB2 PHY.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsb2HostVbusForce|0x0F|UINT32|0x00004792
+  gAppleSiliconPkgTokenSpaceGuid.PcdApplePowerOffUsb2WhenIdle|TRUE|BOOLEAN|0x00004793
 
   # Exclusive J516c unified GPU+panel resource owner (AURA6031 / GPUF.asl):
   # build-time allow gate for /chosen/aura,windows-unified-display-v1 = 1.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ516cUnifiedDisplay|FALSE|BOOLEAN|0x00004790
+  # Exclusive J313 unified GPU+panel resource owner (AURA8101 / GPUF.asl):
+  # build-time allow gate for /chosen/aura,windows-unified-display-v1 = 1.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ313UnifiedDisplay|FALSE|BOOLEAN|0x00004795
+  # When TRUE, AppleMtpHidDxe skips DXE trackpad firmware bootstrap because the
+  # board requires an SMC GPIO AFE reset around firmware load (e.g. J815).
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpRequireSmcGpioReset|FALSE|BOOLEAN|0x00004797
 
   # Stack stuff (128k stack by default)
   #Fallback stack base in case ModuleEntryPoint setup won't work.
@@ -194,6 +227,11 @@
   # PcdSmbiosSystem* strings only as fallbacks. FALSE keeps the old static
   # "Not Specified" strings. Identifiers are never compiled in.
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosLiftAdtIdentity|FALSE|BOOLEAN|0x00001013
+  # TRUE (with PcdSmbiosLiftAdtIdentity): SMBIOS Type 1 ProductName is
+  # PcdSmbiosSystemModel, a display name such as Windows shows as the device's
+  # model, and Version is the ADT model identifier (with PcdSmbiosSystemModelNumber
+  # as the fallback). FALSE keeps ProductName the model identifier.
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosDisplayProductName|FALSE|BOOLEAN|0x0001000f
 
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferWidth|1920|UINT32|0x00004401
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferHeight|1080|UINT32|0x00004402

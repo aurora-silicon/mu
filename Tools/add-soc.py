@@ -746,6 +746,24 @@ def macro(lines, width=84):
     return "\n".join(out)
 
 
+def _pptt_l2_macro(l2_size, kind):
+    by_size = {
+        0x00400000: "APPLE_PPTT_L2_4MB_INIT",
+        0x00600000: "APPLE_PPTT_L2_6MB_INIT",
+        0x00800000: "APPLE_PPTT_L2_8MB_INIT",
+        0x00C00000: "APPLE_PPTT_L2_12MB_INIT",
+        0x01000000: "APPLE_PPTT_L2_16MB_INIT",
+        0x01400000: "APPLE_PPTT_L2_20MB_INIT",
+    }
+    if l2_size in by_size:
+        return by_size[l2_size]
+    if kind == "E":
+        return "APPLE_PPTT_L2_4MB_INIT"
+    if kind == "M":
+        return "APPLE_PPTT_L2_8MB_INIT"
+    return "APPLE_PPTT_L2_16MB_INIT"
+
+
 def gen_pptt(name, facts, socs):
     p = topology_prefix(name, socs)
     c = facts["cpu"]
@@ -763,28 +781,37 @@ def gen_pptt(name, facts, socs):
     for i, cl in per_die:
         types.append(f"""typedef struct {{
   EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR  Cluster;
-  PPTT_CORE                              Cores[{cl['count']}];
+  UINT32                                 PrivateResources[1];
+  EFI_ACPI_6_4_PPTT_STRUCTURE_CACHE      L2;
+  APPLE_PPTT_CORE                        Cores[{cl['count']}];
 }} PPTT_CLUSTER_{i};""")
 
     die_members = "\n".join(f"  PPTT_CLUSTER_{i}  Cluster{i};" for i, _ in per_die)
 
     cluster_macros = []
     for i, cl in per_die:
+        core_macro = "ECORE_INIT" if cl["kind"] in ("E", "M") else "PCORE_INIT"
+        l2_macro = _pptt_l2_macro(cl.get("l2_size"), cl["kind"])
         body = [
             f"#define CLUSTER_{i}_INIT(DieId)",
             "{",
             "  EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR_INIT (",
-            f"    OFFSET_OF (PPTT_CLUSTER_{i}, Cores),                    /* Length */",
-            "    PPTT_PROCESSOR_CLUSTER_FLAGS,                          /* Flag */",
+            "    APPLE_PPTT_PROC_NODE_LENGTH (1),                       /* Length */",
+            "    APPLE_PPTT_CLUSTER_FLAGS,                              /* Flag */",
             "    OFFSET_OF (EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE,",
             "      Dies[DieId].Die),                                    /* Parent */",
             f"    (((DieId) << 4) | {i}),                                  /* ACPI Id */",
-            "    0                                                      /* Private resources */",
+            "    1                                                      /* Shared L2 */",
             "  ),",
             "  {",
+            "    OFFSET_OF (EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE,",
+            f"      Dies[DieId].Cluster{i}.L2)",
+            "  },",
+            f"  {l2_macro} ((DieId), {i}),",
+            "  {",
         ]
-        body += [f"    CORE_INIT (DieId, {i}, {j})," for j in range(cl["count"] - 1)]
-        body += [f"    CORE_INIT (DieId, {i}, {cl['count'] - 1})"]
+        body += [f"    {core_macro} (DieId, {i}, {j})," for j in range(cl["count"] - 1)]
+        body += [f"    {core_macro} (DieId, {i}, {cl['count'] - 1})"]
         body += ["  }", "}"]
         cluster_macros.append(macro(body))
 
@@ -792,27 +819,40 @@ def gen_pptt(name, facts, socs):
     for i, cl in per_die:
         uid_expr.append(f"#define CLUSTER_{i}_UID_BASE {cl['uid_base']}")
 
-    core_init_macro = macro([
-        "#define CORE_INIT(DieId, ClusterIdx, CpuId)",
-        "{",
-        "  EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR_INIT (",
-        "    0x14,                                                  /* Length */",
-        "    PPTT_PROCESSOR_CORE_FLAGS,                             /* Flag */",
-        "    OFFSET_OF (EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE,",
-        "      Dies[DieId].Cluster ## ClusterIdx),                  /* Parent */",
+    ecore_init_macro = macro([
+        "#define ECORE_INIT(DieId, ClusterIdx, CpuId)",
+        "  APPLE_PPTT_ECORE_INIT (",
+        "    EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE,",
+        "    Dies[DieId].Cluster ## ClusterIdx.Cluster,",
+        "    Dies[DieId].Cluster ## ClusterIdx.Cores[CpuId],",
         f"    (({p}_CPU_COUNT / DIE_COUNT) * (DieId)) +",
-        "      CLUSTER_ ## ClusterIdx ## _UID_BASE + (CpuId),       /* ACPI Id */",
-        "    0                                                      /* Private resources */",
-        "  ),",
-        "}",
+        "      CLUSTER_ ## ClusterIdx ## _UID_BASE + (CpuId),",
+        "    (DieId),",
+        "    (ClusterIdx),",
+        "    (CpuId)",
+        "  )",
+    ])
+
+    pcore_init_macro = macro([
+        "#define PCORE_INIT(DieId, ClusterIdx, CpuId)",
+        "  APPLE_PPTT_PCORE_INIT (",
+        "    EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE,",
+        "    Dies[DieId].Cluster ## ClusterIdx.Cluster,",
+        "    Dies[DieId].Cluster ## ClusterIdx.Cores[CpuId],",
+        f"    (({p}_CPU_COUNT / DIE_COUNT) * (DieId)) +",
+        "      CLUSTER_ ## ClusterIdx ## _UID_BASE + (CpuId),",
+        "    (DieId),",
+        "    (ClusterIdx),",
+        "    (CpuId)",
+        "  )",
     ])
 
     die_body = [
         "#define DIE_INIT(DieId)",
         "{",
         "  EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR_INIT (",
-        "    OFFSET_OF (PPTT_DIE, Cluster0),                        /* Length */",
-        "    PPTT_PROCESSOR_PACKAGE_FLAGS,                 /* Flag */",
+        "    APPLE_PPTT_PROC_NODE_LENGTH (0),                       /* Length */",
+        "    APPLE_PPTT_PACKAGE_FLAGS,                              /* Flag */",
         "    0,                                                     /* Parent */",
         "    (DieId),                                               /* ACPI Id */",
         "    0                                                      /* Private resources */",
@@ -838,7 +878,7 @@ def gen_pptt(name, facts, socs):
 #include <Library/PcdLib.h>
 #include <IndustryStandard/Acpi64.h>
 #include <Acpi/AcpiHeader.h>
-#include <Acpi/SgiAcpiHeader.h>
+#include <Acpi/ApplePpttCache.h>
 #include "{p}Topology.h"
 
 #define DIE_COUNT  {die_count}
@@ -851,10 +891,6 @@ def gen_pptt(name, facts, socs):
 {chr(10).join(uid_expr)}
 
 #pragma pack(1)
-
-typedef struct {{
-  EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR  Core;
-}} PPTT_CORE;
 
 {chr(10).join(types)}
 
@@ -870,7 +906,9 @@ typedef struct {{
 
 #pragma pack ()
 
-{core_init_macro}
+{ecore_init_macro}
+
+{pcore_init_macro}
 
 {(chr(10)+chr(10)).join(cluster_macros)}
 

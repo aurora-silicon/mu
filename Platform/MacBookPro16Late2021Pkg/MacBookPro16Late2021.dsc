@@ -142,9 +142,6 @@
 
 
 [PcdsFixedAtBuild.common]
-  # This machine's SoC, from its device tree compatible. The family
-  # package pins the base part of the family; a Max or Ultra is not it.
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier|0x6000
   # This firmware is RAM-loaded by m1n1 and has no persistent UEFI variable
   # store. The normal first-boot memory-type update reset would therefore
   # repeat on every launch instead of stabilizing after one reboot.

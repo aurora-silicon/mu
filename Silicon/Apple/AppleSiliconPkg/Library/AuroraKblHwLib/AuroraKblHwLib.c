@@ -1,7 +1,7 @@
 /** @file
-  Shared Apple Silicon FPWM0 + PMGR Keyboard Backlight Hardware Library.
+  Shared Apple Silicon FPWM + PMGR Keyboard Backlight Hardware Library.
 
-  Pure FPWM0 + PMGR PS register MMIO with zero DockChannel/MTP/NTFS coupling.
+  Pure FPWM + PMGR PS register MMIO with zero DockChannel/MTP/NTFS coupling.
   Safe no-op on J804 carrier where stage-2 denylists /arm-io/pmgr and fpwm0.
 
   Copyright (c) 2026 Aurora Silicon
@@ -191,9 +191,18 @@ ResolvePmgrPsRegFromAdt (
     }
 
     BaseRegIdx = KblRdLe32 (Groups + (UINTN)GrpIdx * 12u);
-    BaseRegOff = KblRdLe32 (Groups + (UINTN)GrpIdx * 12u + 4u);
     if (dt_node_reg (PmgrNode, BaseRegIdx, &PmgrBase, NULL) != 0) {
       return FALSE;
+    }
+
+    if (UseGroups) {
+      //
+      // T8142 ps-groups: the device group word already carries the complete
+      // register offset. The group's remaining words are not part of the address.
+      //
+      BaseRegOff = 0u;
+    } else {
+      BaseRegOff = KblRdLe32 (Groups + (UINTN)GrpIdx * 12u + 4u);
     }
 
     *PsAddrOut = PmgrBase + (UINT64)BaseRegOff + (UINT64)RegOff;
@@ -210,44 +219,56 @@ AuroraKblHwInit (
   IN  UINT32              InitialBrightness
   )
 {
-  dt_node_t    *PwmNode;
-  CONST UINT8  *Gates;
-  UINTN        GatesLen = 0;
-  UINT64       PwmBase  = 0;
-  UINT64       PwmSize  = 0;
-  UINT16       GateId;
-  UINT64       LeafPs   = 0;
-  UINT16       ParentId = 0;
-  BOOLEAN      LeafVirt = FALSE;
+  dt_node_t       *PwmNode;
+  CONST UINT8     *Gates;
+  UINTN           GatesLen = 0;
+  UINT64          PwmBase  = 0;
+  UINT64          PwmSize  = 0;
+  UINT16          GateId;
+  UINT64          LeafPs   = 0;
+  UINT16          ParentId = 0;
+  BOOLEAN         LeafVirt = FALSE;
+  UINT32          SocId;
+  UINTN           PwmPathIndex;
+  STATIC CONST CHAR8  *PwmPaths[] = {
+    "/arm-io/fpwm0",
+    "/arm-io/pwm0",
+    "/arm-io/fpwm1",
+    "/arm-io/fpwm"
+  };
 
   if (Kbl == NULL) {
     return FALSE;
   }
 
   ZeroMem (Kbl, sizeof (*Kbl));
+  SocId = FixedPcdGet32 (PcdAppleSocIdentifier);
 
   //
   // On J804 (T8152) under the Windows carrier (EL1 or FEAT_NV2 Virtual EL2),
   // stage-2 is a strict allowlist that denies /arm-io/pmgr and does not admit
   // /arm-io/fpwm0. Return FALSE gracefully so backlight controls remain a safe no-op.
   //
-  if ((FixedPcdGet32 (PcdAppleSocIdentifier) == 0x8152u) && AuroraIsCarrierHosted (NULL)) {
+  if ((SocId == 0x8152u) && AuroraIsCarrierHosted (NULL)) {
     DEBUG ((DEBUG_INFO, "[AURORA KBL] J804 carrier stage-2 allowlist: FPWM0 backlight skipped (safe no-op)\r\n"));
     return FALSE;
   }
 
-  PwmNode = dt_get ("/arm-io/fpwm0");
-  if (PwmNode == NULL) {
-    PwmNode = dt_get ("/arm-io/pwm0");
+  PwmNode = NULL;
+  for (PwmPathIndex = 0; PwmPathIndex < ARRAY_SIZE (PwmPaths); PwmPathIndex++) {
+    PwmNode = dt_get (PwmPaths[PwmPathIndex]);
+    if (PwmNode != NULL) {
+      break;
+    }
   }
 
   if (PwmNode == NULL) {
-    DEBUG ((DEBUG_INFO, "[AURORA KBL] No /arm-io/fpwm0 node in ADT\r\n"));
+    DEBUG ((DEBUG_INFO, "[AURORA KBL] No FPWM node in ADT\r\n"));
     return FALSE;
   }
 
   if ((dt_node_reg (PwmNode, 0, &PwmBase, &PwmSize) != 0) || (PwmBase == 0ULL) || (PwmSize < 0x20u)) {
-    DEBUG ((DEBUG_INFO, "[AURORA KBL] /arm-io/fpwm0 reg[0] invalid\r\n"));
+    DEBUG ((DEBUG_INFO, "[AURORA KBL] FPWM reg[0] invalid\r\n"));
     return FALSE;
   }
 
@@ -266,12 +287,14 @@ AuroraKblHwInit (
           (VOID)PmgrEnablePsReg (ParentPs);
         }
       }
+    }
+  }
 
-      Kbl->LeafPsAddr = LeafPs;
-      if (!LeafVirt && !PmgrEnablePsReg (LeafPs)) {
-        DEBUG ((DEBUG_INFO, "[AURORA KBL] PMGR PS 0x%Lx enable failed\r\n", LeafPs));
-        return FALSE;
-      }
+  if ((LeafPs != 0ULL) && !LeafVirt) {
+    Kbl->LeafPsAddr = LeafPs;
+    if (!PmgrEnablePsReg (LeafPs)) {
+      DEBUG ((DEBUG_INFO, "[AURORA KBL] PMGR PS 0x%Lx enable failed\r\n", LeafPs));
+      return FALSE;
     }
   }
 

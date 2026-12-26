@@ -8,3 +8,7 @@
 #
 
 !include J813BoardPkg/J813BoardPkg.dsc.inc
+
+[PcdsFixedAtBuild.common]
+  # J815 trackpad firmware requires SMC GPIO 28 (gP1c) AFE reset around FW load.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpRequireSmcGpioReset|TRUE
