@@ -60,6 +60,14 @@ DefinitionBlock ("MTP.aml", "SSDT", 0x02, "Apple", "J714sMTP", 0x00000001)
           0x0000000000100000
           )
         Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 660 }
+        //
+        // J714s trackpad AFE reset (SMC pKW8('pcIO', 0x10000, 0x11c0000),
+        // logical pin 28, active-low). On macOS 27.x MTP firmware (power
+        // method 2), host-driven AFE reset via \_SB.SMCG is required around
+        // firmware load and WillChange/HasChanged transitions.
+        //
+        GpioIo (Exclusive, PullNone, 0, 0, IoRestrictionOutputOnly,
+          "\\_SB.SMCG", 0, ResourceConsumer, ,) { 28 }
       })
 
       Name (_STA, 0x0F)

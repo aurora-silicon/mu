@@ -51,7 +51,9 @@ DefinitionBlock ("SMCG.aml", "SSDT", 2, "NTASI ", "SMCGPIO ", 0x00000001)
         {
           Package () { "ntasp,smc-asc-base", 0x000000028C600000 },
           Package () { "ntasp,smc-sram-base", 0x000000028DE00000 },
-          Package () { "ntasp,smc-sram-size", 0x00140000 }
+          Package () { "ntasp,smc-sram-size", 0x00140000 },
+          Package () { "ntasp,smc-gpio-pin-afe-reset", 28 },
+          Package () { "ntasp,smc-gpio-pin-stm-reset", 29 }
         }
       })
     }

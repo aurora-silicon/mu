@@ -32,10 +32,10 @@ DefinitionBlock ("ANE.aml", "SSDT", 2, "AURORA", "J714ANE0", 0x00000001)
           ResourceConsumer, PosDecode, MinFixed, MaxFixed, NonCacheable, ReadWrite, 0,
           0x00000002809003A8, 0x00000002809003AB, 0, 0x00000004
           )
-        // 2: PMGR ANE_MPM / ANE_CPU / ANE_TDBASE block
+        // 2: PMGR ANE_MPM / ANE_CPU / ANE_TDBASE block (stops before ISP DPRX at +0x3D8)
         QWordMemory (
           ResourceConsumer, PosDecode, MinFixed, MaxFixed, NonCacheable, ReadWrite, 0,
-          0x00000002809003C0, 0x00000002809003DF, 0, 0x00000020
+          0x00000002809003C0, 0x00000002809003D3, 0, 0x00000014
           )
         Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, , , )
         {
