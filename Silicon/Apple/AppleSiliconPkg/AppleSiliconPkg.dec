@@ -205,6 +205,9 @@
   # Exclusive J804 unified GPU+panel resource owner (AURA8151 / GPUF.asl,
   # render-only fallback AURA8152 / GPU.asl).
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ804UnifiedDisplay|FALSE|BOOLEAN|0x00004796
+  # When TRUE, AppleMtpHidDxe skips DXE trackpad firmware bootstrap because the
+  # board requires an SMC GPIO AFE reset around firmware load (e.g. J815).
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpRequireSmcGpioReset|FALSE|BOOLEAN|0x00004797
 
   # Stack stuff (128k stack by default)
   #Fallback stack base in case ModuleEntryPoint setup won't work.

@@ -34,7 +34,7 @@
    EFI_ACPI_6_4_GICR,                        /* Type */                       \
    sizeof (EFI_ACPI_6_4_GICR_STRUCTURE),     /* Length */                     \
    EFI_ACPI_RESERVED_WORD,                   /* Reserved */                   \
-   FixedPcdGet32 (PcdGicRedistributorsBase), /* DiscoveryRangeBaseAddress */  \
+   FixedPcdGet64 (PcdGicRedistributorsBase), /* DiscoveryRangeBaseAddress */  \
    0x20000 * FixedPcdGet32 (PcdCoreCount)    /* DiscoveryRangeLength */       \
 }
 

@@ -26,18 +26,11 @@
 
 #include <Platform/NtasiJ414sWindows.h>
 
-#if (NTASI_ENABLE_MCA_PUBLICATION || NTASI_ENABLE_AOP_PUBLICATION || \
-     NTASI_ENABLE_ISP_PUBLICATION)
 //
-// Every address below was measured on J414s. Publishing them anywhere else
-// would hand Windows an audio DMA engine at the wrong physical address.
+// Every address below was measured on J414s (T6020/T6021). Runtime ChipId
+// dispatch in AcpiMediaBatteryPublisher.c ensures these tables are only
+// published on 0x6020/0x6021 silicon.
 //
-STATIC_ASSERT (
-  (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x6020) ||
-  (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x6021),
-  "media publication carries J414s/T602x addresses; see Include/Platform/NtasiMediaJ414s.h"
-  );
-#endif
 
 #if NTASI_ENABLE_MCA_PUBLICATION
 //

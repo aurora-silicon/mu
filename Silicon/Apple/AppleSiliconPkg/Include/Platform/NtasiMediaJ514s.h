@@ -10,17 +10,6 @@
 #ifndef NTASI_MEDIA_J514S_H_
 #define NTASI_MEDIA_J514S_H_
 
-#if (NTASI_ENABLE_AOP_PUBLICATION || NTASI_ENABLE_ISP_PUBLICATION)
-#error "NtasiMediaJ514s.h defines MCA0 only; AOP and ISP publication are not yet defined for T6030"
-#endif
-
-#if NTASI_ENABLE_MCA_PUBLICATION
-STATIC_ASSERT (
-  FixedPcdGet32 (PcdAppleSocIdentifier) == 0x6030,
-  "media publication carries J514s (T6030) addresses; see Include/Platform/NtasiMediaJ514s.h"
-  );
-#endif
-
 #if NTASI_ENABLE_MCA_PUBLICATION
 //
 // MCA0 -- NTAS0080, speakers (6x TAS2764 on i2c1/i2c3) and headset jack
@@ -32,7 +21,7 @@ STATIC_ASSERT (
 // +0x1B8, ps_fpwm0 @ +0x1D8), ISP0 (ps_isp_sys @ +0x3C8), or PMGR_ATC_COMMON
 // (@ +0x4E0).  ps_sio is already permanently active via KBL0/UART/iBoot.
 //
-STATIC CONST NTASI_MEDIA_WINDOW  mNtasiMcaWindows[] = {
+STATIC CONST NTASI_MEDIA_WINDOW  mNtasiJ514sMcaWindows[] = {
   { 0x28B400000ULL, 0x10000ULL },   // 0: mca clusters (mca0..3)
   { 0x28B300000ULL, 0x20000ULL },   // 1: mca-switch / DMA glue
   { 0x28B200000ULL, 0x34000ULL },   // 2: admac-sio
@@ -52,9 +41,9 @@ STATIC CONST NTASI_MEDIA_WINDOW  mNtasiMcaWindows[] = {
 //   888 (0x378) admac-sio   881 (0x371) mca0   883 (0x373) mca2
 //   891 (0x37b) i2c2        901 (0x385) dart-sio
 //
-STATIC CONST UINT32  mNtasiMcaInterrupts[] = { 888, 881, 883, 891, 901 };
+STATIC CONST UINT32  mNtasiJ514sMcaInterrupts[] = { 888, 881, 883, 891, 901 };
 
-STATIC CONST NTASI_MEDIA_PROPERTY  mNtasiMcaProperties[] = {
+STATIC CONST NTASI_MEDIA_PROPERTY  mNtasiJ514sMcaProperties[] = {
   { "ntasp,mca-cluster-count",              4          },
   { "ntasp,mca-speaker-cluster-left",       0          },
   { "ntasp,mca-speaker-cluster-right",      1          },

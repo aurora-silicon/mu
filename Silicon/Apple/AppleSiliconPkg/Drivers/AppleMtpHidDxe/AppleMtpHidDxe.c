@@ -1258,18 +1258,24 @@ MtpBoardRequiresSmcGpioReset (
   VOID
   )
 {
-  dt_node_t    *Root;
-  CONST CHAR8  *Target;
-  UINTN        Len = 0u;
+  dt_node_t  *Root;
+  dt_node_t  *MtNode;
+  UINTN      Len = 0u;
+
+  if (PcdGetBool (PcdAppleMtpRequireSmcGpioReset)) {
+    return TRUE;
+  }
 
   Root = dt_get ("/");
   if (Root == NULL) {
     return FALSE;
   }
 
-  Target = (CONST CHAR8 *)dt_node_prop (Root, "target-type", &Len);
-  if ((Target != NULL) && (Len >= 4u) && (AsciiStrnCmp (Target, "J815", 4u) == 0)) {
-    // J815 macOS 27.x trackpad FW requires SMC GPIO 28 (gP1c) AFE reset around FW load.
+  MtNode = dt_find (Root, "/arm-io/dockchannel-mtp/mtp-transport/multi-touch");
+  if ((MtNode != NULL) && (dt_prop (MtNode, "function-ipd-pwr-seq-control", &Len) != NULL)) {
+    // Boards declaring an IPD power-sequence GPIO (e.g. J700/J804) require SMC
+    // GPIO sequencing around trackpad firmware load. Plain function-afe-reset
+    // is intentionally NOT matched so J813/J516c UEFI SimplePointer stays active.
     return TRUE;
   }
 
