@@ -396,12 +396,7 @@ STATIC EFI_STATUS EFIAPI AppleAicV2CalculateRegisterOffsets(IN VOID)
     }
     if ((AicInfoStruct->NumIrqs == 0) ||
         (AicInfoStruct->NumIrqs > AicInfoStruct->MaxIrqs) ||
-        (AicInfoStruct->MaxIrqs > 4096)
-#if SILICON_PLATFORM == 8152
-        // Only the J873 single-die topology has been qualified on T8152.
-        || (AicInfoStruct->NumCpuDies != 1)
-#endif
-        ) {
+        (AicInfoStruct->MaxIrqs > 4096)) {
         return EFI_UNSUPPORTED;
     }
 
@@ -714,7 +709,6 @@ STATIC VOID EFIAPI AppleAicV2InterruptHandler(
          * 
          */
         if ((PcdGet32 (PcdAppleSocIdentifier) != 0x8142) &&
-            (PcdGet32 (PcdAppleSocIdentifier) != 0x8152) &&
             (mAicVersion != APPLE_AIC_VERSION_3)) {
             PmcStatus = AppleAicV2ReadPmcControlRegister();
             AURORA_AIC_STAGE (0x47, PmcStatus, 0, 0);

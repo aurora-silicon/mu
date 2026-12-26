@@ -3,7 +3,7 @@
  * Unified Apple Silicon GPU + Display ACPI admission and live-ADT publisher:
  *   1. AuraBoardGpuTableAdmitted(): table-driven static board GPU SSDT
  *      admission and carveout patching for J313 ("AURA810F"),
- *      J516c/J514s ("AURA603F"), and J804/J873 ("AURA815F"/"AURA815G").
+ *      J516c/J514s ("AURA603F"), and J804/J873 ("AURA815F").
  *   2. AuraInstallGenericGpuTable(): synthesizes \_SB.GPU0 (_HID "AURAAGX0",
  *      SoC-specific _CID) directly from the live iBoot ADT (/chosen/chip-id,
  *      /chosen/board-id, /arm-io/sgx, /arm-io/gfx-asc, optional
@@ -44,17 +44,15 @@
 #define AURA_BOARD_GPU_FLAG_STRICT_SEGMENTS   (1U << 4)
 
 typedef enum {
+  AuraBoardGpuPcdNone,
   AuraBoardGpuPcdJ313,
-  AuraBoardGpuPcdJ516c,
-  AuraBoardGpuPcdJ804
+  AuraBoardGpuPcdJ516c
 } AURA_BOARD_GPU_PCD_ID;
 
 typedef struct {
   CONST CHAR8            *Name;
   CONST CHAR8            *UnifiedOemId;
-  CONST CHAR8            *RenderOemId;
   CONST CHAR8            *UnifiedHid;
-  CONST CHAR8            *RenderHid;
   AURA_BOARD_GPU_PCD_ID  PcdId;
   UINT32                 ChipIds[AURA_STATIC_GPU_MAX_CHIPS];
   UINTN                  ChipCount;
@@ -73,9 +71,7 @@ STATIC CONST AURA_STATIC_GPU_BOARD  mStaticGpuBoards[] = {
     /* J313 (T8103 / MacBookAir10,1): G13G 27.2 unified GPU+Display */
     "J313",
     "AURA810F",
-    NULL,
     "AURA8101",
-    NULL,
     AuraBoardGpuPcdJ313,
     { 0x8103U, 0U, 0U },
     1U,
@@ -101,9 +97,7 @@ STATIC CONST AURA_STATIC_GPU_BOARD  mStaticGpuBoards[] = {
     /* J516c / J514s (T6030 / T6031 / T6034): G15S/G15C unified GPU+Display */
     "G15",
     "AURA603F",
-    NULL,
     "AURA603F",
-    NULL,
     AuraBoardGpuPcdJ516c,
     { 0x6030U, 0x6031U, 0x6034U },
     3U,
@@ -124,13 +118,11 @@ STATIC CONST AURA_STATIC_GPU_BOARD  mStaticGpuBoards[] = {
     }
   },
   {
-    /* J804 / J873 (T8152 / Apple M6, G18G): mutually exclusive unified / render-only */
+    /* J804 / J873 (T8152 / Apple M6, G18G): unified GPU+Display (AURA815F / AURA8151) */
     "J804",
     "AURA815F",
-    "AURA815G",
     "AURA8151",
-    "AURA8152",
-    AuraBoardGpuPcdJ804,
+    AuraBoardGpuPcdNone,
     { 0x8152U, 0U, 0U },
     1U,
     AURA_BOARD_GPU_FLAG_DUAL_ASC,
@@ -281,28 +273,11 @@ BoardGpuPcdEnabled (
   )
 {
   switch (PcdId) {
+    case AuraBoardGpuPcdNone:  return TRUE;
     case AuraBoardGpuPcdJ313:  return FixedPcdGetBool (PcdAppleJ313UnifiedDisplay);
     case AuraBoardGpuPcdJ516c: return FixedPcdGetBool (PcdAppleJ516cUnifiedDisplay);
-    case AuraBoardGpuPcdJ804:  return FixedPcdGetBool (PcdAppleJ804UnifiedDisplay);
     default:                   return FALSE;
   }
-}
-
-STATIC
-BOOLEAN
-HasGpuFirmwareReceipt (
-  VOID
-  )
-{
-  dt_node_t   *Chosen;
-  CONST VOID  *Property;
-  UINTN       Length;
-
-  Chosen   = dt_get ("/chosen");
-  Length   = 0;
-  Property = (Chosen != NULL) ?
-             dt_prop (Chosen, AURA_GPU_FW_MARKER, &Length) : NULL;
-  return (BOOLEAN)((Property != NULL) && (Length >= 16U));
 }
 
 BOOLEAN
@@ -312,8 +287,6 @@ AuraBoardGpuTableAdmitted (
   )
 {
   CONST AURA_STATIC_GPU_BOARD  *Board          = NULL;
-  BOOLEAN                      IsUnifiedTable  = FALSE;
-  BOOLEAN                      IsRenderTable   = FALSE;
   BOOLEAN                      UnifiedSelected;
   BOOLEAN                      ChipMatched     = FALSE;
   CONST CHAR8                  *Hid;
@@ -337,16 +310,7 @@ AuraBoardGpuTableAdmitted (
 
   for (Index = 0; Index < ARRAY_SIZE (mStaticGpuBoards); Index++) {
     if (CompareMem (&Table->OemTableId, mStaticGpuBoards[Index].UnifiedOemId, 8) == 0) {
-      Board          = &mStaticGpuBoards[Index];
-      IsUnifiedTable = TRUE;
-      break;
-    }
-
-    if ((mStaticGpuBoards[Index].RenderOemId != NULL) &&
-        (CompareMem (&Table->OemTableId, mStaticGpuBoards[Index].RenderOemId, 8) == 0))
-    {
-      Board         = &mStaticGpuBoards[Index];
-      IsRenderTable = TRUE;
+      Board = &mStaticGpuBoards[Index];
       break;
     }
   }
@@ -355,7 +319,7 @@ AuraBoardGpuTableAdmitted (
     return TRUE;
   }
 
-  Hid = IsUnifiedTable ? Board->UnifiedHid : Board->RenderHid;
+  Hid = Board->UnifiedHid;
 
   if (!BoardGpuPcdEnabled (Board->PcdId)) {
     DEBUG ((DEBUG_INFO, "Aura %a GPU: board PCD disabled; withholding %a\n", Board->Name, Hid));
@@ -366,19 +330,8 @@ AuraBoardGpuTableAdmitted (
                     (dt_get ("/arm-io/dcp") != NULL) &&
                     (dt_get ("/arm-io/disp0") != NULL);
 
-  if (IsUnifiedTable && !UnifiedSelected) {
+  if (!UnifiedSelected) {
     DEBUG ((DEBUG_INFO, "Aura %a GPU: unified marker or dcp/disp0 absent; withholding %a\n", Board->Name, Hid));
-    return FALSE;
-  }
-
-  if (IsRenderTable && UnifiedSelected) {
-    DEBUG ((DEBUG_INFO, "Aura %a GPU: unified %a selected; withholding render-only %a\n",
-            Board->Name, Board->UnifiedHid, Hid));
-    return FALSE;
-  }
-
-  if (IsRenderTable && !HasGpuFirmwareReceipt ()) {
-    DEBUG ((DEBUG_INFO, "Aura %a GPU: firmware receipt absent; withholding render-only %a\n", Board->Name, Hid));
     return FALSE;
   }
 

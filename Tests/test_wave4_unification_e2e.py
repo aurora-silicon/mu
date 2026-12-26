@@ -1332,31 +1332,29 @@ class Wave4UnificationE2ETests(unittest.TestCase):
             data = json.loads(res.stdout.strip())
             self.assertEqual(data["result"], "passed")
 
-    def test_2_dead_static_mesa_retired_and_j804_preserved(self) -> None:
-        # Retired dead/buggy board MESA tables
-        self.assertFalse((MU_ROOT / "Platform/J815BoardPkg/AcpiTables/MESA.asl").exists())
-        self.assertFalse((MU_ROOT / "Platform/J514sBoardPkg/AcpiTables/MESA.asl").exists())
-        self.assertNotIn(
-            "MESA.asl",
-            inf_sources(MU_ROOT / "Platform/J815BoardPkg/AcpiTables/DeviceAcpiTables.inf"),
-        )
-        self.assertNotIn(
-            "MESA.asl",
-            inf_sources(MU_ROOT / "Platform/J514sBoardPkg/AcpiTables/DeviceAcpiTables.inf"),
-        )
+    def test_2_dead_static_mesa_retired_across_all_boards(self) -> None:
+        # All static board MESA tables are retired in favor of universal AuraMesaPublisher.c
+        for board in ("J815BoardPkg", "J514sBoardPkg", "J804BoardPkg"):
+            self.assertFalse((MU_ROOT / f"Platform/{board}/AcpiTables/MESA.asl").exists())
+            self.assertNotIn(
+                "MESA.asl",
+                inf_sources(MU_ROOT / f"Platform/{board}/AcpiTables/DeviceAcpiTables.inf"),
+            )
 
-        # J815MESA retired from AcpiPlatform.c; StaticMesaTableInstalled and J804MES0 preserved
+        # Static MESA branches fully retired from AcpiPlatform.c; AuraInstallMesaTable called unconditionally
         acpi_c = (
             MU_ROOT / "Silicon/Apple/AppleSiliconPkg/Drivers/AcpiPlatformDxe/AcpiPlatform.c"
         ).read_text(encoding="utf-8")
         self.assertNotIn("J815MESA", acpi_c)
-        self.assertIn("StaticMesaTableInstalled", acpi_c)
-        self.assertIn('"J804MES0"', acpi_c)
+        self.assertNotIn("IsStaticMesaSsdt", acpi_c)
+        self.assertNotIn("StaticMesaTableInstalled", acpi_c)
+        self.assertNotIn("J804_MEDIA_CAP_MESA", acpi_c)
+        self.assertNotIn('"J804MES0"', acpi_c)
+        self.assertIn("AuraInstallMesaTable (AcpiTable)", acpi_c)
 
-        # J804 static MESA artifacts preserved
-        self.assertTrue((MU_ROOT / "Platform/J804BoardPkg/AcpiTables/MESA.asl").is_file())
-        self.assertTrue((MU_ROOT / "Platform/MacBookPro2026Pkg/AcpiTables/SsdtMesa.asl").is_file())
-        self.assertTrue((MU_ROOT / "Platform/MacBookPro2026Pkg/AcpiTables/J804MesaSsdt.inf").is_file())
+        # Legacy MacBookPro2026Pkg static MESA carrier files retired
+        self.assertFalse((MU_ROOT / "Platform/MacBookPro2026Pkg/AcpiTables/SsdtMesa.asl").exists())
+        self.assertFalse((MU_ROOT / "Platform/MacBookPro2026Pkg/AcpiTables/J804MesaSsdt.inf").exists())
 
     def test_3_display_publisher_live_adt_gating_e2e(self) -> None:
         pub_c = (

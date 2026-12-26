@@ -1,18 +1,25 @@
+#
+# T8152 (Apple M6) SoC configuration.
+#
+# Copyright (c) 2026 Aurora Silicon
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-# Native J873 firmware profile. RAM/framebuffer replaced from boot_args by SEC.
+#
+
 [PcdsPatchableInModule.common]
-  gArmTokenSpaceGuid.PcdSystemMemoryBase|0x10003a10000
-  gArmTokenSpaceGuid.PcdSystemMemorySize|0x5db5f0000
-  gArmTokenSpaceGuid.PcdFdBaseAddress|0
-  gArmTokenSpaceGuid.PcdFvBaseAddress|0
-  gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferAddress|0
-  gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferSize|0
+  gArmTokenSpaceGuid.PcdSystemMemoryBase|0x10000000000
+  gArmTokenSpaceGuid.PcdSystemMemorySize|$(T8152_SYSTEM_MEMORY_SIZE)
+  gArmTokenSpaceGuid.PcdFdBaseAddress|0x0
+  gArmTokenSpaceGuid.PcdFvBaseAddress|0x0
+  gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferAddress|0x0
+  gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferSize|0x0
 
 [PcdsFixedAtBuild.common]
   gArmTokenSpaceGuid.PcdArmArchTimerSecIntrNum|19
   gArmTokenSpaceGuid.PcdArmArchTimerIntrNum|17
   gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum|26
   gArmTokenSpaceGuid.PcdArmArchTimerVirtIntrNum|18
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleSartVersion|4
+
   # The launcher must reserve and verify these destinations before entry.
   gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer|0x10220000000
   gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer|0x10220004000
@@ -24,12 +31,20 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosBootFreqMhz|4788
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount|12
   gAppleSiliconPkgTokenSpaceGuid.PcdClusterCount|3
-  # Serial library selects the DockChannel layout for this platform.
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleUartBase|0x30812c000
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleUartBase|0x331200000
+  gArmTokenSpaceGuid.PcdGicDistributorBase|0xF00000000
+  gArmTokenSpaceGuid.PcdGicRedistributorsBase|0xF10000000
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemRevision|0x00008152
+
+!if $(SECURE_BOOT_ENABLE) == TRUE
+  gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiRuntimeServicesData|600
+  gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiRuntimeServicesCode|400
+  gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiBootServicesCode|1500
+!else
   gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiRuntimeServicesData|300
   gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiRuntimeServicesCode|150
   gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiBootServicesCode|1000
+!endif
   gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiBootServicesData|800
   gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiLoaderCode|10
   gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiLoaderData|0
@@ -37,4 +52,7 @@
 
 [LibraryClasses.common]
   MemoryInitPeiLib|T8152FamilyPkg/Library/MemoryInitPeiLib/MemoryInitPeiLib.inf
-  MsPlatformDevicesLib|T8152FamilyPkg/Library/MsPlatformDevicesLib/MsPlatformDevicesLib.inf
+  MsPlatformDevicesLib|AppleSiliconPkg/Library/MsPlatformDevicesLib/MsPlatformDevicesLib.inf
+
+[Components.common]
+  T8152FamilyPkg/AcpiTables/CPUAcpiTables.inf

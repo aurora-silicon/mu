@@ -31,6 +31,42 @@
 
 #define UART_BASE FixedPcdGet64(PcdAppleUartBase)
 
+// Native J873 DockChannel console sits at 0x30812c000 (or explicit J873_NATIVE).
+// All other UART bases — including unified T8152 carrier vUART at 0x331200000 —
+// use Samsung S5L/Apple UART register offsets.
+STATIC
+BOOLEAN
+AppleUartGetInterruptState (
+  VOID
+  )
+{
+  // Read DAIF.I inline on AArch64 firmware builds instead of calling
+  // ArmGetInterruptState() from ArmLibSupport.S. Pulling ArmLibSupport.obj into
+  // SerialPortLib drags 22 separate page-aligned .text.Arm* PE sections
+  // (+90 KiB per DXE driver, +5.4 MiB across FVMAIN) under CLANGPDB /ALIGN:4096,
+  // overflowing PrePi's 128 MiB LZMA decompression workspace.
+#if (defined (__aarch64__) || defined (_M_ARM64)) && !defined (APPLE_UART_HOST_TEST)
+  UINT64  Daif;
+  __asm__ __volatile__ ("mrs %0, daif" : "=r" (Daif));
+  return (BOOLEAN)((Daif & (1ULL << 7)) == 0);
+#else
+  return ArmGetInterruptState ();
+#endif
+}
+
+STATIC
+BOOLEAN
+IsDockChannelUart (
+  VOID
+  )
+{
+#if defined (J873_NATIVE)
+  return TRUE;
+#else
+  return (BOOLEAN)(UART_BASE == 0x30812c000ULL);
+#endif
+}
+
 /**
   Initialize the serial device hardware.
 
@@ -49,10 +85,11 @@ EFI_STATUS EFIAPI SerialPortInitialize(VOID)
         return EFI_SUCCESS;
     }
 
-#if SILICON_PLATFORM == 8152
-    // Preserve the native m1n1/KIS DockChannel configuration.
-    return EFI_SUCCESS;
-#endif
+    if (IsDockChannelUart()) {
+        // Preserve the native m1n1/KIS DockChannel configuration.
+        return EFI_SUCCESS;
+    }
+
     UINT32 BaudRateConfig = AppleSerialPortCalculateBaudRateConfig();
     //AppleUARTBaseAddress = UART_BASE;
     
@@ -121,37 +158,36 @@ UINTN EFIAPI SerialPortWrite(IN UINT8 *Buffer, IN UINTN NumberOfBytes)
     //
     // for now, operate UART port in polled mode, disable and re-enable interrupts
     // when entering and exiting
-#if SILICON_PLATFORM == 8152
-    // Do not unmask interrupts while SEC/DXE is installing exception vectors.
-    for (Index = 0; Index < NumberOfBytes; Index++) {
-        UINTN Spins = 0;
-#if defined(J873_WINDOWS) || defined(J804_WINDOWS_VUART)
-        while (!(MmioRead32 (UART_BASE + UART_TRANSFER_STATUS) & UART_TRANSFER_STATUS_TXBE)) {
-#else
-        while (MmioRead32 (UART_BASE + 0x14) == 0) {
-#endif
-            if (++Spins == 10000000) {
-                return Index;
+    if (IsDockChannelUart()) {
+        // Do not unmask interrupts while SEC/DXE is installing exception vectors.
+        for (Index = 0; Index < NumberOfBytes; Index++) {
+            UINTN Spins = 0;
+            while (MmioRead32 (UART_BASE + 0x14) == 0) {
+                if (++Spins == 10000000) {
+                    return Index;
+                }
             }
+            MmioWrite32 (UART_BASE + 0x04, Buffer[Index]);
         }
-#if defined(J873_WINDOWS) || defined(J804_WINDOWS_VUART)
-        MmioWrite32 (UART_BASE + UART_TX_BYTE, Buffer[Index]);
-#else
-        MmioWrite32 (UART_BASE + 0x04, Buffer[Index]);
-#endif
+        return Index;
     }
-    return Index;
-#endif
-    ArmDisableInterrupts();
-    for(Index = 0; Index < NumberOfBytes; Index++)
-    {
-        while(!(MmioRead32(UART_BASE + UART_TRANSFER_STATUS) & UART_TRANSFER_STATUS_TXBE))
-        {
 
+    // Preserve prior IRQ mask state so early SEC/PrePi callers with interrupts
+    // masked stay masked while DXE callers keep interrupts enabled.
+    BOOLEAN InterruptState = AppleUartGetInterruptState();
+    if (InterruptState) {
+        ArmDisableInterrupts();
+    }
+    for (Index = 0; Index < NumberOfBytes; Index++)
+    {
+        while (!(MmioRead32(UART_BASE + UART_TRANSFER_STATUS) & UART_TRANSFER_STATUS_TXBE))
+        {
         }
         MmioWrite32((UART_BASE + UART_TX_BYTE), Buffer[Index]);
     }
-    ArmEnableInterrupts();
+    if (InterruptState) {
+        ArmEnableInterrupts();
+    }
     return Index;
 }
 
@@ -186,11 +222,11 @@ UINTN EFIAPI SerialPortRead(
     }
 
     for (Count = 0; (Count < NumberOfBytes) && SerialPortPoll (); Count++, Buffer++) {
-#if SILICON_PLATFORM == 8152 && !defined(J873_WINDOWS) && !defined(J804_WINDOWS_VUART)
-      *Buffer = (UINT8)(MmioRead32 (UART_BASE + 0x1c) >> 8);
-#else
-      *Buffer = MmioRead32 (UART_BASE + UART_RX_BYTE);
-#endif
+      if (IsDockChannelUart()) {
+        *Buffer = (UINT8)(MmioRead32 (UART_BASE + 0x1c) >> 8);
+      } else {
+        *Buffer = (UINT8)MmioRead32 (UART_BASE + UART_RX_BYTE);
+      }
     }
     return Count;
 }
@@ -212,9 +248,10 @@ UINTN SerialPortFlush(VOID)
         return 0;
     }
 
-#if SILICON_PLATFORM == 8152
-    return 0;
-#endif
+    if (IsDockChannelUart()) {
+        return 0;
+    }
+
     while(!(MmioRead32(UART_BASE + UART_TRANSFER_STATUS) & UART_TRANSFER_STATUS_TXE))
     {
 
@@ -240,11 +277,10 @@ BOOLEAN EFIAPI SerialPortPoll(VOID)
         return FALSE;
     }
 
-#if SILICON_PLATFORM == 8152 && !defined(J873_WINDOWS) && !defined(J804_WINDOWS_VUART)
-    return MmioRead32 (UART_BASE + 0x2c) != 0;
-#else
+    if (IsDockChannelUart()) {
+        return MmioRead32 (UART_BASE + 0x2c) != 0;
+    }
     return (MmioRead32(UART_BASE + UART_TRANSFER_STATUS) & UART_TRANSFER_STATUS_RXD) ? TRUE : FALSE;
-#endif
 }
 
 /**

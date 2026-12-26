@@ -37,9 +37,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Protocol/AuroraUsb4Policy.h>
 #include <AuroraCsmPostScreen.h>
 #include "../../Application/AuroraBios/AuroraBiosConfig.h"
-#include "../../Application/AuroraBios/AuroraMtpInput.h"
 
-#include <AuroraCarrier.h>
 #include <Library/AppleDTLib.h>
 #include <Library/ArmHvcLib.h>
 #include <Library/AuroraKblHwLib.h>
@@ -1118,7 +1116,7 @@ DeviceBootManagerBeforeConsole (
   if (HaveBiosCfg) {
     if (BiosCfg.UsbHidAutoConnect == 0u) {
       RemoveUsbKeyboardFromConIn ();
-    } else if (FixedPcdGet32 (PcdAppleSocIdentifier) != 0x8152u) {
+    } else {
       AuroraConnectUsbHostControllers ();
     }
   } else if (!PcdGetBool (PcdAppleConnectUsbKeyboardConsole)) {
@@ -1352,143 +1350,6 @@ AuroraKeyRequestsBios (
 }
 
 STATIC EFI_GUID  mAuroraBdsConfigGuid = AURORA_BIOS_CONFIG_GUID_INIT;
-
-STATIC
-BOOLEAN
-AuroraM6InBitmapRequestsBios (
-  IN CONST UINT8  *Bitmap
-  )
-{
-  // USB HID Keyboard/Keypad usages: F2=0x3B, F12=0x45, Delete=0x4C, Esc=0x29, B=0x05
-  STATIC CONST UINT8  Hotkeys[] = { 0x3Bu, 0x45u, 0x4Cu, 0x29u, 0x05u };
-  UINTN               I;
-
-  for (I = 0; I < ARRAY_SIZE (Hotkeys); I++) {
-    UINT8  U = Hotkeys[I];
-    if ((Bitmap[U >> 3] & (UINT8)(1u << (U & 7u))) != 0u) {
-      return TRUE;
-    }
-  }
-  return FALSE;
-}
-
-STATIC
-BOOLEAN
-AuroraCheckJ804MailboxHotkey (
-  VOID
-  )
-{
-  dt_node_t                        *Chosen;
-  CONST UINT8                      *Prop;
-  UINTN                           PropLen   = 0;
-  UINT64                           Base;
-  UINT32                           Size;
-  UINT32                           Gsiv;
-  UINT32                           Features;
-  UINT32                           Version;
-  EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Desc;
-  EFI_STATUS                       Status;
-  UINT32                           Id;
-  UINT32                           Ver;
-  UINT32                           Iter;
-  BOOLEAN                          Requested = FALSE;
-
-  if (FixedPcdGet32 (PcdAppleSocIdentifier) != 0x8152u) {
-    return FALSE;
-  }
-
-  if (!AuroraIsCarrierHosted (NULL)) {
-    return FALSE;
-  }
-
-  Chosen = dt_get ("/chosen");
-  if (Chosen == NULL) {
-    return FALSE;
-  }
-
-  Prop = (CONST UINT8 *)dt_node_prop (Chosen, AURORA_M6IN_ADT_PROP, &PropLen);
-  if (Prop == NULL || PropLen != AURORA_M6IN_ADT_PROP_SIZE) {
-    return FALSE;
-  }
-
-  Base     = ReadUnaligned64 ((CONST UINT64 *)(Prop + 0x00u));
-  Size     = ReadUnaligned32 ((CONST UINT32 *)(Prop + 0x08u));
-  Gsiv     = ReadUnaligned32 ((CONST UINT32 *)(Prop + 0x0Cu));
-  Features = ReadUnaligned32 ((CONST UINT32 *)(Prop + 0x10u));
-  Version  = ReadUnaligned32 ((CONST UINT32 *)(Prop + 0x14u));
-
-  if (Base != AURORA_M6IN_BASE || Size != AURORA_M6IN_SIZE ||
-      Gsiv != AURORA_M6IN_GSIV || Version != AURORA_M6IN_VERSION_MAJOR ||
-      (Features & AURORA_M6IN_FEAT_REPORTS) != AURORA_M6IN_FEAT_REPORTS ||
-      (Features & ~(AURORA_M6IN_FEAT_REPORTS | AURORA_M6IN_FEAT_OPTIONAL | AURORA_M6IN_FEAT_SOURCES)) != 0u ||
-      (Features & AURORA_M6IN_FEAT_SOURCES) == 0u) {
-    return FALSE;
-  }
-
-  if (gDS == NULL) {
-    return FALSE;
-  }
-
-  Status = gDS->GetMemorySpaceDescriptor (Base, &Desc);
-  if (EFI_ERROR (Status)) {
-    return FALSE;
-  }
-
-  if (Desc.GcdMemoryType == EfiGcdMemoryTypeNonExistent) {
-    Status = gDS->AddMemorySpace (EfiGcdMemoryTypeMemoryMappedIo, Base, Size, EFI_MEMORY_UC);
-  } else if (Desc.GcdMemoryType != EfiGcdMemoryTypeMemoryMappedIo ||
-             Desc.BaseAddress > Base ||
-             Desc.BaseAddress + Desc.Length < Base + Size) {
-    return FALSE;
-  }
-
-  if (EFI_ERROR (Status) || EFI_ERROR (gDS->SetMemorySpaceAttributes (Base, Size, EFI_MEMORY_UC))) {
-    return FALSE;
-  }
-
-  Id  = MmioRead32 ((UINTN)(Base + AURORA_M6IN_REG_ID));
-  Ver = MmioRead32 ((UINTN)(Base + AURORA_M6IN_REG_VERSION));
-  if (Id != AURORA_M6IN_ID_VALUE || (Ver >> 16) != AURORA_M6IN_VERSION_MAJOR) {
-    return FALSE;
-  }
-
-  // Enable polled mode briefly (0->1 latches live held keys via emit_state)
-  MmioWrite32 ((UINTN)(Base + AURORA_M6IN_REG_CTRL), AURORA_M6IN_CTRL_ENABLE | AURORA_M6IN_CTRL_RESET);
-  for (Iter = 0; Iter < 8u; Iter++) {
-    UINT32  St = MmioRead32 ((UINTN)(Base + AURORA_M6IN_REG_STATUS));
-    UINT32  Rl;
-    UINT8   Len;
-    UINT8   Rid;
-    UINT8   Buf[64];
-    UINT32  W;
-    if ((St & AURORA_M6IN_STATUS_PENDING) == 0u) {
-      break;
-    }
-    Rl  = MmioRead32 ((UINTN)(Base + AURORA_M6IN_REG_REPORT_LEN));
-    Len = (UINT8)(Rl & 0xFFu);
-    Rid = (UINT8)((Rl >> 8) & 0xFFu);
-    if (Len > 0u && Len <= sizeof (Buf)) {
-      UINT32  Words = ((UINT32)Len + 3u) / 4u;
-      for (W = 0; W < Words; W++) {
-        UINT32  Word = MmioRead32 ((UINTN)(Base + AURORA_M6IN_REG_REPORT + W * 4u));
-        Buf[W * 4u + 0u] = (UINT8)(Word & 0xFFu);
-        Buf[W * 4u + 1u] = (UINT8)((Word >> 8) & 0xFFu);
-        Buf[W * 4u + 2u] = (UINT8)((Word >> 16) & 0xFFu);
-        Buf[W * 4u + 3u] = (UINT8)((Word >> 24) & 0xFFu);
-      }
-      if (Rid == AURORA_M6IN_RID_KEYBOARD && Len >= AURORA_M6IN_LEN_KEYBOARD) {
-        if (AuroraM6InBitmapRequestsBios (Buf + 2u)) {
-          Requested = TRUE;
-        }
-      }
-    }
-    MmioWrite32 ((UINTN)(Base + AURORA_M6IN_REG_POP), 1u);
-  }
-
-  // Always reset CTRL back to 0 so Windows m6input.sys or AuroraBios starts clean
-  MmioWrite32 ((UINTN)(Base + AURORA_M6IN_REG_CTRL), AURORA_M6IN_CTRL_RESET);
-  return Requested;
-}
 
 STATIC
 BOOLEAN
@@ -1780,46 +1641,6 @@ AuroraSyncAcpiCsrt (
   UINTN                        Index      = 0;
   BOOLEAN                      HasCsrt    = FALSE;
   UINTN                        CsrtKey    = 0;
-
-  if (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x8152u) {
-    //
-    // Legacy carrier-only J804 builds omit CPUAcpiTables.inf (no CSRT in FV)
-    // and rely on the carrier's emulated GICv3 + GICv2m MSI frame for SDXC.
-    // Unified 4-tier J804 builds include T8152FamilyPkg/AcpiTables/CSRT.aslc
-    // inside PcdSocAcpiTableStorageFile and participate in CSRT/NV2 sync.
-    //
-    CONST EFI_GUID  *SocAcpiGuid = (CONST EFI_GUID *)PcdGetPtr (PcdSocAcpiTableStorageFile);
-    EFI_HANDLE      *CheckFvs    = NULL;
-    UINTN           CheckCount   = 0;
-    BOOLEAN         FoundSocAcpi = FALSE;
-
-    if ((SocAcpiGuid != NULL) &&
-        !EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiFirmwareVolume2ProtocolGuid, NULL, &CheckCount, &CheckFvs)))
-    {
-      UINTN  FvI;
-      for (FvI = 0; (FvI < CheckCount) && !FoundSocAcpi; FvI++) {
-        EFI_FIRMWARE_VOLUME2_PROTOCOL  *Fv = NULL;
-        EFI_FV_FILETYPE                Ft;
-        EFI_FV_FILE_ATTRIBUTES         Fa;
-        UINT32                         Fs;
-        UINTN                          Sz = 0;
-
-        if (!EFI_ERROR (gBS->HandleProtocol (CheckFvs[FvI], &gEfiFirmwareVolume2ProtocolGuid, (VOID **)&Fv)) &&
-            (Fv != NULL) &&
-            !EFI_ERROR (Fv->ReadFile (Fv, SocAcpiGuid, NULL, &Sz, &Ft, &Fa, &Fs)))
-        {
-          FoundSocAcpi = TRUE;
-        }
-      }
-      if (CheckFvs != NULL) {
-        gBS->FreePool (CheckFvs);
-      }
-    }
-
-    if (!FoundSocAcpi) {
-      return;
-    }
-  }
 
   Status = gBS->LocateProtocol (&gEfiAcpiTableProtocolGuid, NULL, (VOID **)&AcpiTable);
   if (EFI_ERROR (Status) || AcpiTable == NULL) {
@@ -2378,23 +2199,15 @@ AuroraApplyPerformanceProfileAcpi (
   UINTN                   TableKey  = 0;
   UINTN                   Index;
   UINT16                  TargetPsv;
-  UINT16                  TargetEMhz;
-  UINT16                  TargetPMhz;
 
   (VOID)AcpiTable;
 
   if (Profile == AURORA_PROFILE_PERFORMANCE) {
-    TargetPsv  = 3682u;  // 95 C
-    TargetEMhz = 2940u;
-    TargetPMhz = 4788u;
+    TargetPsv = 3682u;  // 95 C
   } else if (Profile == AURORA_PROFILE_QUIET) {
-    TargetPsv  = 3482u;  // 75 C
-    TargetEMhz = 1968u;
-    TargetPMhz = 2800u;
+    TargetPsv = 3482u;  // 75 C
   } else {
-    TargetPsv  = 3582u;  // 85 C (Balanced)
-    TargetEMhz = 2940u;
-    TargetPMhz = 4000u;
+    TargetPsv = 3582u;  // 85 C (Balanced)
   }
 
   for (Index = 0; ;) {
@@ -2403,7 +2216,6 @@ AuroraApplyPerformanceProfileAcpi (
     UINT32   OrigLen;
     CHAR8    OrigOemId[8];
     UINT32   PsvPatched  = 0;
-    UINT32   CppcPatched = 0;
     BOOLEAN  IsDsdt;
     BOOLEAN  IsSens;
     BOOLEAN  Reinstalled = FALSE;
@@ -2426,7 +2238,7 @@ AuroraApplyPerformanceProfileAcpi (
       continue;
     }
 
-    /* Patch fixed-width _PSV/_CPC integers in place to avoid EfiACPIReclaimMemory churn (S4). */
+    /* Patch fixed-width _PSV integers in place to avoid EfiACPIReclaimMemory churn (S4). */
     Copy = (UINT8 *)TableHdr;
     OrigLen = TableHdr->Length;
     CopyMem (OrigOemId, TableHdr->OemTableId, sizeof (OrigOemId));
@@ -2446,44 +2258,15 @@ AuroraApplyPerformanceProfileAcpi (
       }
     }
 
-    if (IsDsdt && (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x8152u)) {
-      for (Off = 36u; Off + 20u <= OrigLen; Off++) {
-        if ((Copy[Off] == '_') && (Copy[Off + 1u] == 'C') &&
-            (Copy[Off + 2u] == 'P') && (Copy[Off + 3u] == 'C'))
-        {
-          UINTN  ScanEnd = MIN ((UINTN)OrigLen - 10u, Off + 16u);
-          UINTN  K;
-          for (K = Off + 4u; K < ScanEnd; K++) {
-            if ((Copy[K] == 0x0Au) && (Copy[K + 1u] == 0x17u) &&
-                (Copy[K + 2u] == 0x0Au) && (Copy[K + 3u] == 0x03u) &&
-                (Copy[K + 4u] == 0x0Bu) && (Copy[K + 7u] == 0x0Bu))
-            {
-              UINT16  Highest = (UINT16)((UINT16)Copy[K + 5u] | ((UINT16)Copy[K + 6u] << 8));
-              UINT16  NewMax  = (Highest <= 3200u) ? TargetEMhz : TargetPMhz;
-              if (Highest != NewMax) {
-                Copy[K + 5u] = (UINT8)(NewMax & 0xFFu);
-                Copy[K + 6u] = (UINT8)((NewMax >> 8) & 0xFFu);
-                Copy[K + 8u] = (UINT8)(NewMax & 0xFFu);
-                Copy[K + 9u] = (UINT8)((NewMax >> 8) & 0xFFu);
-                CppcPatched++;
-              }
-              break;
-            }
-          }
-        }
-      }
-    }
-
-    if ((PsvPatched > 0u) || (CppcPatched > 0u)) {
+    if (PsvPatched > 0u) {
       TableHdr->Checksum = 0u;
       TableHdr->Checksum = CalculateCheckSum8 ((CONST UINT8 *)TableHdr, OrigLen);
       DEBUG ((
         DEBUG_ERROR,
-        "[Bds] AuroraBios PerformanceProfile=%u -> patched _PSV=%u (%u zones) _CPC (%u cores) in place in %.8a\n",
+        "[Bds] AuroraBios PerformanceProfile=%u -> patched _PSV=%u (%u zones) in place in %.8a\n",
         Profile,
         TargetPsv,
         PsvPatched,
-        CppcPatched,
         OrigOemId
         ));
     }
@@ -3053,12 +2836,6 @@ AuroraCheckBiosBootRequest (
     }
   }
 
-  // 1b. Zero-delay check of J804 carrier I0 input mailbox for held F2/F12/DEL/ESC/B.
-  if (AuroraCheckJ804MailboxHotkey ()) {
-    DEBUG ((DEBUG_ERROR, "[Bds] Aurora BIOS hotkey detected via J804 carrier I0 mailbox\n"));
-    return TRUE;
-  }
-
   // 2. Consult persistent ESP config or NVRAM variable if present.
   if (HaveCfg) {
     if (Cfg.EnterBiosOnce != 0 || Cfg.DefaultBootTarget == AURORA_BOOT_TARGET_BIOS) {
@@ -3128,11 +2905,6 @@ AuroraCheckBiosBootRequest (
         if (Key.UnicodeChar == CHAR_CARRIAGE_RETURN || Key.UnicodeChar == L' ') {
           break;
         }
-      }
-      if (AuroraCheckJ804MailboxHotkey ()) {
-        mAuroraShellRequested = FALSE;
-        AuroraClearBootCornerBanner (&Banner);
-        return TRUE;
       }
       gBS->Stall (50000); // 50 ms poll slice
       ElapsedMs += 50;

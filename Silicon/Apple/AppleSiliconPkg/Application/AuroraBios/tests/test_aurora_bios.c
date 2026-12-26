@@ -1054,24 +1054,16 @@ TestNtfsReader (
 }
 
 static void
-TestJ804PanelAndM6In (
+TestJ804PanelLayout (
   const char  *PreviewDir
   )
 {
-  AURORA_BIOS_STATE        S;
-  UINT32                   *Fb;
-  AURORA_DIRTY_RECT        Dyn[3];
-  UINT32                   DynCount;
-  AURORA_MTP_KB_STATE      Kb;
-  UINT8                    PrevBitmap[AURORA_M6IN_KBD_BITMAP_LEN];
-  AURORA_MTP_INPUT_EVENTS  Ev;
-  UINT8                    KbdRpt[AURORA_M6IN_LEN_KEYBOARD];
-  UINT8                    AbsRpt[AURORA_M6IN_LEN_POINTER];
-  UINT8                    RelRpt[AURORA_M6IN_LEN_POINTER];
-  INT32                    Ax = 0, Ay = 0;
-  BOOLEAN                  Down = FALSE;
+  AURORA_BIOS_STATE  S;
+  UINT32             *Fb;
+  AURORA_DIRTY_RECT  Dyn[3];
+  UINT32             DynCount;
 
-  // 1. J804 MacBook Pro 14-inch M6 panel: 3024x1964 with 74px camera notch
+  // J804 MacBook Pro 14-inch M6 panel: 3024x1964 with 74px camera notch
   AuroraBiosStateInit (&S, 3024, 1964);
   assert (S.TopInsetPx == 74);
   assert (S.UiScale == 2);
@@ -1091,7 +1083,7 @@ TestJ804PanelAndM6In (
   S.Info.CsmTsoSupported   = TRUE;
   S.Info.CsmHwMmuSupported = TRUE;
   S.Info.CsmMaxVcpus       = 4u;
-  strcpy (S.Info.MtpFwSource, "M6IN-MTP");
+  strcpy (S.Info.MtpFwSource, "NONE");
 
   S.BootEntryCount = 6u;
   strcpy (S.BootEntries[0].Description, "Windows Boot Manager (ARM64)");
@@ -1148,50 +1140,7 @@ TestJ804PanelAndM6In (
   assert (DynCount == 2u);
   free (Fb);
 
-  // 2. J804 Carrier I0 Input Mailbox ("M6IN") HID report decoders
-  memset (&Kb, 0, sizeof (Kb));
-  memset (PrevBitmap, 0, sizeof (PrevBitmap));
-  memset (&Ev, 0, sizeof (Ev));
-  memset (KbdRpt, 0, sizeof (KbdRpt));
-  KbdRpt[0] = AURORA_M6IN_RID_KEYBOARD;
-  KbdRpt[1] = 0x02u;  // Left Shift
-  // Set HID usage 0x2B (Tab -> Shift+Tab) and 0x51 (Down Arrow)
-  KbdRpt[2u + (0x2Bu >> 3)] |= (UINT8)(1u << (0x2Bu & 7u));
-  KbdRpt[2u + (0x51u >> 3)] |= (UINT8)(1u << (0x51u & 7u));
-  AuroraM6InDecodeKeyboardReport (&Kb, PrevBitmap, KbdRpt, sizeof (KbdRpt), 100u, &Ev);
-  assert (Ev.KeyCount == 2u);
-  assert (Ev.Keys[0] == AURORA_KEY_SHIFT_TAB);
-  assert (Ev.Keys[1] == AURORA_KEY_DOWN);
-
-  // Same bitmap held -> no duplicate edge, only key repeat after 360ms
-  memset (&Ev, 0, sizeof (Ev));
-  AuroraM6InDecodeKeyboardReport (&Kb, PrevBitmap, KbdRpt, sizeof (KbdRpt), 200u, &Ev);
-  assert (Ev.KeyCount == 0u);
-  AuroraMtpTickKeyboardRepeat (&Kb, 500u, &Ev);
-  assert (Ev.KeyCount == 1u && Ev.Keys[0] == AURORA_KEY_DOWN);
-
-  // Absolute pointer (ID 2): center of 1512x945 with left button down
-  memset (AbsRpt, 0, sizeof (AbsRpt));
-  AbsRpt[0] = AURORA_M6IN_RID_ABSOLUTE;
-  AbsRpt[1] = 0x01u;
-  WrLe16 (AbsRpt + 2u, 16384u);
-  WrLe16 (AbsRpt + 4u, 16384u);
-  assert (AuroraM6InDecodeAbsPointerReport (AbsRpt, sizeof (AbsRpt), 1512, 945, &Ax, &Ay, &Down));
-  assert (Ax >= 755 && Ax <= 756);
-  assert (Ay >= 471 && Ay <= 473);
-  assert (Down == TRUE);
-
-  // Relative pointer / M6 trackpad (ID 3)
-  memset (&Ev, 0, sizeof (Ev));
-  memset (RelRpt, 0, sizeof (RelRpt));
-  RelRpt[0] = AURORA_M6IN_RID_RELATIVE;
-  RelRpt[1] = 0x01u;
-  WrLe16 (RelRpt + 2u, (UINT16)(INT16)-14);
-  WrLe16 (RelRpt + 4u, (UINT16)(INT16)27);
-  assert (AuroraM6InDecodeRelPointerReport (RelRpt, sizeof (RelRpt), &Ev));
-  assert (Ev.HasPointerEvent && Ev.DeltaX == -14 && Ev.DeltaY == 27 && Ev.LeftDown == TRUE);
-
-  printf ("  [PASS] J804 3024x1964 (74px notch, 1512x945) UI + M6IN I0 mailbox decoders\n");
+  printf ("  [PASS] J804 3024x1964 (74px notch, 1512x945) UI layout\n");
 }
 
 int
@@ -1205,7 +1154,7 @@ main (
   TestConfigAndUi (PreviewDir);
   TestMtpProtocolAndDecoders ();
   TestNtfsReader ();
-  TestJ804PanelAndM6In (PreviewDir);
+  TestJ804PanelLayout (PreviewDir);
   printf ("ALL AURORA BIOS HOST TESTS PASSED!\n");
   return 0;
 }

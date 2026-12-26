@@ -2,10 +2,9 @@
 // J804 (MacBook Pro 14-inch, T8152 / Apple M6, G18G) unified GPU + panel
 // ACPI device (_HID "AURA8151", SSDT "AURA815F").
 //
-// Published only when PcdAppleJ804UnifiedDisplay is TRUE, Aura injected
-// /chosen/aura,windows-unified-display-v1 = 1, chip-id == 0x8152, dcp/disp0
-// and sgx/gfx-asc/gfx1-asc exist, and all six iBoot GPU DRAM carveouts
-// validate wholly outside UEFI System Memory.
+// Published when Aura injected /chosen/aura,windows-unified-display-v1 = 1,
+// chip-id == 0x8152, dcp/disp0 and sgx/gfx-asc/gfx1-asc exist, and all six
+// iBoot GPU DRAM carveouts validate wholly outside UEFI System Memory.
 //
 // _CRS order is the AppleAgxWddm unified contract (agxw_j804_unified_resources):
 //   [0..2]   SGX (0x580000000+0x1000000), GFX-ASC (0x582600000+0x74000),
@@ -41,7 +40,7 @@ DefinitionBlock ("GPUF.aml", "SSDT", 2, "AURORA", "AURA815F", 1)
                 // [2] GFX1 ASCWrap v8 wrapper
                 QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
                     NonCacheable, ReadWrite, 0, 0x582E00000, 0x582E73FFF, 0, 0x74000)
-                // [3..8] iBoot GPU carveout placeholders (patched by AuraJ804GpuDevice)
+                // [3..8] iBoot GPU carveout placeholders (patched by AuraGenericGpuDevice)
                 QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
                     Cacheable, ReadWrite, 0, 0xA815000000000000, 0xA815000000003FFF, 0, 0x4000)
                 QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,

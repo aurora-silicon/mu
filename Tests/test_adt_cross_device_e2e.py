@@ -118,7 +118,6 @@ int main(void) {
             "j516c": MU_ROOT / "Platform/J516cBoardPkg/AcpiTables/GPUF.asl",
             "j514s": MU_ROOT / "Platform/J514sBoardPkg/AcpiTables/GPUF.asl",
             "j804f": MU_ROOT / "Platform/J804BoardPkg/AcpiTables/GPUF.asl",
-            "j804g": MU_ROOT / "Platform/J804BoardPkg/AcpiTables/GPU.asl",
         }
         harness_c = r'''
 #include <assert.h>
@@ -133,7 +132,6 @@ int main(void) {
 /* Host model for AuraGenericGpuDevice.c: real board SSDTs + live-ADT IRQ capture. */
 BOOLEAN HostPcd_PcdAppleJ313UnifiedDisplay  = FALSE;
 BOOLEAN HostPcd_PcdAppleJ516cUnifiedDisplay = FALSE;
-BOOLEAN HostPcd_PcdAppleJ804UnifiedDisplay  = FALSE;
 
 void HostDebugPrint (UINTN Level, const char *Format, ...) { (void)Level; (void)Format; }
 UINTN AsciiSPrint (CHAR8 *Buf, UINTN Sz, CONST CHAR8 *Fmt, ...) {
@@ -161,8 +159,7 @@ static struct HOST_DT_NODE n_chosen = {"/chosen"}, n_armio = {"/arm-io"}, n_sgx 
 
 typedef struct {
     UINT32 chip_id, board_id, unified_marker;
-    bool has_board_id, has_unified_marker, has_fw_receipt;
-    size_t fw_receipt_len;
+    bool has_board_id, has_unified_marker;
     bool has_dcp, has_disp0, has_gfx1, has_iop_nub;
     struct { UINT64 phys, virt, remap; UINT32 size, flags; } seg[3];
     size_t seg_len;
@@ -204,14 +201,10 @@ dt_node_t *dt_get (const char *Name) {
     return NULL;
 }
 
-static UINT8 FwReceipt[32];
 void *dt_prop (dt_node_t *Node, const char *Key, size_t *Length) {
     if (Node == &n_chosen) {
         if (!strcmp (Key, "aura,windows-unified-display-v1") && S.has_unified_marker) {
             *Length = sizeof (S.unified_marker); return &S.unified_marker;
-        }
-        if (!strcmp (Key, "aura,windows-gpu-fw-v1") && S.has_fw_receipt) {
-            *Length = S.fw_receipt_len; return FwReceipt;
         }
         if (!strcmp (Key, "chip-id")) { *Length = sizeof (S.chip_id); return &S.chip_id; }
         if (!strcmp (Key, "board-id") && S.has_board_id) { *Length = sizeof (S.board_id); return &S.board_id; }
@@ -322,7 +315,6 @@ static void setup_j313 (void) {
     memset (&S, 0, sizeof (S));
     HostPcd_PcdAppleJ313UnifiedDisplay = TRUE;
     HostPcd_PcdAppleJ516cUnifiedDisplay = FALSE;
-    HostPcd_PcdAppleJ804UnifiedDisplay = FALSE;
     S.chip_id = 0x8103; S.board_id = 0x26; S.has_board_id = true;
     S.unified_marker = 1; S.has_unified_marker = true;
     S.has_dcp = true; S.has_disp0 = true; S.has_iop_nub = true;
@@ -343,7 +335,6 @@ static void setup_j516c (UINT32 chip) {
     memset (&S, 0, sizeof (S));
     HostPcd_PcdAppleJ313UnifiedDisplay = FALSE;
     HostPcd_PcdAppleJ516cUnifiedDisplay = TRUE;
-    HostPcd_PcdAppleJ804UnifiedDisplay = FALSE;
     S.chip_id = chip; S.board_id = 0x46; S.has_board_id = true;
     S.unified_marker = 1; S.has_unified_marker = true;
     S.has_dcp = true; S.has_disp0 = true;
@@ -357,14 +348,12 @@ static void setup_j516c (UINT32 chip) {
     for (int i = 0; i < 7; i++) { S.reg_name[i] = names[i]; S.reg_base[i] = bases[i]; S.reg_size[i] = sizes[i]; }
 }
 
-static void setup_j804 (bool unified, bool fw_receipt) {
+static void setup_j804 (bool unified) {
     memset (&S, 0, sizeof (S));
     HostPcd_PcdAppleJ313UnifiedDisplay = FALSE;
     HostPcd_PcdAppleJ516cUnifiedDisplay = FALSE;
-    HostPcd_PcdAppleJ804UnifiedDisplay = TRUE;
     S.chip_id = 0x8152;
     S.unified_marker = unified ? 1 : 0; S.has_unified_marker = unified;
-    S.has_fw_receipt = fw_receipt; S.fw_receipt_len = 32;
     S.has_dcp = true; S.has_disp0 = true; S.has_gfx1 = true;
     S.ram_base = 0x10100000000ULL; S.ram_len = 0x100000000ULL;
     static const char *names[6] = {"gfx-handoff","gpu-region","gfx-shared-region","gfx-shared-l2-region","gfx-data","gfx1-data"};
@@ -375,13 +364,12 @@ static void setup_j804 (bool unified, bool fw_receipt) {
 }
 
 int main (int argc, char **argv) {
-    assert (argc == 6);
-    size_t sz_j313, sz_j516c, sz_j514s, sz_j804f, sz_j804g;
+    assert (argc == 5);
+    size_t sz_j313, sz_j516c, sz_j514s, sz_j804f;
     uint8_t *t_j313  = load_file (argv[1], &sz_j313);
     uint8_t *t_j516c = load_file (argv[2], &sz_j516c);
     uint8_t *t_j514s = load_file (argv[3], &sz_j514s);
     uint8_t *t_j804f = load_file (argv[4], &sz_j804f);
-    uint8_t *t_j804g = load_file (argv[5], &sz_j804g);
     uint8_t *buf = malloc (65536);
 
     /* 1. J313 (AURA810F) positive + strict invariants */
@@ -419,21 +407,17 @@ int main (int argc, char **argv) {
     setup_j516c (0x6031); S.reg_base[2] = S.ram_base; memcpy (buf, t_j516c, sz_j516c);
     assert (!AuraBoardGpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)buf, sz_j516c));
 
-    /* 3. J804 (AURA815F vs AURA815G) mutual exclusivity + flexible DATA bounds */
-    setup_j804 (true, true);
+    /* 3. J804 (AURA815F / AURA8151): unconditional unified GPU+Display admission + DATA bounds */
+    setup_j804 (true);
     memcpy (buf, t_j804f, sz_j804f);
     assert (AuraBoardGpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)buf, sz_j804f));
     assert (has_qword (buf, sz_j804f, 0x103F0000000ULL, 0x120000));
-    memcpy (buf, t_j804g, sz_j804g);
-    assert (!AuraBoardGpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)buf, sz_j804g)); /* mutually exclusive */
-    setup_j804 (false, true);
+    setup_j804 (false);
     memcpy (buf, t_j804f, sz_j804f);
     assert (!AuraBoardGpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)buf, sz_j804f));
-    memcpy (buf, t_j804g, sz_j804g);
-    assert (AuraBoardGpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)buf, sz_j804g));
-    setup_j804 (false, true); S.fw_receipt_len = 15; memcpy (buf, t_j804g, sz_j804g);
-    assert (!AuraBoardGpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)buf, sz_j804g));
-    setup_j804 (true, true); S.reg_size[4] = 0x404000; memcpy (buf, t_j804f, sz_j804f); /* > 0x400000 */
+    setup_j804 (true); S.has_gfx1 = false; memcpy (buf, t_j804f, sz_j804f);
+    assert (!AuraBoardGpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)buf, sz_j804f));
+    setup_j804 (true); S.reg_size[4] = 0x404000; memcpy (buf, t_j804f, sz_j804f); /* > 0x400000 */
     assert (!AuraBoardGpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)buf, sz_j804f));
 
     /* 4. Bug 2: AuraInstallGenericGpuTable ASC mailbox IRQ selection */
@@ -458,7 +442,7 @@ int main (int argc, char **argv) {
     assert (InstalledCount == 1 && CapturedMemCount == 16 && CapturedIrqCount == 0);
 
     /* 4c. M6 T8152: 2-u32 gfx-asc/gfx1-asc and 3-u32 dcp -> non-standard counts cleanly omitted */
-    setup_j804 (true, true);
+    setup_j804 (true);
     S.gfx_irqs[0] = 300; S.gfx_irqs[1] = 260; S.gfx_irq_bytes = 8;
     S.gfx1_irqs[0] = 301; S.gfx1_irqs[1] = 261; S.gfx1_irq_bytes = 8;
     S.dcp_irqs[0] = 304; S.dcp_irqs[1] = 264; S.dcp_irqs[2] = 224; S.dcp_irq_bytes = 12;
@@ -479,7 +463,7 @@ int main (int argc, char **argv) {
     setup_j516c (0x6032);
     assert (AuraInstallGenericGpuTable (&Acpi) == EFI_NOT_FOUND);
 
-    free (buf); free (t_j313); free (t_j516c); free (t_j514s); free (t_j804f); free (t_j804g);
+    free (buf); free (t_j313); free (t_j516c); free (t_j514s); free (t_j804f);
     return 0;
 }
 '''
@@ -518,7 +502,7 @@ int main (int argc, char **argv) {
             )
             subprocess.run(
                 [str(exe), str(amls["j313"]), str(amls["j516c"]), str(amls["j514s"]),
-                 str(amls["j804f"]), str(amls["j804g"])],
+                 str(amls["j804f"])],
                 check=True,
             )
 

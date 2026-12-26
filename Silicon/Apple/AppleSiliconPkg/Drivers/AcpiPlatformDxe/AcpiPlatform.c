@@ -80,26 +80,9 @@ IsStaticGpuSsdt (
          (CompareMem (&Hdr->OemTableId, "AURA817P", 8) == 0) ||
          (CompareMem (&Hdr->OemTableId, "AURA817G", 8) == 0) ||
          (CompareMem (&Hdr->OemTableId, "AURA815F", 8) == 0) ||
-         (CompareMem (&Hdr->OemTableId, "AURA815G", 8) == 0) ||
          (CompareMem (&Hdr->OemTableId, "AURA603F", 8) == 0) ||
          (CompareMem (&Hdr->OemTableId, "AURA810F", 8) == 0) ||
          (CompareMem (&Hdr->OemTableId, "AURA6030", 8) == 0);
-}
-
-STATIC
-BOOLEAN
-IsStaticMesaSsdt (
-  IN CONST EFI_ACPI_DESCRIPTION_HEADER  *Hdr
-  )
-{
-  if ((Hdr == NULL) ||
-      (Hdr->Signature != EFI_ACPI_6_3_SECONDARY_SYSTEM_DESCRIPTION_TABLE_SIGNATURE) ||
-      (Hdr->Length <= sizeof (EFI_ACPI_DESCRIPTION_HEADER)))
-  {
-    return FALSE;
-  }
-
-  return CompareMem (&Hdr->OemTableId, "J804MES0", 8) == 0;
 }
 
 #define APPLE_ANS_ACPI_OEM_ID        "NTASP "
@@ -1226,8 +1209,6 @@ AppleN1TableAdmitted (
 #define J804_MEDIA_CAPS_ACK   0x4A384D45444F4BULL   /* "J8MEDOK\0" */
 #define J804_MEDIA_CAP_AUDIO  (1ULL << 0)
 #define J804_MEDIA_CAP_ISP    (1ULL << 1)
-#define J804_MEDIA_CAP_MESA   (1ULL << 2)
-#define J804_MEDIA_CAP_ANE    (1ULL << 4)
 
 STATIC
 BOOLEAN
@@ -1249,10 +1230,6 @@ AppleJ804MediaTableAdmitted (
     RequiredCap = J804_MEDIA_CAP_AUDIO;
   } else if (CompareMem (&Table->OemTableId, "J804ISP0", 8) == 0) {
     RequiredCap = J804_MEDIA_CAP_ISP;
-  } else if (CompareMem (&Table->OemTableId, "J804MES0", 8) == 0) {
-    RequiredCap = J804_MEDIA_CAP_MESA;
-  } else if (CompareMem (&Table->OemTableId, "J804ANE0", 8) == 0) {
-    RequiredCap = J804_MEDIA_CAP_ANE;
   } else {
     return TRUE;
   }
@@ -1304,7 +1281,6 @@ AcpiPlatformEntryPoint (
   BOOLEAN                        BoardFadtInstalled;
   BOOLEAN                        StaticGpuTableSeen;
   BOOLEAN                        StaticGpuTableInstalled;
-  BOOLEAN                        StaticMesaTableInstalled;
   BOOLEAN                        Nv2Armed;
 
   Instance                 = 0;
@@ -1313,7 +1289,6 @@ AcpiPlatformEntryPoint (
   BoardFadtInstalled       = FALSE;
   StaticGpuTableSeen       = FALSE;
   StaticGpuTableInstalled  = FALSE;
-  StaticMesaTableInstalled = FALSE;
   Nv2Armed                 = FALSE;
 
   DEBUG((DEBUG_ERROR, "%a: AcpiPlatform driver started\n", __FUNCTION__));
@@ -1455,10 +1430,6 @@ AcpiPlatformEntryPoint (
         StaticGpuTableInstalled = TRUE;
       }
 
-      if (IsStaticMesaSsdt ((CONST EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)) {
-        StaticMesaTableInstalled = TRUE;
-      }
-
       //
       // Install ACPI table
       //
@@ -1592,10 +1563,6 @@ AcpiPlatformEntryPoint (
         StaticGpuTableInstalled = TRUE;
       }
 
-      if (IsStaticMesaSsdt ((CONST EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)) {
-        StaticMesaTableInstalled = TRUE;
-      }
-
       //
       // Install ACPI table
       //
@@ -1667,10 +1634,6 @@ AcpiPlatformEntryPoint (
 
       if (IsStaticGpuSsdt ((CONST EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)) {
         StaticGpuTableInstalled = TRUE;
-      }
-
-      if (IsStaticMesaSsdt ((CONST EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)) {
-        StaticMesaTableInstalled = TRUE;
       }
 
       //
@@ -1768,10 +1731,6 @@ AcpiPlatformEntryPoint (
 
       if (IsStaticGpuSsdt ((CONST EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)) {
         StaticGpuTableInstalled = TRUE;
-      }
-
-      if (IsStaticMesaSsdt ((CONST EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)) {
-        StaticMesaTableInstalled = TRUE;
       }
 
       //
@@ -1938,13 +1897,11 @@ AcpiPlatformEntryPoint (
   }
 
   // Publish universal Touch ID (\_SB.MESA, _HID "NTAS00B0") SSDT from live ADT
-  // SPI discovery when Aura EL2 arms J8MEDCAP bit 2 + "MESAJ804" handoff and no
-  // static board MESA SSDT was installed. Non-fatal by construction.
-  if (!StaticMesaTableInstalled) {
-    EFI_STATUS  MesaAcpiStatus = AuraInstallMesaTable (AcpiTable);
-    if (EFI_ERROR (MesaAcpiStatus) && (MesaAcpiStatus != EFI_NOT_FOUND)) {
-      DEBUG ((DEBUG_ERROR, "Aura MESA ACPI: SSDT installation failed: %r\n", MesaAcpiStatus));
-    }
+  // SPI discovery when Aura EL2 arms J8MEDCAP bit 2 + "MESAJ804" handoff.
+  // Non-fatal by construction.
+  EFI_STATUS  MesaAcpiStatus = AuraInstallMesaTable (AcpiTable);
+  if (EFI_ERROR (MesaAcpiStatus) && (MesaAcpiStatus != EFI_NOT_FOUND)) {
+    DEBUG ((DEBUG_ERROR, "Aura MESA ACPI: SSDT installation failed: %r\n", MesaAcpiStatus));
   }
 
   //
