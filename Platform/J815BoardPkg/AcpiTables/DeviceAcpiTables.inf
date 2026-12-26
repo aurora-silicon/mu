@@ -34,7 +34,6 @@
   ANE.asl
   SENS.asl
   AUDIO.asl
-  MESA.asl
 
 [Packages]
   ArmPkg/ArmPkg.dec

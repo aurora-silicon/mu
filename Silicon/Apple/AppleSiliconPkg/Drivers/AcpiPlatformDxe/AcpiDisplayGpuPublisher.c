@@ -23,6 +23,7 @@
 #include <IndustryStandard/GpuBackingPool.h>
 
 #include "AcpiPlatformInternal.h"
+#include "AuraAcpiPatchHelpers.h"
 
 #if NTASI_GPU_ACPI_HID == 24
 STATIC CONST EFI_GUID  mNtasiGpuBackingPoolHobGuid =
@@ -163,11 +164,63 @@ NtasiInstallDisplayTable (
   EFI_STATUS                   DeleteStatus;
   UINT64                       FramebufferBase;
   UINT64                       FramebufferLength;
+  UINT32                       ChipId;
+  dt_node_t                    *Disp0Node;
+  dt_node_t                    *DcpNode;
+  UINT64                       Disp0Base;
   UINTN                        TableHandle;
   UINTN                        Index;
 
   if (AcpiTable == NULL) {
     return EFI_INVALID_PARAMETER;
+  }
+
+  //
+  // mNtasiDisplayWindows[] hardcodes T6020/T6021 (M2 Pro/Max) disp0/DCP MMIO
+  // windows starting at 0x388000000. Gate strictly on live ADT identity so
+  // non-T602X Macs never suffer cross-Mac MMIO collisions and unified display
+  // boots (aura,windows-unified-display-v1 == 1) never double-publish display
+  // ownership.
+  //
+  if (AuraDtReadUnifiedMarker ()) {
+    DEBUG ((DEBUG_INFO, "AppleDisplay ACPI: unified display marker active; legacy NTAS0070 withheld\n"));
+    return EFI_NOT_FOUND;
+  }
+
+  ChipId = 0;
+  if (!AuraDtReadU32 ("/chosen", "chip-id", &ChipId) ||
+      ((ChipId != 0x6020U) && (ChipId != 0x6021U)))
+  {
+    DEBUG ((
+      DEBUG_INFO,
+      "AppleDisplay ACPI: chip-id 0x%x is not T6020/T6021; legacy NTAS0070 withheld\n",
+      ChipId
+      ));
+    return EFI_NOT_FOUND;
+  }
+
+  Disp0Node = dt_get ("/arm-io/disp0");
+  DcpNode   = dt_get ("/arm-io/dcp0");
+  if (DcpNode == NULL) {
+    DcpNode = dt_get ("/arm-io/dcp");
+  }
+
+  if ((Disp0Node == NULL) || (DcpNode == NULL)) {
+    DEBUG ((DEBUG_INFO, "AppleDisplay ACPI: /arm-io/disp0 or DCP node absent; legacy NTAS0070 withheld\n"));
+    return EFI_NOT_FOUND;
+  }
+
+  Disp0Base = 0;
+  if ((dt_node_reg (Disp0Node, 0, &Disp0Base, NULL) != 0) ||
+      (Disp0Base != mNtasiDisplayWindows[0].Base))
+  {
+    DEBUG ((
+      DEBUG_INFO,
+      "AppleDisplay ACPI: /arm-io/disp0 reg[0] base 0x%lx != 0x%lx; legacy NTAS0070 withheld\n",
+      Disp0Base,
+      mNtasiDisplayWindows[0].Base
+      ));
+    return EFI_NOT_FOUND;
   }
 
   Status = NtasiResolveBootFramebuffer (

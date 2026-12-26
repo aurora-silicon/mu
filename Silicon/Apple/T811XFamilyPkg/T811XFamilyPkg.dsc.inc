@@ -43,16 +43,17 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSartVersion|2
 
   #
-  # Boot args and ADT pointers. These are FixedAtBuild -- unlike the memory base
-  # above they are not patched at runtime, so a value outside DRAM is fatal
-  # rather than merely wrong. DRAM + 0x220000000, the offset both proven
-  # families use.
+  # Boot args, ADT, SEC stack, and MTP staging carveouts. These are FixedAtBuild
+  # -- unlike the memory base above they are not patched at runtime, so a value
+  # outside DRAM is fatal rather than merely wrong. Keep all four inside the
+  # 8 GiB base T8112 DRAM window [0x800000000, 0xA00000000) and mutually disjoint:
+  #   0x900000000..0x900200000  MTP staging + RTKit pool (2 MiB, lockstep with Aura)
+  #   0x920000000..0x920404000  copied boot_args + ADT (up to 4 MiB)
+  #   0x940000000               SEC phase stack base
   #
-  # UNVERIFIED: these must match where m1n1 actually deposits the boot args and
-  # the ADT on this family. Inside DRAM is necessary, not sufficient.
-  #
-  gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer|0xA20000000
-  gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer|0xA20004000
+  gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer|0x920000000
+  gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer|0x920004000
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase|0x900000000
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuIdentifier|"T8112"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuModel|"Apple M2"
 
@@ -67,9 +68,9 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdInitializeRamdisk|TRUE
 
   #
-  # SEC phase stack, DRAM + 12GB, matching both proven families.
+  # SEC phase stack, inside 8 GiB DRAM [0x800000000, 0xA00000000).
   #
-  gAppleSiliconPkgTokenSpaceGuid.PcdSecPhaseStackBase|0xB00000000
+  gAppleSiliconPkgTokenSpaceGuid.PcdSecPhaseStackBase|0x940000000
 
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount|8|UINT32|0x00004406
   gAppleSiliconPkgTokenSpaceGuid.PcdClusterCount|2|UINT32|0x00004407

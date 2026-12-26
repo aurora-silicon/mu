@@ -99,8 +99,7 @@ IsStaticMesaSsdt (
     return FALSE;
   }
 
-  return (CompareMem (&Hdr->OemTableId, "J804MES0", 8) == 0) ||
-         (CompareMem (&Hdr->OemTableId, "J815MESA", 8) == 0);
+  return CompareMem (&Hdr->OemTableId, "J804MES0", 8) == 0;
 }
 
 #define APPLE_ANS_ACPI_OEM_ID        "NTASP "
@@ -1817,7 +1816,7 @@ AcpiPlatformEntryPoint (
   // a POST display PDO only when one translated memory resource contains the
   // boot framebuffer interval; a static ASL table cannot satisfy that rule.
   Status = NtasiInstallDisplayTable (AcpiTable);
-  if (EFI_ERROR (Status)) {
+  if (EFI_ERROR (Status) && (Status != EFI_NOT_FOUND)) {
     DEBUG ((DEBUG_ERROR, "AppleDisplay ACPI: SSDT installation failed: %r\n", Status));
     return EFI_ABORTED;
   }
