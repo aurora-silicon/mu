@@ -604,65 +604,94 @@ STATIC CONST APPLE_ATCPHY_PROFILE  mAtcPhyProfileT8152 = {
 
 STATIC
 CONST APPLE_ATCPHY_PROFILE *
-AtcPhyResolveProfile (
-  IN dt_node_t  *PhyNode
+AtcPhyMatchCompatibleNode (
+  IN dt_node_t    *Node,
+  IN CONST CHAR8  *Prefix
   )
 {
   CONST CHAR8  *Compat;
   UINTN        CompatLen;
-  dt_node_t    *Chosen;
-  CONST VOID   *ChipProp;
-  UINTN        ChipLen;
-  UINT32       ChipId;
+  CHAR8        Needle[32];
 
-  if (PhyNode != NULL) {
-    CompatLen = 0;
-    Compat    = (CONST CHAR8 *)dt_prop (PhyNode, "compatible", &CompatLen);
-    if ((Compat != NULL) && (CompatLen != 0)) {
-      if (DtCompatHas (Compat, CompatLen, "atc-phy,t8152")) {
-        return &mAtcPhyProfileT8152;
-      }
-      if (DtCompatHas (Compat, CompatLen, "atc-phy,t6050") ||
-          DtCompatHas (Compat, CompatLen, "atc-phy,t6051"))
-      {
-        return &mAtcPhyProfileT6050;
-      }
-      if (DtCompatHas (Compat, CompatLen, "atc-phy,t8142")) {
-        return &mAtcPhyProfileT8142;
-      }
-      if (DtCompatHas (Compat, CompatLen, "atc-phy,t8140") ||
-          DtCompatHas (Compat, CompatLen, "atc-phy,t8130"))
-      {
-        return &mAtcPhyProfileT8140;
-      }
-      if (DtCompatHas (Compat, CompatLen, "atc-phy,t6040") ||
-          DtCompatHas (Compat, CompatLen, "atc-phy,t6041") ||
-          DtCompatHas (Compat, CompatLen, "atc-phy,t6032"))
-      {
-        return &mAtcPhyProfileT6040;
-      }
-      if (DtCompatHas (Compat, CompatLen, "atc-phy,t8132")) {
-        return &mAtcPhyProfileT8132;
-      }
-      if (DtCompatHas (Compat, CompatLen, "atc-phy,t8122") ||
-          DtCompatHas (Compat, CompatLen, "atc-phy,t6030") ||
-          DtCompatHas (Compat, CompatLen, "atc-phy,t6031") ||
-          DtCompatHas (Compat, CompatLen, "atc-phy,t6034"))
-      {
-        return &mAtcPhyProfileT8122;
-      }
-      if (DtCompatHas (Compat, CompatLen, "atc-phy,t6020") ||
-          DtCompatHas (Compat, CompatLen, "atc-phy,t6021") ||
-          DtCompatHas (Compat, CompatLen, "atc-phy,t6022") ||
-          DtCompatHas (Compat, CompatLen, "atc-phy,t6000") ||
-          DtCompatHas (Compat, CompatLen, "atc-phy,t6001") ||
-          DtCompatHas (Compat, CompatLen, "atc-phy,t6002") ||
-          DtCompatHas (Compat, CompatLen, "atc-phy,t8112") ||
-          DtCompatHas (Compat, CompatLen, "atc-phy,t8103"))
-      {
-        return &mAtcPhyProfileLegacy;
-      }
-    }
+  if ((Node == NULL) || (Prefix == NULL)) {
+    return NULL;
+  }
+
+  CompatLen = 0;
+  Compat    = (CONST CHAR8 *)dt_prop (Node, "compatible", &CompatLen);
+  if ((Compat == NULL) || (CompatLen == 0)) {
+    return NULL;
+  }
+
+#define ATCPHY_COMPAT_MATCH(Suffix) \
+  (AsciiSPrint (Needle, ARRAY_SIZE (Needle), "%a,%a", Prefix, Suffix) > 0 && \
+   DtCompatHas (Compat, CompatLen, Needle))
+
+  if (ATCPHY_COMPAT_MATCH ("t8152")) {
+    return &mAtcPhyProfileT8152;
+  }
+  if (ATCPHY_COMPAT_MATCH ("t6050") || ATCPHY_COMPAT_MATCH ("t6051")) {
+    return &mAtcPhyProfileT6050;
+  }
+  if (ATCPHY_COMPAT_MATCH ("t8142")) {
+    return &mAtcPhyProfileT8142;
+  }
+  if (ATCPHY_COMPAT_MATCH ("t8140") || ATCPHY_COMPAT_MATCH ("t8130")) {
+    return &mAtcPhyProfileT8140;
+  }
+  if (ATCPHY_COMPAT_MATCH ("t6040") ||
+      ATCPHY_COMPAT_MATCH ("t6041") ||
+      ATCPHY_COMPAT_MATCH ("t6032"))
+  {
+    return &mAtcPhyProfileT6040;
+  }
+  if (ATCPHY_COMPAT_MATCH ("t8132")) {
+    return &mAtcPhyProfileT8132;
+  }
+  if (ATCPHY_COMPAT_MATCH ("t8122") ||
+      ATCPHY_COMPAT_MATCH ("t6030") ||
+      ATCPHY_COMPAT_MATCH ("t6031") ||
+      ATCPHY_COMPAT_MATCH ("t6034"))
+  {
+    return &mAtcPhyProfileT8122;
+  }
+  if (ATCPHY_COMPAT_MATCH ("t6020") ||
+      ATCPHY_COMPAT_MATCH ("t6021") ||
+      ATCPHY_COMPAT_MATCH ("t6022") ||
+      ATCPHY_COMPAT_MATCH ("t6000") ||
+      ATCPHY_COMPAT_MATCH ("t6001") ||
+      ATCPHY_COMPAT_MATCH ("t6002") ||
+      ATCPHY_COMPAT_MATCH ("t8112") ||
+      ATCPHY_COMPAT_MATCH ("t8103"))
+  {
+    return &mAtcPhyProfileLegacy;
+  }
+
+#undef ATCPHY_COMPAT_MATCH
+  return NULL;
+}
+
+STATIC
+CONST APPLE_ATCPHY_PROFILE *
+AtcPhyResolveProfile (
+  IN dt_node_t  *PhyNode,
+  IN dt_node_t  *DrdNode
+  )
+{
+  CONST APPLE_ATCPHY_PROFILE  *Profile;
+  dt_node_t                   *Chosen;
+  CONST VOID                  *ChipProp;
+  UINTN                       ChipLen;
+  UINT32                      ChipId;
+
+  Profile = AtcPhyMatchCompatibleNode (PhyNode, "atc-phy");
+  if (Profile != NULL) {
+    return Profile;
+  }
+
+  Profile = AtcPhyMatchCompatibleNode (DrdNode, "usb-drd");
+  if (Profile != NULL) {
+    return Profile;
   }
 
   // Fallback to live /chosen/chip-id from the ADT (never build-time SoC PCD).
@@ -682,6 +711,7 @@ AtcPhyResolveProfile (
         case 0x8142U:
           return &mAtcPhyProfileT8142;
         case 0x8140U:
+        case 0x8130U:
           return &mAtcPhyProfileT8140;
         case 0x6040U:
         case 0x6041U:
@@ -897,7 +927,7 @@ STATIC EFI_STATUS AtcPhyReleaseDwc3AfterDart(IN UINT32 PortIndex,
     return EFI_NOT_FOUND;
   }
 
-  Profile = AtcPhyResolveProfile(PhyNode);
+  Profile = AtcPhyResolveProfile(PhyNode, DrdNode);
   if (Profile->HasUsb2Evt) {
     if (dt_node_reg(PhyNode, ATCPHY_ATC_REG_USB2_EVT, &Usb2EvtBase, NULL) != 0) {
       Usb2EvtBase = 0;
