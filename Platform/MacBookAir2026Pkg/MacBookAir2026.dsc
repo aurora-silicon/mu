@@ -7,27 +7,13 @@
 
 [Defines]
   PLATFORM_NAME                  = MacBookAir2026
-  DEFINE NTASI_SOC_HAS_PCIE      = 1
-  DEFINE T8142_BOARD_PKG         = J813BoardPkg
-
   PLATFORM_GUID                  = 35B1C834-FE1C-4656-BBDB-E5C6B6B3D48B
-  PLATFORM_VERSION               = 1.0
-  DSC_SPECIFICATION              = 0x00010005
-  OUTPUT_DIRECTORY               = Build/MacBookAir2026-$(ARCH)
-  SUPPORTED_ARCHITECTURES        = AARCH64
-  BUILD_TARGETS                  = DEBUG|RELEASE
-  SKUID_IDENTIFIER               = DEFAULT
-  FLASH_DEFINITION               = MacBookAir2026Pkg/MacBookAir2026.fdf
+!include ApplePlatformDefaults.pre.dsc.inc
+  DEFINE T8142_BOARD_PKG         = J813BoardPkg
   SECURE_BOOT_ENABLE             = TRUE
   DEFINE T8142_SYSTEM_MEMORY_SIZE = 0x400000000
-
   # Platform/Features.py (Tools/mu-build j813) enables the Windows feature set
   # (storage, battery, t8142-windows) while keeping NTASI_J813_DISPLAY_DEVICE=FALSE.
-  DEFINE NTASI_ENABLE_ANS             = FALSE
-  DEFINE NTASI_ANS_DXE_BRINGUP        = FALSE
-  DEFINE NTASI_ANS_PUBLISH_BLOCK_IO   = FALSE
-  DEFINE NTASI_ANS_PRESERVE_FOR_OS    = FALSE
-  DEFINE NTASI_ANS_PUBLISH_ACPI       = FALSE
   DEFINE NTASI_ENABLE_N1_BUS          = FALSE
   DEFINE NTASI_AURA_WINDOWS           = TRUE
   DEFINE NTASI_G17_GPU_PROBE          = FALSE
@@ -41,15 +27,11 @@
   DEFINE NTASI_PLATFORM_BOOT_TIMEOUT  = 0
   DEFINE NTASI_DEBUG_PRINT_ERROR_LEVEL = 0xFFFFEF4F
 
-  AIC_BUILD                      = TRUE
-  NETWORK_TLS_ENABLE             = TRUE
-
 [PcdsFixedAtBuild.common]
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModel|"M5 MacBook Air (13-inch)"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber|"Mac17,3"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku|"MacBook Air (Mac17,3)"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosDisplayProductName|TRUE
-
 !include MacBookAirFamilyPkg/T8142MacBookAir.dsc.inc
 
 [PcdsFixedAtBuild.common]
