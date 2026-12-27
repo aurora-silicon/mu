@@ -28,6 +28,7 @@ BOARD_DSC_INC = BOARD / "J514sBoardPkg.dsc.inc"
 BOARD_TABLES_INF = BOARD / "AcpiTables/DeviceAcpiTables.inf"
 BOARD_DSDT = BOARD / "AcpiTables/DSDT.asl"
 PLATFORM_DSC = ROOT / "Platform/MacBookPro14M3ProPkg/MacBookPro14M3Pro.dsc"
+T6030_DSC_INC = ROOT / "Silicon/Apple/T6030FamilyPkg/T6030FamilyPkg.dsc.inc"
 T6030_TABLES_INF = ROOT / "Silicon/Apple/T6030FamilyPkg/AcpiTables/CPUAcpiTables.inf"
 TYPEC_DRIVER = ROOT / (
     "Silicon/Apple/AppleSiliconPkg/Drivers/AppleUsbTypeCBringupDxe/AppleUsbTypeCBringupDxe.c"
@@ -108,6 +109,20 @@ class J514sPackagingContract(unittest.TestCase):
         match = re.fullmatch(r'"([ -~]*)"', value)
         self.assertIsNotNone(match, value)
         self.assertTrue(0 < len(match.group(1)) <= 11, value)
+
+    def test_t6030_s4_memory_type_bins_hardened(self) -> None:
+        expected_min = {
+            "gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiRuntimeServicesData": 600,
+            "gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiRuntimeServicesCode": 300,
+            "gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiACPIReclaimMemory": 512,
+            "gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiACPIMemoryNVS": 256,
+            "gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiReservedMemoryType": 2048,
+        }
+        for pcd, minimum in expected_min.items():
+            with self.subTest(pcd=pcd):
+                raw = pcd_value(T6030_DSC_INC, pcd)
+                self.assertIsNotNone(raw, f"{pcd} missing from {T6030_DSC_INC}")
+                self.assertGreaterEqual(int(raw, 0), minimum)
 
 
 if __name__ == "__main__":
