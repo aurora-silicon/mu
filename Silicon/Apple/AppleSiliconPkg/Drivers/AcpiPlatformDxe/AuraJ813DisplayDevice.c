@@ -16,20 +16,9 @@
 #include <Library/DebugLib.h>
 #include <Library/PcdLib.h>
 
-#include "AuraAcpiPatchHelpers.h"
+#include "AuraGpuDisplayPolicy.h"
 #include "AuraJ813DisplayDevice.h"
 #include "AuraJ813UnifiedDisplay.h"
-
-STATIC
-BOOLEAN
-NodePresent (
-  IN CONST CHAR8  *Node
-  )
-{
-  UINTN  Length;
-
-  return dt_get_prop (Node, "compatible", &Length) != NULL && Length != 0;
-}
 
 BOOLEAN
 AppleJ813DisplayTableAdmitted (
@@ -39,13 +28,11 @@ AppleJ813DisplayTableAdmitted (
 {
   UINT32  Value;
 
-  if ((Size < sizeof (*Table)) || (Table->Length > Size)) {
+  if (!AuraAcpiTableHeaderValid (Table, Size)) {
     return FALSE;
   }
 
-  if ((Table->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')) ||
-      (CompareMem (&Table->OemTableId, "AURA818D", 8) != 0))
-  {
+  if (AuraClassifyStaticGpuDisplayTable (Table) != AuraGpuDisplayTableJ813LegacyDisplay) {
     return TRUE;
   }
 
@@ -62,7 +49,7 @@ AppleJ813DisplayTableAdmitted (
     return FALSE;
   }
 
-  if (!NodePresent ("/arm-io/dcp") || !NodePresent ("/arm-io/disp0")) {
+  if (!AuraDtHasDisplayPairWithCompatible ()) {
     DEBUG ((DEBUG_ERROR, "Aura J813 display: ADT has no dcp/disp0; AURA8180 withheld\n"));
     return FALSE;
   }

@@ -689,6 +689,10 @@ AppleApplyUsbDisabledPolicy (IN OUT EFI_ACPI_COMMON_HEADER **Table)
   return EFI_SUCCESS;
 }
 
+#ifdef HOST_HAS_GPU_DISPLAY_POLICY
+#include "gpu-display-policy.inc"
+#endif
+
 #include "helpers.inc"
 
 static BOOLEAN  LastStaticGpuTableSeen;

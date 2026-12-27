@@ -53,7 +53,7 @@
 #include <Drivers/AppleAnsPmgrDomain.h>
 #include <Drivers/NtasiMemoryMapDump.h>
 #define AURA_ACPI_PATCH_HELPERS_AML  1
-#include "AuraAcpiPatchHelpers.h"
+#include "AuraGpuDisplayPolicy.h"
 #include "AuraG17GpuDevice.h"
 #include "AuraJ813DisplayDevice.h"
 #include "AuraGenericGpuDevice.h"
@@ -73,18 +73,7 @@ IsStaticGpuSsdt (
   IN CONST EFI_ACPI_DESCRIPTION_HEADER  *Hdr
   )
 {
-  if ((Hdr == NULL) ||
-      (Hdr->Signature != EFI_ACPI_6_3_SECONDARY_SYSTEM_DESCRIPTION_TABLE_SIGNATURE))
-  {
-    return FALSE;
-  }
-
-  return (CompareMem (&Hdr->OemTableId, "AURA817F", 8) == 0) ||
-         (CompareMem (&Hdr->OemTableId, "AURA817P", 8) == 0) ||
-         (CompareMem (&Hdr->OemTableId, "AURA817G", 8) == 0) ||
-         (CompareMem (&Hdr->OemTableId, "AURA815F", 8) == 0) ||
-         (CompareMem (&Hdr->OemTableId, "AURA603F", 8) == 0) ||
-         (CompareMem (&Hdr->OemTableId, "AURA810F", 8) == 0);
+  return AuraIsStaticGpuSsdt (Hdr);
 }
 
 #define APPLE_ANS_ACPI_OEM_ID        "NTASP "
@@ -1777,10 +1766,12 @@ AcpiPlatformEntryPoint (
   // NTAS0070 must be generated from the live boot framebuffer. dxgkrnl marks
   // a POST display PDO only when one translated memory resource contains the
   // boot framebuffer interval; a static ASL table cannot satisfy that rule.
-  Status = NtasiInstallDisplayTable (AcpiTable);
-  if (EFI_ERROR (Status) && (Status != EFI_NOT_FOUND)) {
-    DEBUG ((DEBUG_ERROR, "AppleDisplay ACPI: SSDT installation failed: %r\n", Status));
-    return EFI_ABORTED;
+  if (AuraGpuDynamicFallbackAllowed (StaticGpuTableSeen, StaticGpuTableInstalled)) {
+    Status = NtasiInstallDisplayTable (AcpiTable);
+    if (EFI_ERROR (Status) && (Status != EFI_NOT_FOUND)) {
+      DEBUG ((DEBUG_ERROR, "AppleDisplay ACPI: SSDT installation failed: %r\n", Status));
+      return EFI_ABORTED;
+    }
   }
 #endif
 
@@ -1794,14 +1785,18 @@ AcpiPlatformEntryPoint (
   }
 
 #if NTASI_GPU_RESOURCE_PROFILE
-  NtasiPublishGpuIfEnabled (AcpiTable);
-  StaticGpuTableInstalled = TRUE;
+  if (AuraGpuDynamicFallbackAllowed (StaticGpuTableSeen, StaticGpuTableInstalled)) {
+    EFI_STATUS  NtasiGpuStatus = NtasiPublishGpuIfEnabled (AcpiTable);
+    if (!EFI_ERROR (NtasiGpuStatus)) {
+      StaticGpuTableInstalled = TRUE;
+    }
+  }
 #endif
 
   // Fallback live-ADT unified GPU + Display SSDT (AURAAGX0) for boards that do
   // not ship a board-specific GPU SSDT. Non-fatal and opt-in via Aura marker.
   // Never fall back when a board shipped a static GPU SSDT whose fail-closed
-  // gate intentionally withheld it.
+  // gate intentionally withheld it, or when legacy NTAS GPU publication ran.
   if (!StaticGpuTableSeen && !StaticGpuTableInstalled) {
     EFI_STATUS  GenGpuStatus = AuraInstallGenericGpuTable (AcpiTable);
     if (EFI_ERROR (GenGpuStatus) && (GenGpuStatus != EFI_NOT_FOUND)) {

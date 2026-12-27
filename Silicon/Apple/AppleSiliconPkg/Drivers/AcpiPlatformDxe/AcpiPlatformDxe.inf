@@ -29,6 +29,7 @@
   AcpiMediaBatteryPublisher.c
   AcpiAnsPublisher.c
   AuraAcpiPatchHelpers.h
+  AuraGpuDisplayPolicy.h
   NtasiGpuReservationGuard.h
   AuraN1Handoff.c
   AuraN1Read.c

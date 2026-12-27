@@ -31,7 +31,7 @@
 #include <Library/PrintLib.h>
 #include "AuraG17GpuDevice.h"
 #include "AuraJ813UnifiedDisplay.h"
-#include "AuraAcpiPatchHelpers.h"
+#include "AuraGpuDisplayPolicy.h"
 
 #define G17_REGIONS          6
 #define G17_DATA_GFX         4U
@@ -143,6 +143,10 @@ WhollyReservedMemory (
   UINT64                           End;
   BOOLEAN                          Progress;
 
+  if ((Size == 0ULL) || (Base > (~0ULL) - Size)) {
+    return FALSE;
+  }
+
   if (EFI_ERROR (gDS->GetMemorySpaceMap (&Count, &Map))) {
     return FALSE;
   }
@@ -151,6 +155,12 @@ WhollyReservedMemory (
   do {
     Progress = FALSE;
     for (Index = 0; Index < Count; Index++) {
+      if ((Map[Index].Length == 0ULL) ||
+          (Map[Index].BaseAddress > (~0ULL) - Map[Index].Length))
+      {
+        continue;
+      }
+
       End = Map[Index].BaseAddress + Map[Index].Length;
       if ((Map[Index].GcdMemoryType == EfiGcdMemoryTypeReserved) &&
           (Map[Index].BaseAddress <= Covered) && (Covered < End))
@@ -215,34 +225,36 @@ AppleG17GpuTableAdmitted (
   IN     UINTN                        Size
   )
 {
-  UINT64                 Base[G17_REGIONS];
-  UINT64                 Length[G17_REGIONS];
-  UINT64                 MaxLength[G17_REGIONS];
-  UINT64                 PoolBase;
-  UINT64                 PoolSize;
-  UINT32                 Value;
-  UINT32                 FwBuild;
-  UINTN                  Index;
-  UINTN                  FailedIndex = 0;
-  BOOLEAN                Unified;
-  BOOLEAN                Pooled;
-  CONST CHAR8            *Hid;
-  CONST G17_DATA_LAYOUT  *DataLayout;
-  UINTN                  PropertyLength;
+  UINT64                       Base[G17_REGIONS];
+  UINT64                       Length[G17_REGIONS];
+  UINT64                       MaxLength[G17_REGIONS];
+  UINT64                       PoolBase;
+  UINT64                       PoolSize;
+  UINT32                       Value;
+  UINT32                       FwBuild;
+  UINTN                        Index;
+  UINTN                        FailedIndex = 0;
+  BOOLEAN                      Unified;
+  BOOLEAN                      Pooled;
+  CONST CHAR8                  *Hid;
+  CONST CHAR8                  *MissingSuffix;
+  CONST G17_DATA_LAYOUT        *DataLayout;
+  AURA_GPU_DISPLAY_TABLE_KIND  Kind;
 
-  if ((Size < sizeof (*Table)) || (Table->Length > Size)) {
+  if (!AuraAcpiTableHeaderValid (Table, Size)) {
     return FALSE;
   }
 
-  if (Table->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')) {
+  Kind = AuraClassifyStaticGpuDisplayTable (Table);
+  if ((Kind != AuraGpuDisplayTableJ813LegacyGpu) &&
+      (Kind != AuraGpuDisplayTableJ813UnifiedGpu) &&
+      (Kind != AuraGpuDisplayTableJ813UnifiedGpuPool))
+  {
     return TRUE;
   }
 
-  Pooled  = CompareMem (&Table->OemTableId, "AURA817P", 8) == 0;
-  Unified = Pooled || (CompareMem (&Table->OemTableId, "AURA817F", 8) == 0);
-  if (!Unified && (CompareMem (&Table->OemTableId, "AURA817G", 8) != 0)) {
-    return TRUE;
-  }
+  Pooled  = (BOOLEAN)(Kind == AuraGpuDisplayTableJ813UnifiedGpuPool);
+  Unified = (BOOLEAN)(Pooled || (Kind == AuraGpuDisplayTableJ813UnifiedGpu));
   Hid = Unified ? "AURA8171" : "AURA8170";
   /* A unified selection never publishes either legacy device, even when a
    * subsequent new-table/ADT/region admission fails.  Without the host's
@@ -257,11 +269,7 @@ AppleG17GpuTableAdmitted (
   if (Unified && (Pooled != FixedPcdGetBool (PcdAppleJ813GpuLocalPool))) {
     return FALSE;
   }
-  if (Unified &&
-      ((dt_get_prop ("/arm-io/dcp", "compatible", &PropertyLength) == NULL) ||
-       (PropertyLength == 0) ||
-       (dt_get_prop ("/arm-io/disp0", "compatible", &PropertyLength) == NULL) ||
-       (PropertyLength == 0))) {
+  if (Unified && !AuraDtHasDisplayPairWithCompatible ()) {
     DEBUG ((DEBUG_ERROR, "Aura G17 GPU: ADT has no dcp/disp0; AURA8171 withheld\n"));
     return FALSE;
   }
@@ -273,17 +281,15 @@ AppleG17GpuTableAdmitted (
   }
 
   for (Index = 0; Index < G17_REGIONS; Index++) {
-    CHAR8  Name[48];
-
-    AsciiSPrint (Name, sizeof (Name), "%a-base", mNames[Index]);
-    if (!AuraDtReadU64 ("/arm-io/sgx", Name, &Base[Index])) {
-      DEBUG ((DEBUG_ERROR, "Aura G17 GPU: %a missing; %a withheld\n", Name, Hid));
-      return FALSE;
-    }
-
-    AsciiSPrint (Name, sizeof (Name), "%a-size", mNames[Index]);
-    if (!AuraDtReadU64 ("/arm-io/sgx", Name, &Length[Index])) {
-      DEBUG ((DEBUG_ERROR, "Aura G17 GPU: %a missing; %a withheld\n", Name, Hid));
+    MissingSuffix = NULL;
+    if (!AuraGpuReadSgxRegion (mNames[Index], &Base[Index], &Length[Index], &MissingSuffix)) {
+      DEBUG ((
+        DEBUG_ERROR,
+        "Aura G17 GPU: %a%a missing; %a withheld\n",
+        mNames[Index],
+        (MissingSuffix != NULL) ? MissingSuffix : "",
+        Hid
+        ));
       return FALSE;
     }
 
@@ -351,7 +357,7 @@ AppleG17GpuTableAdmitted (
   }
 
   for (Index = 0; Pooled && (Index < G17_REGIONS); Index++) {
-    if ((PoolBase < Base[Index] + Length[Index]) && (Base[Index] < PoolBase + PoolSize)) {
+    if (AuraRangesOverlap (PoolBase, PoolSize, Base[Index], Length[Index])) {
       DEBUG ((DEBUG_ERROR, "Aura G17 GPU: pool overlaps %a; %a withheld\n", mNames[Index], Hid));
       return FALSE;
     }

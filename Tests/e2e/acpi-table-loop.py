@@ -219,7 +219,8 @@ PACKAGE_HEADERS = {'IndustryStandard/AuraJ813GpuPool.h':
 
 def revision_sources(rev):
     """{file name: text} for AcpiPlatform.c and the DXE helper sources."""
-    names = ['AcpiPlatform.c', 'AuraAcpiPatchHelpers.h'] + list(UNITS.values()) + \
+    names = ['AcpiPlatform.c', 'AuraAcpiPatchHelpers.h', 'AuraGpuDisplayPolicy.h'] + \
+            list(UNITS.values()) + \
             [n.replace('.c', '.h') for n in UNITS.values()] + list(PACKAGE_HEADERS)
     out = {}
     for name in names:
@@ -319,6 +320,9 @@ def build(out, label, sources, loop_override=None):
     extra_defs = []
     if 'AuraLps0Publisher.c' in sources:
         extra_defs.append('-DHOST_HAS_LPS0_PUBLISHER=1')
+    if 'AuraGpuDisplayPolicy.h' in sources:
+        (inc / 'gpu-display-policy.inc').write_text(flatten(sources['AuraGpuDisplayPolicy.h'], sources))
+        extra_defs.append('-DHOST_HAS_GPU_DISPLAY_POLICY=1')
     if '\nIsStaticGpuSsdt (\n' in sources['AcpiPlatform.c']:
         extra_defs.append('-DHOST_HAS_IS_STATIC_GPU_SSDT=1')
     command = ['clang', '-std=c17', '-D_GNU_SOURCE', '-O1', '-g', '-Wall', '-Wextra', '-Werror',

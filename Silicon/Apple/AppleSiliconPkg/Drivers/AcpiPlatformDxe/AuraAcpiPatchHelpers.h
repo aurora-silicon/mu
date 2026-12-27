@@ -117,6 +117,61 @@ AuraDtReadChosenChipId (
   return AuraDtReadChosenU32 ("chip-id", ChipId);
 }
 
+typedef enum {
+  AuraUnifiedMarkerAbsent = 0,
+  AuraUnifiedMarkerEnabled,       /* exactly 4 bytes, little-endian u32 == 1 */
+  AuraUnifiedMarkerMalformed      /* wrong length or value != 1 */
+} AURA_UNIFIED_MARKER_STATE;
+
+/* Single authoritative parser for /chosen/aura,windows-unified-display-v1.
+ * Uses dt_prop (never dt_get_prop) so an absent marker never prints a
+ * "Missing DeviceTree prop" warning on default boots. */
+AURA_ACPI_HELPER_FN AURA_UNIFIED_MARKER_STATE
+AuraGpuReadUnifiedMarkerState (
+  OUT UINTN   *LengthOut,
+  OUT UINT32  *ValueOut
+  )
+{
+  dt_node_t   *Chosen;
+  CONST VOID  *Property;
+  UINTN       Length;
+  UINT32      Value;
+
+  if (LengthOut != NULL) {
+    *LengthOut = 0U;
+  }
+
+  if (ValueOut != NULL) {
+    *ValueOut = 0U;
+  }
+
+  Chosen = dt_get ("/chosen");
+  if (Chosen == NULL) {
+    return AuraUnifiedMarkerAbsent;
+  }
+
+  Length   = 0U;
+  Property = dt_prop (Chosen, AURA_GPU_UNIFIED_DISPLAY_MARKER, &Length);
+  if (Property == NULL) {
+    return AuraUnifiedMarkerAbsent;
+  }
+
+  if (LengthOut != NULL) {
+    *LengthOut = Length;
+  }
+
+  if (Length != sizeof (Value)) {
+    return AuraUnifiedMarkerMalformed;
+  }
+
+  CopyMem (&Value, Property, sizeof (Value));
+  if (ValueOut != NULL) {
+    *ValueOut = Value;
+  }
+
+  return (Value == 1U) ? AuraUnifiedMarkerEnabled : AuraUnifiedMarkerMalformed;
+}
+
 /* Read /chosen/aura,windows-unified-display-v1 without logging a missing-prop
  * warning on default boots (uses dt_prop, not dt_get_prop). Returns TRUE only
  * when the property exists, is exactly 4 bytes, and holds little-endian 1. */
@@ -125,7 +180,7 @@ AuraDtReadUnifiedMarker (
   VOID
   )
 {
-  return AuraDtChosenFlag (dt_get ("/chosen"), AURA_GPU_UNIFIED_DISPLAY_MARKER);
+  return (BOOLEAN)(AuraGpuReadUnifiedMarkerState (NULL, NULL) == AuraUnifiedMarkerEnabled);
 }
 
 AURA_ACPI_HELPER_FN BOOLEAN
@@ -166,6 +221,35 @@ AuraDtReadU64 (
   return TRUE;
 }
 
+/* Overflow-safe half-open range overlap predicate [Base1, Base1 + Size1) vs
+ * [Base2, Base2 + Size2). Fails closed (returns TRUE) if either range wraps
+ * the 64-bit address space. */
+AURA_ACPI_HELPER_FN BOOLEAN
+AuraRangesOverlap (
+  IN UINT64  Base1,
+  IN UINT64  Size1,
+  IN UINT64  Base2,
+  IN UINT64  Size2
+  )
+{
+  UINT64  End1;
+  UINT64  End2;
+
+  if ((Size1 == 0ULL) || (Size2 == 0ULL)) {
+    return FALSE;
+  }
+
+  if ((Base1 > (~0ULL) - (Size1 - 1ULL)) ||
+      (Base2 > (~0ULL) - (Size2 - 1ULL)))
+  {
+    return TRUE;
+  }
+
+  End1 = Base1 + (Size1 - 1ULL);
+  End2 = Base2 + (Size2 - 1ULL);
+  return (BOOLEAN)((Base1 <= End2) && (Base2 <= End1));
+}
+
 AURA_ACPI_HELPER_FN BOOLEAN
 AuraAcpiOverlapsSystemMemory (
   IN UINT64  Base,
@@ -176,6 +260,10 @@ AuraAcpiOverlapsSystemMemory (
   UINTN                            Count;
   UINTN                            Index;
   BOOLEAN                          Overlap = FALSE;
+
+  if ((Size == 0ULL) || (Base > (~0ULL) - (Size - 1ULL))) {
+    return TRUE;
+  }
 
   if (EFI_ERROR (gDS->GetMemorySpaceMap (&Count, &Map))) {
     return TRUE;
@@ -189,9 +277,7 @@ AuraAcpiOverlapsSystemMemory (
       continue;
     }
 
-    if ((Base < Map[Index].BaseAddress + Map[Index].Length) &&
-        (Map[Index].BaseAddress < Base + Size))
-    {
+    if (AuraRangesOverlap (Base, Size, Map[Index].BaseAddress, Map[Index].Length)) {
       Overlap = TRUE;
       break;
     }
@@ -279,9 +365,7 @@ AuraGpuValidateCarveouts (
     }
 
     for (Other = 0; Other < Index; Other++) {
-      if ((Base[Index] < Base[Other] + Length[Other]) &&
-          (Base[Other] < Base[Index] + Length[Index]))
-      {
+      if (AuraRangesOverlap (Base[Index], Length[Index], Base[Other], Length[Other])) {
         if (FailedIndex != NULL) {
           *FailedIndex = Index;
         }

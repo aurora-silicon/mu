@@ -27,7 +27,7 @@
 #include <Library/PrintLib.h>
 
 #define AURA_ACPI_PATCH_HELPERS_AML  1
-#include "AuraAcpiPatchHelpers.h"
+#include "AuraGpuDisplayPolicy.h"
 #include "AuraGenericGpuDevice.h"
 
 #define AURA_GEN_GPU_TOTAL_WINDOWS    16U
@@ -71,7 +71,7 @@ STATIC CONST AURA_STATIC_GPU_BOARD  mStaticGpuBoards[] = {
   {
     /* J313 (T8103 / MacBookAir10,1): G13G 27.2 unified GPU+Display */
     "J313",
-    "AURA810F",
+    AURA_GPU_OEM_ID_J313_UNIFIED,
     "AURA8101",
     AuraBoardGpuPcdJ313,
     { 0x8103U, 0U, 0U },
@@ -97,7 +97,7 @@ STATIC CONST AURA_STATIC_GPU_BOARD  mStaticGpuBoards[] = {
   {
     /* J516c / J514s (T6030 / T6031 / T6034): G15S/G15C unified GPU+Display */
     "G15",
-    "AURA603F",
+    AURA_GPU_OEM_ID_G15_UNIFIED,
     "AURA603F",
     AuraBoardGpuPcdJ516c,
     { 0x6030U, 0x6031U, 0x6034U },
@@ -121,7 +121,7 @@ STATIC CONST AURA_STATIC_GPU_BOARD  mStaticGpuBoards[] = {
   {
     /* J804 / J873 (T8152 / Apple M6, G18G): unified GPU+Display (AURA815F / AURA8151) */
     "J804",
-    "AURA815F",
+    AURA_GPU_OEM_ID_J804_UNIFIED,
     "AURA8151",
     AuraBoardGpuPcdNone,
     { 0x8152U, 0U, 0U },
@@ -217,15 +217,6 @@ SelectGenericGpuSocInfo (
   }
 }
 
-/*
- * Apple ASC v4/v6 mailbox nodes (gfx-asc, gfx1-asc, dcp) list their four
- * interrupt lines in ADT as [send-not-empty, send-empty, recv-not-empty,
- * recv-empty] (optionally followed by an exclave/secondary mailbox quartet on
- * T6041/T6050 dcp). Select index 2 (recv-not-empty) for mailbox nodes, or
- * index 0 only for single-IRQ post-office/legacy nodes. Unaliased lines
- * >= 1020 (above Windows' GSIV arbiter ceiling) and non-standard counts (such
- * as 2- or 3-IRQ nodes) are omitted so the driver falls back to polling.
- */
 STATIC
 BOOLEAN
 ReadValidAscRecvIrq (
@@ -233,35 +224,7 @@ ReadValidAscRecvIrq (
   OUT UINT32     *IrqOut
   )
 {
-  CONST UINT8  *Raw;
-  UINTN        Len = 0;
-  UINTN        Index;
-  UINT32       Irq = 0;
-
-  if ((Node == NULL) || (IrqOut == NULL)) {
-    return FALSE;
-  }
-
-  Raw = (CONST UINT8 *)dt_node_prop (Node, "interrupts", &Len);
-  if ((Raw == NULL) || ((Len % sizeof (UINT32)) != 0U)) {
-    return FALSE;
-  }
-
-  if (Len >= 4U * sizeof (UINT32)) {
-    Index = 2U; /* recv-not-empty */
-  } else if (Len == sizeof (UINT32)) {
-    Index = 0U; /* single-IRQ post-office / legacy node */
-  } else {
-    return FALSE;
-  }
-
-  CopyMem (&Irq, Raw + Index * sizeof (UINT32), sizeof (Irq));
-  if ((Irq == 0U) || (Irq >= 1020U)) {
-    return FALSE;
-  }
-
-  *IrqOut = Irq;
-  return TRUE;
+  return AuraDtReadValidAscRecvIrq (Node, IrqOut);
 }
 
 STATIC
@@ -294,15 +257,15 @@ AuraBoardGpuTableAdmitted (
   AURA_GEN_ADT_SEG_RANGE       Seg[3];
   UINT64                       Base[AURA_STATIC_GPU_MAX_REGIONS];
   UINT64                       Length[AURA_STATIC_GPU_MAX_REGIONS];
-  CHAR8                        PropName[40];
+  CONST CHAR8                  *MissingSuffix;
   UINTN                        Index;
   UINTN                        FailedIndex     = 0;
 
-  if ((Table == NULL) || (Size < sizeof (*Table)) || (Table->Length > Size)) {
-    return TRUE;
+  if (!AuraAcpiTableHeaderValid (Table, Size)) {
+    return FALSE;
   }
 
-  if (Table->Signature != EFI_ACPI_6_3_SECONDARY_SYSTEM_DESCRIPTION_TABLE_SIGNATURE) {
+  if (AuraClassifyStaticGpuDisplayTable (Table) != AuraGpuDisplayTableBoardUnifiedGpu) {
     return TRUE;
   }
 
@@ -325,7 +288,7 @@ AuraBoardGpuTableAdmitted (
   }
 
   UnifiedSelected = AuraDtReadUnifiedMarker () &&
-                    (dt_get ("/arm-io/dcp") != NULL) &&
+                    (AuraDtGetDcpNode () != NULL) &&
                     (dt_get ("/arm-io/disp0") != NULL);
 
   if (!UnifiedSelected) {
@@ -416,17 +379,11 @@ AuraBoardGpuTableAdmitted (
       Base[Index]   = Seg[0].Phys;
       Length[Index] = (UINT64)Seg[0].Size;
     } else {
-      AsciiSPrint (PropName, sizeof (PropName), "%a-base", Board->RegionNames[Index]);
-      if (!AuraDtReadU64 ("/arm-io/sgx", PropName, &Base[Index])) {
-        DEBUG ((DEBUG_WARN, "Aura %a GPU: missing /arm-io/sgx/%a; withholding %a\n",
-                Board->Name, PropName, Hid));
-        return FALSE;
-      }
-
-      AsciiSPrint (PropName, sizeof (PropName), "%a-size", Board->RegionNames[Index]);
-      if (!AuraDtReadU64 ("/arm-io/sgx", PropName, &Length[Index])) {
-        DEBUG ((DEBUG_WARN, "Aura %a GPU: missing /arm-io/sgx/%a; withholding %a\n",
-                Board->Name, PropName, Hid));
+      MissingSuffix = NULL;
+      if (!AuraGpuReadSgxRegion (Board->RegionNames[Index], &Base[Index], &Length[Index], &MissingSuffix)) {
+        DEBUG ((DEBUG_WARN, "Aura %a GPU: missing /arm-io/sgx/%a%a; withholding %a\n",
+                Board->Name, Board->RegionNames[Index],
+                (MissingSuffix != NULL) ? MissingSuffix : "", Hid));
         return FALSE;
       }
     }
@@ -536,7 +493,7 @@ AuraInstallGenericGpuTable (
   GfxAsc    = dt_get ("/arm-io/gfx-asc");
   Gfx1Asc   = dt_get ("/arm-io/gfx1-asc");
   Disp0     = dt_get ("/arm-io/disp0");
-  Dcp       = dt_get ("/arm-io/dcp");
+  Dcp       = AuraDtGetDcpNode ();
   DartDisp0 = dt_get ("/arm-io/dart-disp0");
   DartDcp   = dt_get ("/arm-io/dart-dcp");
   if ((Sgx == NULL) || (GfxAsc == NULL) || (Disp0 == NULL) ||
@@ -596,16 +553,12 @@ AuraInstallGenericGpuTable (
     CopyMem (&Seg0, SegProp, sizeof (Seg0));
 
     for (i = 0; i < 7U; i++) {
-      CHAR8   PropName[40];
       UINT64  B = 0, L = 0;
       if (i == 4U) {
         B = Seg0.Phys;
         L = (UINT64)Seg0.Size;
-      } else {
-        AsciiSPrint (PropName, sizeof (PropName), "%a-base", kSingleNames[i]);
-        if (!AuraDtReadU64 ("/arm-io/sgx", PropName, &B)) { return EFI_NOT_FOUND; }
-        AsciiSPrint (PropName, sizeof (PropName), "%a-size", kSingleNames[i]);
-        if (!AuraDtReadU64 ("/arm-io/sgx", PropName, &L)) { return EFI_NOT_FOUND; }
+      } else if (!AuraGpuReadSgxRegion (kSingleNames[i], &B, &L, NULL)) {
+        return EFI_NOT_FOUND;
       }
       Win[2U + i].Base      = B;
       Win[2U + i].Size      = L;
@@ -617,12 +570,10 @@ AuraInstallGenericGpuTable (
       "gfx-shared-l2-region", "gfx-data", "gfx1-data"
     };
     for (i = 0; i < 6U; i++) {
-      CHAR8   PropName[40];
       UINT64  B = 0, L = 0;
-      AsciiSPrint (PropName, sizeof (PropName), "%a-base", kDualNames[i]);
-      if (!AuraDtReadU64 ("/arm-io/sgx", PropName, &B)) { return EFI_NOT_FOUND; }
-      AsciiSPrint (PropName, sizeof (PropName), "%a-size", kDualNames[i]);
-      if (!AuraDtReadU64 ("/arm-io/sgx", PropName, &L)) { return EFI_NOT_FOUND; }
+      if (!AuraGpuReadSgxRegion (kDualNames[i], &B, &L, NULL)) {
+        return EFI_NOT_FOUND;
+      }
       Win[3U + i].Base      = B;
       Win[3U + i].Size      = L;
       Win[3U + i].Cacheable = TRUE;
@@ -660,43 +611,64 @@ AuraInstallGenericGpuTable (
     }
   }
 
-  /* 4. Strict validation matching Glass agxw_multi_unified_resources(). */
-  for (i = 0; i < AURA_GEN_GPU_TOTAL_WINDOWS; i++) {
-    if ((Win[i].Size == 0ULL) ||
-        (Win[i].Base > MAX_UINT64 - Win[i].Size) ||
-        (((Win[i].Base | Win[i].Size) & (AURA_GPU_PAGE_SIZE - 1ULL)) != 0ULL) ||
-        AuraAcpiOverlapsSystemMemory (Win[i].Base, Win[i].Size))
+  /* 4. Strict validation matching Glass agxw_multi_unified_resources().
+   *    Validate the cacheable carveout slice through the shared
+   *    AuraGpuValidateCarveouts() helper, then enforce alignment, MMIO size
+   *    caps, RAM-disjointness, and pairwise disjointness across all 16 windows. */
+  {
+    UINT64  CarveBase[AURA_STATIC_GPU_MAX_REGIONS];
+    UINT64  CarveLen[AURA_STATIC_GPU_MAX_REGIONS];
+    UINT64  CarveMin[AURA_STATIC_GPU_MAX_REGIONS];
+    UINT64  CarveMax[AURA_STATIC_GPU_MAX_REGIONS];
+    UINTN   CarveCount  = 9U - MmioCount;
+    UINTN   FailedIndex = 0U;
+
+    for (i = 0; i < CarveCount; i++) {
+      CarveBase[i] = Win[MmioCount + i].Base;
+      CarveLen[i]  = Win[MmioCount + i].Size;
+      CarveMin[i]  = AURA_GPU_PAGE_SIZE;
+      CarveMax[i]  = (i < 4U) ? AURA_GEN_GPU_CARVEOUT_MAX_LO : AURA_GEN_GPU_CARVEOUT_MAX_FW;
+    }
+
+    if (!AuraGpuValidateCarveouts (
+           CarveBase,
+           CarveLen,
+           CarveMin,
+           CarveMax,
+           CarveCount,
+           DramMin,
+           DramLimit,
+           &FailedIndex
+           ))
     {
       DEBUG ((
         DEBUG_WARN,
-        "Aura Generic GPU: window %u (0x%lx + 0x%lx) failed alignment or RAM-disjoint check; withholding AURAAGX0\n",
-        (UINT32)i, Win[i].Base, Win[i].Size
+        "Aura Generic GPU: carveout %u (0x%lx + 0x%lx) failed validation; withholding AURAAGX0\n",
+        (UINT32)FailedIndex, CarveBase[FailedIndex], CarveLen[FailedIndex]
         ));
       return EFI_NOT_FOUND;
     }
+  }
 
-    if (Win[i].Cacheable) {
-      UINTN   CarveIdx = i - MmioCount;
-      UINT64  MaxLen   = (CarveIdx < 4U) ? AURA_GEN_GPU_CARVEOUT_MAX_LO : AURA_GEN_GPU_CARVEOUT_MAX_FW;
-      if ((Win[i].Base < DramMin) || (Win[i].Base >= DramLimit) ||
-          (Win[i].Size > DramLimit - Win[i].Base) ||
-          (Win[i].Size < AURA_GPU_PAGE_SIZE) || (Win[i].Size > MaxLen))
+  for (i = 0; i < AURA_GEN_GPU_TOTAL_WINDOWS; i++) {
+    if (!Win[i].Cacheable) {
+      if ((Win[i].Size == 0ULL) ||
+          (Win[i].Base > MAX_UINT64 - Win[i].Size) ||
+          (((Win[i].Base | Win[i].Size) & (AURA_GPU_PAGE_SIZE - 1ULL)) != 0ULL) ||
+          (Win[i].Size > (64ULL << 20)) ||
+          AuraAcpiOverlapsSystemMemory (Win[i].Base, Win[i].Size))
       {
         DEBUG ((
           DEBUG_WARN,
-          "Aura Generic GPU: carveout %u (0x%lx + 0x%lx) out of bounds; withholding AURAAGX0\n",
-          (UINT32)CarveIdx, Win[i].Base, Win[i].Size
+          "Aura Generic GPU: window %u (0x%lx + 0x%lx) failed alignment, size, or RAM-disjoint check; withholding AURAAGX0\n",
+          (UINT32)i, Win[i].Base, Win[i].Size
           ));
         return EFI_NOT_FOUND;
       }
-    } else if (Win[i].Size > (64ULL << 20)) {
-      return EFI_NOT_FOUND;
     }
 
     for (j = 0; j < i; j++) {
-      if ((Win[i].Base < Win[j].Base + Win[j].Size) &&
-          (Win[j].Base < Win[i].Base + Win[i].Size))
-      {
+      if (AuraRangesOverlap (Win[i].Base, Win[i].Size, Win[j].Base, Win[j].Size)) {
         DEBUG ((
           DEBUG_WARN,
           "Aura Generic GPU: windows %u and %u overlap; withholding AURAAGX0\n",
