@@ -16,45 +16,65 @@ static uint64_t u64(const unsigned char *p)
     return u32(p) | (uint64_t)u32(p + 4) << 32;
 }
 
+struct aura_n1_soc_profile {
+    uint64_t resources[6][2];
+    uint64_t pad_range_start;
+    uint64_t pad_range_end;
+    int      gen3_dart;
+    int      allow_apple_rp_range;
+};
+
+static const struct aura_n1_soc_profile *aura_n1_profile_for_chip(uint32_t chip)
+{
+    static const struct aura_n1_soc_profile profile_t8142 = {
+        {
+            {UINT64_C(0x1cb0000000), 0x200000}, {UINT64_C(0x488000000), 0x20000},
+            {UINT64_C(0x488028000), 0x4000},    {UINT64_C(0x48f010000), 0x1000},
+            {UINT64_C(0x39a000300), 4},         {UINT64_C(0xb80000000), 0x600000}
+        },
+        UINT64_C(0), UINT64_C(0), 0, 0
+    };
+    static const struct aura_n1_soc_profile profile_t8152 = {
+        {
+            {UINT64_C(0x1cb0000000), 0x200000}, {UINT64_C(0x388000000), 0x20000},
+            {UINT64_C(0x388028000), 0x4000},    {UINT64_C(0x38f010000), 0x1000},
+            {UINT64_C(0), 4},                   {UINT64_C(0xb80000000), 0x600000}
+        },
+        UINT64_C(0x31a000000), UINT64_C(0x31a044000), 1, 1
+    };
+    static const struct aura_n1_soc_profile profile_t6050 = {
+        {
+            {UINT64_C(0x1cb0000000), 0x200000}, {UINT64_C(0x410000000), 0x20000},
+            {UINT64_C(0x410028000), 0x4000},    {UINT64_C(0x417010000), 0x1000},
+            {UINT64_C(0), 4},                   {UINT64_C(0xb80000000), 0x600000}
+        },
+        UINT64_C(0x29c000000), UINT64_C(0x29c044000), 0, 1
+    };
+
+    switch (chip) {
+    case 0x8142u:
+        return &profile_t8142;
+    case 0x8152u:
+        return &profile_t8152;
+    case 0x6050u:
+    case 0x6051u:
+        return &profile_t6050;
+    default:
+        return NULL;
+    }
+}
+
 int aura_n1_validate(const void *record, size_t size, uint32_t chip,
                      uint32_t board, const struct aura_n1_reader *reader)
 {
-    static const uint64_t resources_t8142[6][2] = {
-        {UINT64_C(0x1cb0000000), 0x200000}, {UINT64_C(0x488000000), 0x20000},
-        {UINT64_C(0x488028000), 0x4000}, {UINT64_C(0x48f010000), 0x1000},
-        {UINT64_C(0x39a000300), 4}, {UINT64_C(0xb80000000), 0x600000}
-    };
-    static const uint64_t resources_t8152[6][2] = {
-        {UINT64_C(0x1cb0000000), 0x200000}, {UINT64_C(0x388000000), 0x20000},
-        {UINT64_C(0x388028000), 0x4000}, {UINT64_C(0x38f010000), 0x1000},
-        {UINT64_C(0x31a00000c), 4}, {UINT64_C(0xb80000000), 0x600000}
-    };
-    static const uint64_t resources_t6050[6][2] = {
-        {UINT64_C(0x1cb0000000), 0x200000}, {UINT64_C(0x410000000), 0x20000},
-        {UINT64_C(0x410028000), 0x4000}, {UINT64_C(0x417010000), 0x1000},
-        {UINT64_C(0), 4}, {UINT64_C(0xb80000000), 0x600000}
-    };
-    const uint64_t (*resources)[2];
+    const struct aura_n1_soc_profile *profile;
     const unsigned char *b = record;
     uint64_t ecam_base, dart_base, port_base, bar_base;
     uint32_t value, p1, p3, p4;
     unsigned i;
-    int is_t8152;
-    int is_t6050;
 
-    if (chip == 0x8142) {
-        resources = resources_t8142;
-        is_t8152 = 0;
-        is_t6050 = 0;
-    } else if (chip == 0x8152) {
-        resources = resources_t8152;
-        is_t8152 = 1;
-        is_t6050 = 0;
-    } else if (chip == 0x6050 || chip == 0x6051) {
-        resources = resources_t6050;
-        is_t8152 = 0;
-        is_t6050 = 1;
-    } else {
+    profile = aura_n1_profile_for_chip(chip);
+    if (!profile) {
         return -1;
     }
 
@@ -68,24 +88,24 @@ int aura_n1_validate(const void *record, size_t size, uint32_t chip,
     for (i = 0; i < 6; i++) {
         uint64_t rbase = u64(b + 32 + i * 16);
         uint64_t rsize = u64(b + 40 + i * 16);
-        if (is_t6050 && i == 4) {
-            if (rsize != 4 || (rbase & 3) != 0 ||
-                rbase < UINT64_C(0x29c000000) || rbase >= UINT64_C(0x29c044000))
+        if (i == 4 && profile->pad_range_end != 0) {
+            if (rsize != profile->resources[4][1] || (rbase & 3) != 0 ||
+                rbase < profile->pad_range_start || rbase >= profile->pad_range_end)
                 return -1;
-        } else if (rbase != resources[i][0] || rsize != resources[i][1]) {
+        } else if (rbase != profile->resources[i][0] || rsize != profile->resources[i][1]) {
             return -1;
         }
     }
 
-    ecam_base = resources[0][0];
-    dart_base = resources[1][0];
-    port_base = resources[2][0];
-    bar_base = resources[5][0];
+    ecam_base = profile->resources[0][0];
+    dart_base = profile->resources[1][0];
+    port_base = profile->resources[2][0];
+    bar_base = profile->resources[5][0];
 
 #define READ(address, output) do { \
     if (reader->read32(reader->context, (address), &(output))) return -2; \
 } while (0)
-    if (is_t8152) {
+    if (profile->gen3_dart) {
         /* T8152 uses Gen3 DART: require EL2 N1CAPS TLBI support (bit 1). */
         READ(AURA_N1_CAPS_ADDRESS, value);
         if (!(value & AURA_N1_CAP_TLBI)) return -3;
@@ -94,7 +114,7 @@ int aura_n1_validate(const void *record, size_t size, uint32_t chip,
     READ(port_base + 0x208u, value);
     if (!(value & 1) || value == UINT32_MAX) return -3;
     READ(ecam_base, value);
-    if (is_t8152) {
+    if (profile->allow_apple_rp_range) {
         if ((value & 0xffffu) != 0x106bu ||
             (value >> 16) < 0x1000u || (value >> 16) > 0x10ffu)
             return -3;
@@ -126,7 +146,7 @@ int aura_n1_validate(const void *record, size_t size, uint32_t chip,
     READ(dart_base + 0x0u, p1);
     READ(dart_base + 0x8u, p3);
     READ(dart_base + 0xcu, p4);
-    if (is_t8152) {
+    if (profile->gen3_dart) {
         if (((p1 >> 24) & 15) != 14 || p3 != 0x2a2a0300u ||
             !(p4 & 511) || (p4 & 511) > 256)
             return -3;

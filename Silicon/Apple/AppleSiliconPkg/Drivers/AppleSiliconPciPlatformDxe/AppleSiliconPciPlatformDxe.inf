@@ -44,17 +44,12 @@
   UefiDriverEntryPoint
   DxeServicesLib
   IoLib
-  PcdLib
-  UefiLib
   AppleDTLib
   ArmLib
   PciLib
   PciSegmentLib
   PciExpressLib
   TimerLib
-
-[Pcd]
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier
 
 [Protocols]
   gEmbeddedGpioProtocolGuid # used

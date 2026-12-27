@@ -32,18 +32,96 @@ NtasiGetAdtRoot (
   return (dt_node_t *)(UINTN)PcdGet64 (PcdAdtPointer);
 }
 
-#if NTASI_ENABLE_WIRELESS_DART_HANDOFF
-STATIC CONST EFI_GUID  mNtasiWirelessDartReservationHobGuid =
-  NTASI_WIRELESS_DART_RESERVATION_HOB_GUID;
+STATIC
+BOOLEAN
+NtasiAsciiStartsWith (
+  IN CONST CHAR8  *Str,
+  IN UINTN        StrLen,
+  IN CONST CHAR8  *Prefix
+  )
+{
+  UINTN  PrefixLen;
+
+  if ((Str == NULL) || (Prefix == NULL)) {
+    return FALSE;
+  }
+
+  PrefixLen = AsciiStrLen (Prefix);
+  if (StrLen < PrefixLen) {
+    return FALSE;
+  }
+
+  return (BOOLEAN)(AsciiStrnCmp (Str, Prefix, PrefixLen) == 0);
+}
+
+STATIC
+BOOLEAN
+NtasiClassifyProductString (
+  IN  CONST CHAR8  *Str,
+  IN  UINTN        StrLen,
+  OUT BOOLEAN      *HasBatteryOut
+  )
+{
+  if ((Str == NULL) || (StrLen == 0) || (HasBatteryOut == NULL)) {
+    return FALSE;
+  }
+
+  if (NtasiAsciiStartsWith (Str, StrLen, "Mac mini") ||
+      NtasiAsciiStartsWith (Str, StrLen, "Mac Studio") ||
+      NtasiAsciiStartsWith (Str, StrLen, "Mac Pro") ||
+      NtasiAsciiStartsWith (Str, StrLen, "iMac"))
+  {
+    *HasBatteryOut = FALSE;
+    return TRUE;
+  }
+
+  if (NtasiAsciiStartsWith (Str, StrLen, "MacBook")) {
+    *HasBatteryOut = TRUE;
+    return TRUE;
+  }
+
+  return FALSE;
+}
+
+#if NTASI_ENABLE_WIRELESS_DART_HANDOFF || NTASI_ENABLE_MCA_PUBLICATION || NTASI_ENABLE_AOP_PUBLICATION || NTASI_ENABLE_ISP_PUBLICATION
+STATIC
+UINT32
+NtasiResolveAdtChipId (
+  VOID
+  )
+{
+  dt_node_t   *Root;
+  dt_node_t   *Chosen;
+  CONST VOID  *Prop;
+  UINTN       Len;
+  UINT32      ChipId;
+
+  Root = NtasiGetAdtRoot ();
+  if (Root != NULL) {
+    Chosen = dt_find (Root, "/chosen");
+    if (Chosen != NULL) {
+      Len  = 0;
+      Prop = dt_prop (Chosen, "chip-id", &Len);
+      if ((Prop != NULL) && (Len == sizeof (ChipId))) {
+        ChipId = 0;
+        CopyMem (&ChipId, Prop, sizeof (ChipId));
+        return ChipId;
+      }
+
+      // Live ADT /chosen exists without a valid chip-id: fail closed rather
+      // than silently substituting a build-time PCD.
+      return 0U;
+    }
+  }
+
+  return FixedPcdGet32 (PcdAppleSocIdentifier);
+}
 #endif
 
 #if NTASI_ENABLE_WIRELESS_DART_HANDOFF
-#define NTASI_WIRELESS_DART_APERTURE_BASE \
-  (((FixedPcdGet32 (PcdAppleSocIdentifier) == 0x6000U) || \
-    (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x6001U) || \
-    (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x6002U)) \
-     ? NTASI_WIRELESS_HANDOFF_V2_DART_BASE_T6000 \
-     : NTASI_WIRELESS_HANDOFF_V2_DART_BASE)
+STATIC CONST EFI_GUID  mNtasiWirelessDartReservationHobGuid =
+  NTASI_WIRELESS_DART_RESERVATION_HOB_GUID;
+
 #define NTASI_WIRELESS_DART_APERTURE_SIZE  0x4000ULL
 
 /**
@@ -169,12 +247,17 @@ NtasiInstallWirelessDartTable (
     // the descriptor so validation checks Descriptor->DartBase against the exact
     // aperture DXE is about to publish in DRTB/DRTH.
     //
-    DartApertureBase = NTASI_WIRELESS_DART_APERTURE_BASE;
-    DartApertureSize = NTASI_WIRELESS_DART_APERTURE_SIZE;
     {
+      UINT32     ChipId;
       dt_node_t  *DartNode;
       UINT64     AdtBase;
       UINT64     AdtSize;
+
+      ChipId           = NtasiResolveAdtChipId ();
+      DartApertureBase = ((ChipId == 0x6000U) || (ChipId == 0x6001U) || (ChipId == 0x6002U))
+                           ? NTASI_WIRELESS_HANDOFF_V2_DART_BASE_T6000
+                           : NTASI_WIRELESS_HANDOFF_V2_DART_BASE;
+      DartApertureSize = NTASI_WIRELESS_DART_APERTURE_SIZE;
 
       DartNode = dt_get ("/arm-io/dart-apcie0");
       if (DartNode != NULL) {
@@ -614,34 +697,132 @@ STATIC CONST NTASI_MEDIA_DEVICE  mNtasiJ516cMediaDevices[] = {
  #endif
 
 STATIC
-UINT32
-NtasiResolveMediaChipId (
+BOOLEAN
+NtasiIsExplicitDesktop (
   VOID
   )
 {
   dt_node_t   *Root;
-  dt_node_t   *Chosen;
+  dt_node_t   *Product;
   CONST VOID  *Prop;
   UINTN       Len;
-  UINT32      ChipId;
+  BOOLEAN     HasBattery;
 
   Root = NtasiGetAdtRoot ();
-  if (Root != NULL) {
-    Chosen = dt_find (Root, "/chosen");
-    if (Chosen != NULL) {
-      Len  = 0;
-      Prop = dt_prop (Chosen, "chip-id", &Len);
-      if ((Prop != NULL) && (Len == sizeof (ChipId))) {
-        ChipId = 0;
-        CopyMem (&ChipId, Prop, sizeof (ChipId));
-        if (ChipId != 0U) {
-          return ChipId;
-        }
-      }
-    }
+  if (Root == NULL) {
+    return FALSE;
   }
 
-  return FixedPcdGet32 (PcdAppleSocIdentifier);
+  Product = dt_find (Root, "/product");
+  if (Product == NULL) {
+    return FALSE;
+  }
+
+  Len  = 0;
+  Prop = dt_prop (Product, "builtin-battery", &Len);
+  if ((Prop != NULL) && (Len == sizeof (UINT32))) {
+    UINT32  BuiltinBattery = 0;
+    CopyMem (&BuiltinBattery, Prop, sizeof (BuiltinBattery));
+    return (BOOLEAN)(BuiltinBattery == 0U);
+  }
+
+  Len  = 0;
+  Prop = dt_prop (Product, "product-name", &Len);
+  if (NtasiClassifyProductString ((CONST CHAR8 *)Prop, Len, &HasBattery)) {
+    return (BOOLEAN)(!HasBattery);
+  }
+
+  Len  = 0;
+  Prop = dt_prop (Product, "product-description", &Len);
+  if (NtasiClassifyProductString ((CONST CHAR8 *)Prop, Len, &HasBattery)) {
+    return (BOOLEAN)(!HasBattery);
+  }
+
+  return FALSE;
+}
+
+STATIC
+EFI_STATUS
+NtasiSelectMediaDevices (
+  OUT CONST NTASI_MEDIA_DEVICE  **DevicesOut,
+  OUT UINTN                     *DeviceCountOut
+  )
+{
+  UINT32                    ChipId;
+  CONST NTASI_MEDIA_DEVICE  *Devices;
+  UINTN                     DeviceCount;
+
+  if ((DevicesOut == NULL) || (DeviceCountOut == NULL)) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  *DevicesOut     = NULL;
+  *DeviceCountOut = 0;
+
+  if (NtasiIsExplicitDesktop ()) {
+    DEBUG ((
+      DEBUG_WARN,
+      "AppleMedia ACPI: desktop platform has no verified MacBook media tables; withholding media SSDTs\n"
+      ));
+    return EFI_NOT_FOUND;
+  }
+
+  ChipId      = NtasiResolveAdtChipId ();
+  Devices     = NULL;
+  DeviceCount = 0;
+
+  switch (ChipId) {
+    case 0x6020U:
+    case 0x6021U:
+      Devices     = mNtasiJ414sMediaDevices;
+      DeviceCount = ARRAY_SIZE (mNtasiJ414sMediaDevices);
+      break;
+
+    case 0x6030U:
+ #if NTASI_ENABLE_MCA_PUBLICATION
+      Devices     = mNtasiJ514sMediaDevices;
+      DeviceCount = ARRAY_SIZE (mNtasiJ514sMediaDevices);
+ #endif
+ #if NTASI_ENABLE_AOP_PUBLICATION || NTASI_ENABLE_ISP_PUBLICATION
+      DEBUG ((
+        DEBUG_WARN,
+        "AppleMedia ACPI: dynamic AOP/ISP tables are not defined for chip 0x%x; skipping\n",
+        ChipId
+        ));
+ #endif
+      break;
+
+    case 0x6031U:
+    case 0x6034U:
+ #if NTASI_ENABLE_MCA_PUBLICATION
+      Devices     = mNtasiJ516cMediaDevices;
+      DeviceCount = ARRAY_SIZE (mNtasiJ516cMediaDevices);
+ #endif
+ #if NTASI_ENABLE_AOP_PUBLICATION || NTASI_ENABLE_ISP_PUBLICATION
+      DEBUG ((
+        DEBUG_WARN,
+        "AppleMedia ACPI: dynamic AOP/ISP tables are not defined for chip 0x%x; skipping\n",
+        ChipId
+        ));
+ #endif
+      break;
+
+    default:
+      DEBUG ((
+        DEBUG_WARN,
+        "AppleMedia ACPI: unsupported chip-id 0x%x; withholding media SSDTs\n",
+        ChipId
+        ));
+      return EFI_NOT_FOUND;
+  }
+
+  if ((Devices == NULL) || (DeviceCount == 0)) {
+    return EFI_NOT_FOUND;
+  }
+
+  *DevicesOut     = Devices;
+  *DeviceCountOut = DeviceCount;
+  return EFI_SUCCESS;
 }
 
 /**
@@ -925,58 +1106,19 @@ NtasiInstallMediaTables (
   )
 {
   EFI_STATUS                  Status;
-  UINT32                      ChipId;
   CONST NTASI_MEDIA_DEVICE    *Devices;
   UINTN                       DeviceCount;
   UINTN                       Index;
 
-  ChipId      = NtasiResolveMediaChipId ();
+  if (AcpiTable == NULL) {
+    return;
+  }
+
   Devices     = NULL;
   DeviceCount = 0;
-
-  switch (ChipId) {
-    case 0x6020U:
-    case 0x6021U:
-      Devices     = mNtasiJ414sMediaDevices;
-      DeviceCount = ARRAY_SIZE (mNtasiJ414sMediaDevices);
-      break;
-
-    case 0x6030U:
- #if NTASI_ENABLE_MCA_PUBLICATION
-      Devices     = mNtasiJ514sMediaDevices;
-      DeviceCount = ARRAY_SIZE (mNtasiJ514sMediaDevices);
- #endif
- #if NTASI_ENABLE_AOP_PUBLICATION || NTASI_ENABLE_ISP_PUBLICATION
-      DEBUG ((
-        DEBUG_WARN,
-        "AppleMedia ACPI: dynamic AOP/ISP tables are not defined for chip 0x%x; skipping\n",
-        ChipId
-        ));
- #endif
-      break;
-
-    case 0x6031U:
-    case 0x6034U:
- #if NTASI_ENABLE_MCA_PUBLICATION
-      Devices     = mNtasiJ516cMediaDevices;
-      DeviceCount = ARRAY_SIZE (mNtasiJ516cMediaDevices);
- #endif
- #if NTASI_ENABLE_AOP_PUBLICATION || NTASI_ENABLE_ISP_PUBLICATION
-      DEBUG ((
-        DEBUG_WARN,
-        "AppleMedia ACPI: dynamic AOP/ISP tables are not defined for chip 0x%x; skipping\n",
-        ChipId
-        ));
- #endif
-      break;
-
-    default:
-      DEBUG ((
-        DEBUG_WARN,
-        "AppleMedia ACPI: unsupported chip-id 0x%x; withholding media SSDTs\n",
-        ChipId
-        ));
-      return;
+  Status      = NtasiSelectMediaDevices (&Devices, &DeviceCount);
+  if (EFI_ERROR (Status)) {
+    return;
   }
 
   for (Index = 0; Index < DeviceCount; Index++) {
@@ -1114,57 +1256,6 @@ STATIC CONST NTASI_BATTERY_PROPERTY  mNtasiBatteryProperties[] = {
   { "ntasp,battery-memory-windows",    0     },
   { "ntasp,battery-write-keys-allowed", 0    },
 };
-
-STATIC
-BOOLEAN
-NtasiAsciiStartsWith (
-  IN CONST CHAR8  *Str,
-  IN UINTN        StrLen,
-  IN CONST CHAR8  *Prefix
-  )
-{
-  UINTN  PrefixLen;
-
-  if ((Str == NULL) || (Prefix == NULL)) {
-    return FALSE;
-  }
-
-  PrefixLen = AsciiStrLen (Prefix);
-  if (StrLen < PrefixLen) {
-    return FALSE;
-  }
-
-  return (BOOLEAN)(AsciiStrnCmp (Str, Prefix, PrefixLen) == 0);
-}
-
-STATIC
-BOOLEAN
-NtasiClassifyProductString (
-  IN  CONST CHAR8  *Str,
-  IN  UINTN        StrLen,
-  OUT BOOLEAN      *HasBatteryOut
-  )
-{
-  if ((Str == NULL) || (StrLen == 0) || (HasBatteryOut == NULL)) {
-    return FALSE;
-  }
-
-  if (NtasiAsciiStartsWith (Str, StrLen, "Mac mini") ||
-      NtasiAsciiStartsWith (Str, StrLen, "Mac Studio") ||
-      NtasiAsciiStartsWith (Str, StrLen, "Mac Pro") ||
-      NtasiAsciiStartsWith (Str, StrLen, "iMac"))
-  {
-    *HasBatteryOut = FALSE;
-    return TRUE;
-  }
-
-  if (NtasiAsciiStartsWith (Str, StrLen, "MacBook")) {
-    *HasBatteryOut = TRUE;
-    return TRUE;
-  }
-
-  return FALSE;
-}
 
 STATIC
 BOOLEAN

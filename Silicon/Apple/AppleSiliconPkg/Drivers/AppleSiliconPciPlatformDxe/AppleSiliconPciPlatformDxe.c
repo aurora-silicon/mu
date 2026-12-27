@@ -34,7 +34,6 @@
 #include <Library/UefiLib.h>
 #include <Library/ArmLib.h>
 #include <Library/PrintLib.h>
-#include <Library/PcdLib.h>
 #include <Library/DxeServicesLib.h>
 #include <Library/PciLib.h>
 #include <Library/PciSegmentLib.h>
@@ -50,6 +49,14 @@
 // This will be run after AIC is brought up, but before the default UEFI PCIe driver runs.
 //
 
+STATIC UINT16
+ReadLe16 (
+  IN CONST UINT8  *Bytes
+  )
+{
+  return (UINT16)((UINT16)Bytes[0] | ((UINT16)Bytes[1] << 8));
+}
+
 STATIC UINT32
 ReadLe32 (
   IN CONST UINT8  *Bytes
@@ -59,6 +66,14 @@ ReadLe32 (
          ((UINT32)Bytes[1] << 8) |
          ((UINT32)Bytes[2] << 16) |
          ((UINT32)Bytes[3] << 24);
+}
+
+STATIC UINT64
+ReadLe64 (
+  IN CONST UINT8  *Bytes
+  )
+{
+  return (UINT64)ReadLe32 (Bytes) | ((UINT64)ReadLe32 (Bytes + 4) << 32);
 }
 
 STATIC BOOLEAN
@@ -94,40 +109,186 @@ DtCompatHas (
   return FALSE;
 }
 
-STATIC BOOLEAN
-IsT602xOrNewer (
-  IN UINT32  SocId
-  )
-{
-  switch (SocId) {
-    case 0x6020:
-    case 0x6021:
-    case 0x6022:
-    case 0x8122:
-    case 0x6030:
-    case 0x6031:
-    case 0x6032:
-    case 0x6034:
-    case 0x8132:
-    case 0x6040:
-    case 0x6041:
-    case 0x8140:
-    case 0x8142:
-    case 0x6050:
-    case 0x6051:
-    case 0x8152:
-      return TRUE;
-    default:
-      return FALSE;
-  }
-}
+#define APPLE_PMGR_DEVICE_SIZE   48u
+#define APPLE_PMGR_FLAG_VIRTUAL  0x10u
+#define APPLE_PMGR_DEV_DISABLE   BIT(10)
+#define APPLE_PMGR_PS_ACTIVE     0xFu
+#define APPLE_PMGR_DIE_OFFSET    0x2000000000ULL
 
 typedef struct {
   UINT32   SharedRegs;
   UINT32   PerPortRegs;
   UINT32   PortCount;
   BOOLEAN  AllowLegacyPhyFallback;
+  BOOLEAN  IsT602xOrNewer;
 } APPLE_APCIE_LAYOUT;
+
+//
+// Verify that all real (non-virtual) PMGR clock-gates declared on ApcieNode
+// are actively powered (PS_ACTUAL == 0xF, DEV_DISABLE clear) before touching
+// any APCIE/PHY MMIO. Mirrors Aura's pmgr_adt_is_powered() across u8 (M1/M2)
+// and u16 (M2 Pro..M6) device tables, ps-regs and ps-groups, /arm-io/pmgr and
+// /arm-io/pmgr-child, and multi-die die-stride.
+//
+STATIC BOOLEAN
+ApcieControllerIsPowered (
+  IN dt_node_t  *ApcieNode
+  )
+{
+  CONST UINT8  *Gates;
+  UINTN        GatesLen;
+  dt_node_t    *PmgrNode;
+  CONST UINT8  *Devs;
+  UINTN        DevsLen;
+  CONST UINT8  *PsTable;
+  UINTN        PsTableLen;
+  BOOLEAN      UseGroups;
+  BOOLEAN      UseU8Id;
+  UINTN        DevCount;
+  UINT64       DieStride;
+  CONST UINT8  *StrideProp;
+  UINTN        StrideLen;
+  UINTN        GateOff;
+
+  if (ApcieNode == NULL) {
+    return FALSE;
+  }
+
+  GatesLen = 0;
+  Gates    = (CONST UINT8 *)dt_node_prop (ApcieNode, "clock-gates", &GatesLen);
+  if (Gates == NULL) {
+    // Minimal/synthetic ADT without PMGR clock-gates metadata.
+    return TRUE;
+  }
+
+  if ((GatesLen == 0) || ((GatesLen % sizeof (UINT32)) != 0)) {
+    DEBUG ((DEBUG_WARN, "%a - apcie clock-gates property malformed (len=%u); skipping\n", __FUNCTION__, (UINT32)GatesLen));
+    return FALSE;
+  }
+
+  PmgrNode = dt_get ("/arm-io/pmgr");
+  DevsLen  = 0;
+  Devs     = (PmgrNode != NULL) ? (CONST UINT8 *)dt_node_prop (PmgrNode, "devices", &DevsLen) : NULL;
+  if ((PmgrNode == NULL) || (Devs == NULL) || (DevsLen < APPLE_PMGR_DEVICE_SIZE)) {
+    dt_node_t  *ChildNode = dt_get ("/arm-io/pmgr-child");
+    if (ChildNode != NULL) {
+      PmgrNode = ChildNode;
+      DevsLen  = 0;
+      Devs     = (CONST UINT8 *)dt_node_prop (PmgrNode, "devices", &DevsLen);
+    }
+  }
+
+  if ((PmgrNode == NULL) || (Devs == NULL) || (DevsLen < APPLE_PMGR_DEVICE_SIZE) ||
+      ((DevsLen % APPLE_PMGR_DEVICE_SIZE) != 0))
+  {
+    DEBUG ((DEBUG_WARN, "%a - apcie declares clock-gates but PMGR devices table is unavailable; failing closed\n", __FUNCTION__));
+    return FALSE;
+  }
+
+  UseGroups  = FALSE;
+  PsTableLen = 0;
+  PsTable    = (CONST UINT8 *)dt_node_prop (PmgrNode, "ps-regs", &PsTableLen);
+  if ((PsTable == NULL) || (PsTableLen < 12u)) {
+    PsTableLen = 0;
+    PsTable    = (CONST UINT8 *)dt_node_prop (PmgrNode, "ps-groups", &PsTableLen);
+    UseGroups  = TRUE;
+  }
+
+  if ((PsTable == NULL) || (PsTableLen < 12u) || ((PsTableLen % 12u) != 0)) {
+    DEBUG ((DEBUG_WARN, "%a - PMGR missing valid ps-regs/ps-groups; failing closed\n", __FUNCTION__));
+    return FALSE;
+  }
+
+  DevCount = DevsLen / APPLE_PMGR_DEVICE_SIZE;
+  UseU8Id  = (DevCount >= 2u) && (Devs[3] != Devs[APPLE_PMGR_DEVICE_SIZE + 3u]);
+
+  DieStride  = APPLE_PMGR_DIE_OFFSET;
+  StrideLen  = 0;
+  StrideProp = (CONST UINT8 *)dt_node_prop (PmgrNode, "die-stride", &StrideLen);
+  if ((StrideProp != NULL) && (StrideLen == sizeof (UINT64))) {
+    UINT64  Parsed = ReadLe64 (StrideProp);
+    if (Parsed != 0ULL) {
+      DieStride = Parsed;
+    }
+  }
+
+  for (GateOff = 0; GateOff < GatesLen; GateOff += sizeof (UINT32)) {
+    UINT32       GateEntry = ReadLe32 (Gates + GateOff);
+    UINT16       DevId     = (UINT16)(GateEntry & 0xFFFFu);
+    UINT8        Die       = (UINT8)((GateEntry >> 28) & 0xFu);
+    CONST UINT8  *FoundEnt = NULL;
+    UINTN        Idx;
+    UINT32       PsIdx;
+    UINT32       DevOff;
+    UINT32       RegIdx;
+    UINT32       BaseRegOff;
+    UINT64       PmgrBase;
+    UINT64       PsAddr;
+    UINT32       PsVal;
+
+    if (DevId == 0u) {
+      DEBUG ((DEBUG_WARN, "%a - apcie clock-gate entry has zero device ID; failing closed\n", __FUNCTION__));
+      return FALSE;
+    }
+
+    for (Idx = 0; Idx < DevCount; Idx++) {
+      CONST UINT8  *Ent   = Devs + Idx * APPLE_PMGR_DEVICE_SIZE;
+      UINT16       EntId  = UseU8Id ? (UINT16)Ent[3] : ReadLe16 (Ent + 26u);
+      if (EntId == DevId) {
+        FoundEnt = Ent;
+        break;
+      }
+    }
+
+    if (FoundEnt == NULL) {
+      DEBUG ((DEBUG_WARN, "%a - apcie clock-gate ID 0x%x not found in PMGR; failing closed\n", __FUNCTION__, DevId));
+      return FALSE;
+    }
+
+    if ((FoundEnt[0] & APPLE_PMGR_FLAG_VIRTUAL) != 0u) {
+      continue;
+    }
+
+    if (UseGroups) {
+      UINT32  GroupWord = ReadLe32 (FoundEnt + 16u);
+      PsIdx  = (GroupWord >> 24) & 0xFFu;
+      DevOff = GroupWord & 0xFFFFFFu;
+    } else {
+      PsIdx  = FoundEnt[11];
+      DevOff = ((UINT32)FoundEnt[10]) << 3;
+    }
+
+    if (((UINTN)PsIdx + 1u) * 12u > PsTableLen) {
+      DEBUG ((DEBUG_WARN, "%a - PMGR ps index %u out of range; failing closed\n", __FUNCTION__, PsIdx));
+      return FALSE;
+    }
+
+    RegIdx     = ReadLe32 (PsTable + (UINTN)PsIdx * 12u);
+    BaseRegOff = ReadLe32 (PsTable + (UINTN)PsIdx * 12u + 4u);
+    PmgrBase   = 0ULL;
+    if ((dt_node_reg (PmgrNode, RegIdx, &PmgrBase, NULL) != 0) || (PmgrBase == 0ULL)) {
+      DEBUG ((DEBUG_WARN, "%a - PMGR reg[%u] unavailable; failing closed\n", __FUNCTION__, RegIdx));
+      return FALSE;
+    }
+
+    PsAddr = PmgrBase + (UINT64)BaseRegOff + (UINT64)DevOff + ((UINT64)Die * DieStride);
+    PsVal  = MmioRead32 ((UINTN)PsAddr);
+    if (((PsVal & APPLE_PMGR_DEV_DISABLE) != 0u) || (((PsVal >> 4) & 0xFu) != APPLE_PMGR_PS_ACTIVE)) {
+      DEBUG ((
+        DEBUG_WARN,
+        "%a - apcie clock-gate 0x%x (die %u) unpowered (PS@0x%llx=0x%x); failing closed\n",
+        __FUNCTION__,
+        DevId,
+        Die,
+        PsAddr,
+        PsVal
+        ));
+      return FALSE;
+    }
+  }
+
+  return TRUE;
+}
 
 STATIC BOOLEAN
 ResolveApcieLayout (
@@ -146,6 +307,7 @@ ResolveApcieLayout (
   UINT32       TotalRegs;
   UINT32       PerPortRegs;
   BOOLEAN      AllowLegacyPhyFallback;
+  BOOLEAN      IsT602xOrNewer;
 
   if ((ApcieNode == NULL) || (Layout == NULL)) {
     return FALSE;
@@ -170,16 +332,19 @@ ResolveApcieLayout (
   }
 
   AllowLegacyPhyFallback = FALSE;
+  IsT602xOrNewer         = TRUE;
   if (DtCompatHas (Compat, CompatLen, "apcie,t8103") ||
       DtCompatHas (Compat, CompatLen, "apcie,t6000") ||
       DtCompatHas (Compat, CompatLen, "apcie,t8112"))
   {
     SharedRegs             = 6;
     AllowLegacyPhyFallback = TRUE;
+    IsT602xOrNewer         = FALSE;
   } else if (DtCompatHas (Compat, CompatLen, "apcie,t8122") ||
              DtCompatHas (Compat, CompatLen, "apcie,t6030") ||
              DtCompatHas (Compat, CompatLen, "apcie,t8132") ||
              DtCompatHas (Compat, CompatLen, "apcie,t6040") ||
+             DtCompatHas (Compat, CompatLen, "apcie,t6041") ||
              DtCompatHas (Compat, CompatLen, "apcie,t8140"))
   {
     SharedRegs = 7;
@@ -244,6 +409,7 @@ ResolveApcieLayout (
   Layout->PerPortRegs            = PerPortRegs;
   Layout->PortCount              = PortCount;
   Layout->AllowLegacyPhyFallback = AllowLegacyPhyFallback;
+  Layout->IsT602xOrNewer         = IsT602xOrNewer;
   return TRUE;
 }
 
@@ -334,7 +500,8 @@ STATIC EFI_STATUS
 AppleSiliconPciePlatformDxeSetupPciePort (
   IN APPLE_PCIE_COMPLEX_INFO  *PcieComplex,
   IN dt_node_t                *SubNode,
-  IN UINT32                   PortIndex
+  IN UINT32                   PortIndex,
+  IN BOOLEAN                  T602xOrNewer
   )
 {
   APPLE_PCIE_DEVICE_PORT_INFO  *PciePortInfo;
@@ -342,7 +509,6 @@ AppleSiliconPciePlatformDxeSetupPciePort (
   APPLE_PCIE_GPIO_DESC         ResetGpioStruct;
   EMBEDDED_GPIO                *GpioProtocol;
   UINTN                        RetrievedGpioValue;
-  BOOLEAN                      T602xOrNewer;
   BOOLEAN                      RefClk0Acked;
   BOOLEAN                      RefClk1Acked;
   BOOLEAN                      PortReady;
@@ -375,8 +541,6 @@ AppleSiliconPciePlatformDxeSetupPciePort (
   PciePortInfo->ResetGpioDesc        = ResetGpioStruct;
   PciePortInfo->DeviceBaseAddress    = PcieComplex->PortRegionBase[PortIndex];
   PciePortInfo->DevicePhyBaseAddress = PcieComplex->PortPhyRegionBase[PortIndex];
-
-  T602xOrNewer = IsT602xOrNewer (PcdGet32 (PcdAppleSocIdentifier));
 
   DEBUG ((
     DEBUG_INFO,
@@ -551,15 +715,21 @@ AppleSiliconPciPlatformDxeInitialize (
     return EFI_SUCCESS;
   }
 
+  if (!ApcieControllerIsPowered (ApcieNode)) {
+    return EFI_SUCCESS;
+  }
+
   PcieComplexInfoStruct = AllocateZeroPool (sizeof (APPLE_PCIE_COMPLEX_INFO));
   if (PcieComplexInfoStruct == NULL) {
     return EFI_OUT_OF_RESOURCES;
   }
 
   if ((dt_node_reg (ApcieNode, 0, &PcieComplexInfoStruct->EcamCfgRegionBase, &PcieComplexInfoStruct->EcamCfgRegionSize) != 0) ||
-      (dt_node_reg (ApcieNode, 1, &PcieComplexInfoStruct->RcRegionBase, NULL) != 0))
+      (dt_node_reg (ApcieNode, 1, &PcieComplexInfoStruct->RcRegionBase, NULL) != 0) ||
+      (PcieComplexInfoStruct->EcamCfgRegionBase == 0ULL) ||
+      (PcieComplexInfoStruct->RcRegionBase == 0ULL))
   {
-    DEBUG ((DEBUG_ERROR, "%a - failed to read ECAM/RC reg entries; skipping\n", __FUNCTION__));
+    DEBUG ((DEBUG_ERROR, "%a - failed to read valid ECAM/RC reg entries; skipping\n", __FUNCTION__));
     FreePool (PcieComplexInfoStruct);
     return EFI_SUCCESS;
   }
@@ -578,27 +748,36 @@ AppleSiliconPciPlatformDxeInitialize (
     ));
 
   for (PortIndex = 0; PortIndex < Layout.PortCount; PortIndex++) {
+    UINT64  PortRegionSize;
+    UINT64  PortPhyRegionSize;
+
     AsciiSPrint (PcieBridgeName, ARRAY_SIZE (PcieBridgeName), "/pci-bridge%u", PortIndex);
     PcieSubNode = dt_find (ApcieNode, PcieBridgeName);
     if (PcieSubNode == NULL) {
       continue;
     }
 
-    PortRegIdx = Layout.SharedRegs + PortIndex * Layout.PerPortRegs;
-    if (dt_node_reg (ApcieNode, PortRegIdx, &PcieComplexInfoStruct->PortRegionBase[PortIndex], NULL) != 0) {
-      DEBUG ((DEBUG_ERROR, "%a - port %u failed to read reg[%u]; skipping port\n", __FUNCTION__, PortIndex, PortRegIdx));
+    PortRegIdx     = Layout.SharedRegs + PortIndex * Layout.PerPortRegs;
+    PortRegionSize = 0ULL;
+    if ((dt_node_reg (ApcieNode, PortRegIdx, &PcieComplexInfoStruct->PortRegionBase[PortIndex], &PortRegionSize) != 0) ||
+        (PcieComplexInfoStruct->PortRegionBase[PortIndex] == 0ULL) ||
+        ((PortRegionSize != 0ULL) && (PortRegionSize < 0x900ULL)))
+    {
+      DEBUG ((DEBUG_ERROR, "%a - port %u invalid reg[%u] (base=0x%llx size=0x%llx); skipping port\n", __FUNCTION__, PortIndex, PortRegIdx, PcieComplexInfoStruct->PortRegionBase[PortIndex], PortRegionSize));
       continue;
     }
 
     PcieComplexInfoStruct->PortPhyRegionBase[PortIndex] = 0;
-    if ((dt_node_reg (ApcieNode, PortRegIdx + 2, &PcieComplexInfoStruct->PortPhyRegionBase[PortIndex], NULL) != 0) ||
-        (PcieComplexInfoStruct->PortPhyRegionBase[PortIndex] == 0))
+    PortPhyRegionSize                                   = 0ULL;
+    if ((dt_node_reg (ApcieNode, PortRegIdx + 2, &PcieComplexInfoStruct->PortPhyRegionBase[PortIndex], &PortPhyRegionSize) != 0) ||
+        (PcieComplexInfoStruct->PortPhyRegionBase[PortIndex] == 0ULL) ||
+        ((PortPhyRegionSize != 0ULL) && (PortPhyRegionSize < 0x10ULL)))
     {
       if (Layout.AllowLegacyPhyFallback) {
         PcieComplexInfoStruct->PortPhyRegionBase[PortIndex] =
           PcieComplexInfoStruct->RcRegionBase + CORE_PHY_DEFAULT_BASE (PortIndex);
       } else {
-        DEBUG ((DEBUG_ERROR, "%a - port %u failed to read PHY reg[%u]; skipping port\n", __FUNCTION__, PortIndex, PortRegIdx + 2));
+        DEBUG ((DEBUG_ERROR, "%a - port %u invalid PHY reg[%u] (base=0x%llx size=0x%llx); skipping port\n", __FUNCTION__, PortIndex, PortRegIdx + 2, PcieComplexInfoStruct->PortPhyRegionBase[PortIndex], PortPhyRegionSize));
         continue;
       }
     }
@@ -612,7 +791,7 @@ AppleSiliconPciPlatformDxeInitialize (
       PcieComplexInfoStruct->PortPhyRegionBase[PortIndex]
       ));
 
-    Status = AppleSiliconPciePlatformDxeSetupPciePort (PcieComplexInfoStruct, PcieSubNode, PortIndex);
+    Status = AppleSiliconPciePlatformDxeSetupPciePort (PcieComplexInfoStruct, PcieSubNode, PortIndex, Layout.IsT602xOrNewer);
     if (EFI_ERROR (Status)) {
       DEBUG ((DEBUG_ERROR, "%a - port %u setup failed (%r); continuing\n", __FUNCTION__, PortIndex, Status));
       continue;

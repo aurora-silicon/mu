@@ -1258,9 +1258,18 @@ MtpBoardRequiresSmcGpioReset (
   VOID
   )
 {
-  dt_node_t  *Root;
-  dt_node_t  *MtNode;
-  UINTN      Len = 0u;
+  STATIC CONST CHAR8 *CONST  MtpResetPaths[] = {
+    "/arm-io/dockchannel-mtp/mtp-transport/multi-touch",
+    "/arm-io/dockchannel-mtp/mtp-transport",
+    "/arm-io/dockchannel-mtp",
+    "/arm-io/mtp/iop-mtp-nub/multi-touch",
+    "/arm-io/mtp",
+  };
+  dt_node_t    *Root;
+  dt_node_t    *Chosen;
+  UINTN        Idx;
+  UINTN        Len;
+  CONST UINT8  *Prop;
 
   if (PcdGetBool (PcdAppleMtpRequireSmcGpioReset)) {
     return TRUE;
@@ -1271,12 +1280,36 @@ MtpBoardRequiresSmcGpioReset (
     return FALSE;
   }
 
-  MtNode = dt_find (Root, "/arm-io/dockchannel-mtp/mtp-transport/multi-touch");
-  if ((MtNode != NULL) && (dt_prop (MtNode, "function-ipd-pwr-seq-control", &Len) != NULL)) {
-    // Boards declaring an IPD power-sequence GPIO (e.g. J700/J804) require SMC
-    // GPIO sequencing around trackpad firmware load. Plain function-afe-reset
-    // is intentionally NOT matched so J813/J516c UEFI SimplePointer stays active.
-    return TRUE;
+  // Optional live-ADT override so shared firmware images can gate SMC GPIO
+  // reset sequencing without hardcoded board-name string checks.
+  Chosen = dt_find (Root, "/chosen");
+  if (Chosen != NULL) {
+    Len  = 0u;
+    Prop = (CONST UINT8 *)dt_prop (Chosen, "aura,mtp-require-smc-gpio-reset", &Len);
+    if (Prop != NULL) {
+      if (Len != sizeof (UINT32)) {
+        return TRUE;
+      }
+
+      if (MtpRdLe32Local (Prop) != 0u) {
+        return TRUE;
+      }
+    }
+  }
+
+  // Boards declaring an IPD power-sequence GPIO under /arm-io/dockchannel-mtp
+  // or /arm-io/mtp require SMC GPIO sequencing around trackpad firmware load.
+  // Plain function-afe-reset is intentionally NOT matched so J813/J516c UEFI
+  // SimplePointer stays active.
+  for (Idx = 0u; Idx < ARRAY_SIZE (MtpResetPaths); Idx++) {
+    dt_node_t  *Node = dt_find (Root, MtpResetPaths[Idx]);
+    if (Node != NULL) {
+      Len  = 0u;
+      Prop = (CONST UINT8 *)dt_prop (Node, "function-ipd-pwr-seq-control", &Len);
+      if ((Prop != NULL) && (Len > 0u)) {
+        return TRUE;
+      }
+    }
   }
 
   return FALSE;
