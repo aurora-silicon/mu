@@ -35,10 +35,17 @@ FEATURES = {
     "display-interrupts": ("BLD_*_NTASI_ENABLE_DISPLAY_INTERRUPTS", "flag"),
     "wireless":           ("BLD_*_NTASI_ENABLE_WIRELESS_DART_HANDOFF", "flag"),
     "xhc2":               ("BLD_*_NTASI_ENABLE_XHC2", "flag"),
-    "mca":                ("BLD_*_NTASI_ENABLE_MCA_PUBLICATION", "flag"),
-    "aop":                ("BLD_*_NTASI_ENABLE_AOP_PUBLICATION", "flag"),
-    "isp":                ("BLD_*_NTASI_ENABLE_ISP_PUBLICATION", "flag"),
-    "battery":            ("BLD_*_NTASI_ENABLE_BATTERY_PUBLICATION", "flag"),
+    "mca":                  ("BLD_*_NTASI_ENABLE_MCA_PUBLICATION", "flag"),
+    "aop":                  ("BLD_*_NTASI_ENABLE_AOP_PUBLICATION", "flag"),
+    "isp":                  ("BLD_*_NTASI_ENABLE_ISP_PUBLICATION", "flag"),
+    "battery":              ("BLD_*_NTASI_ENABLE_BATTERY_PUBLICATION", "flag"),
+    "aura-windows":         ("BLD_*_NTASI_AURA_WINDOWS", "bool"),
+    "n1-bus":               ("BLD_*_NTASI_ENABLE_N1_BUS", "bool"),
+    "g17-gpu":              ("BLD_*_NTASI_G17_GPU_PROBE", "bool"),
+    "j813-display-device":  ("BLD_*_NTASI_J813_DISPLAY_DEVICE", "bool"),
+    "j813-unified-display": ("BLD_*_NTASI_J813_UNIFIED_DISPLAY", "bool"),
+    "j813-gpu-local-pool":  ("BLD_*_NTASI_J813_GPU_LOCAL_POOL", "bool"),
+    "j813-audio":           ("BLD_*_NTASI_J813_AUDIO", "bool"),
 }
 
 # Shorthand that expands to several features. "media" was the only one the
@@ -47,6 +54,17 @@ FEATURES = {
 GROUPS = {
     "media": ("mca", "aop", "isp"),
     "storage": ("ans", "ans-acpi", "ans-dxe", "ans-block-io", "ans-preserve"),
+    # Full T8142 MacBook Air Windows feature set. Deliberately omits
+    # j813-display-device (AURA8180) so unified AURA8171 never conflicts with
+    # legacy split display publication.
+    "t8142-windows": (
+        "aura-windows",
+        "n1-bus",
+        "g17-gpu",
+        "j813-unified-display",
+        "j813-gpu-local-pool",
+        "j813-audio",
+    ),
 }
 
 #
@@ -159,6 +177,8 @@ DEVICES = {
         "platform": "MacBookAir13M2",
         "description": "MacBook Air (13-inch, M2, 2022)",
         "fd": "J413MACBOOKAIR13M2_EFI.fd",
+        # Conservative: T811XFamilyPkg/AcpiTables/CSRT.aslc is an empty stub
+        # and GenericBoardPkg lacks measured board ACPI/interrupt wiring.
         "on": (),
     },
     #
@@ -171,57 +191,65 @@ DEVICES = {
         "platform": "MacBookNeo",
         "description": "MacBook Neo (J700)",
         "fd": "MACBOOKNEO_EFI.fd",
+        # Conservative: T8140FamilyPkg/AcpiTables/CSRT.aslc is an empty stub
+        # and GenericBoardPkg has no measured board/ANS/PCIe ACPI wiring yet.
         "on": (),
     },
     "j813": {
         "platform": "MacBookAir2026",
         "description": "MacBook Air (M5, 2026)",
         "fd": "J813MACBOOKAIR2026_EFI.fd",
-        # J813 builds no CSRT and never loads the AIC HAL extension, so the
-        # wireless, GPU and USB-host work has no counterpart here yet.
-        "on": ("storage", "battery"),
+        # Full T8142 Windows image: Aura exception/var-policy, N1 wireless bus,
+        # G17 GPU + unified AURA8171 display + 1 GiB local pool, and AOP audio
+        # (AURA8157, brokered AURA8156 sensors; matches aura WINDOWS_AUDIO=1).
+        # Legacy split display (j813-display-device / AURA8180) stays off.
+        "on": ("storage", "battery", "t8142-windows"),
     },
     "j815": {
         "platform": "MacBookAir15M5",
         "description": "MacBook Air (15-inch, M5, 2026)",
         "fd": "J815MACBOOKAIR15M5_EFI.fd",
-        "on": ("storage", "battery"),
+        "on": ("storage", "battery", "t8142-windows"),
     },
     "j704": {
         "platform": "MacBookProLate2025",
         "description": "MacBook Pro (14-inch, M5, 2025)",
         "fd": "J704MACBOOKPROLATE2025_EFI.fd",
-        "on": ("storage", "battery"),
+        # Uses Broadcom wireless on apcie (no N1 bus) and dynamic AURAAGX0 /
+        # AURA8174 GPU+Display publication.
+        "on": ("storage", "battery", "aura-windows"),
     },
     "j804": {
         "platform": "MacBookPro2026",
         "description": "MacBook Pro (14-inch, M6, 2026)",
         "fd": "J804MACBOOKPRO2026_EFI.fd",
-        "on": ("storage", "battery"),
+        # J804BoardPkg unconditionally wires N1 bus handoff, GPUF (AURA8151),
+        # and AOP audio; aura-windows keeps AuraArmExceptionLib / VarPolicy on.
+        "on": ("storage", "battery", "aura-windows"),
     },
     "j714s": {
         "platform": "MacBookPro14M5Pro",
         "description": "MacBook Pro (14-inch, M5 Pro, 2026)",
         "fd": "J714sMacBookPro14M5Pro_EFI.fd",
-        "on": ("storage", "battery"),
+        "on": ("storage", "battery", "aura-windows"),
     },
     "j716s": {
         "platform": "MacBookPro16M5Pro",
         "description": "MacBook Pro (16-inch, M5 Pro, 2026)",
         "fd": "MACBOOKPRO16M5PRO_EFI.fd",
-        "on": ("storage", "battery"),
+        "on": ("storage", "battery", "aura-windows"),
     },
     "j714c": {
         "platform": "MacBookPro14M5Max",
         "description": "MacBook Pro (14-inch, M5 Max, 2026)",
         "fd": "MACBOOKPRO14M5MAX_EFI.fd",
-        "on": ("storage", "battery"),
+        "on": ("storage", "battery", "aura-windows"),
     },
     "j716c": {
         "platform": "MacBookPro16M5Max",
         "description": "MacBook Pro (16-inch, M5 Max, 2026)",
         "fd": "MACBOOKPRO16M5MAX_EFI.fd",
-        "on": ("storage", "battery"),
+        "on": ("storage", "battery", "aura-windows"),
     },
     #
     # Machines generated by Tools/add-machine.py from Asahi's device trees, on
@@ -329,65 +357,70 @@ DEVICES = {
         "fd": "MACBOOKAIR15M3_EFI.fd",
         "on": (),
     },
+    # Base M4 (T8132): verified AIC3 CSRT, wireless PEI reservation, live-ADT
+    # ANS PMGR resolution, and identity-mapped ANS interrupt 1018 (< 1020).
     "j604": {
         "platform": "MacBookPro14M4",
         "description": "MacBook Pro (14-inch, M4, 2024)",
         "fd": "MACBOOKPRO14M4_EFI.fd",
-        "on": (),
+        "on": ("storage", "wireless", "battery"),
     },
     "j623": {
         "platform": "iMac24M4TwoPort",
         "description": "iMac (24-inch, 2x USB-C, M4, 2024)",
         "fd": "IMAC24M4TWOPORT_EFI.fd",
-        "on": (),
+        # No battery: this machine runs on mains.
+        "on": ("storage", "wireless"),
     },
     "j624": {
         "platform": "iMac24M4",
         "description": "iMac (24-inch, 4x USB-C, M4, 2024)",
         "fd": "IMAC24M4_EFI.fd",
-        "on": (),
+        # No battery: this machine runs on mains.
+        "on": ("storage", "wireless"),
     },
     "j713": {
         "platform": "MacBookAir13M4",
         "description": "MacBook Air (13-inch, M4, 2025)",
         "fd": "MACBOOKAIR13M4_EFI.fd",
-        "on": ("storage", "wireless", "battery"),
+        "on": ("storage", "wireless", "battery", "aura-windows"),
     },
     "j715": {
         "platform": "MacBookAir15M4",
         "description": "MacBook Air (15-inch, M4, 2025)",
         "fd": "MACBOOKAIR15M4_EFI.fd",
-        "on": ("storage", "wireless", "battery"),
+        "on": ("storage", "wireless", "battery", "aura-windows"),
     },
     "j773g": {
         "platform": "MacMini2024",
         "description": "Mac mini (M4, 2024)",
         "fd": "MACMINI2024_EFI.fd",
-        "on": ("storage", "wireless"),
+        # No battery: this machine runs on mains.
+        "on": ("storage", "wireless", "aura-windows"),
     },
     "j614s": {
         "platform": "MacBookPro14M4Pro",
         "description": "MacBook Pro (14-inch, M4 Pro, 2024)",
         "fd": "MACBOOKPRO14M4PRO_EFI.fd",
-        "on": ("storage", "wireless", "battery"),
+        "on": ("storage", "wireless", "battery", "aura-windows"),
     },
     "j616s": {
         "platform": "MacBookPro16M4Pro",
         "description": "MacBook Pro (16-inch, M4 Pro, 2024)",
         "fd": "MACBOOKPRO16M4PRO_EFI.fd",
-        "on": ("storage", "wireless", "battery"),
+        "on": ("storage", "wireless", "battery", "aura-windows"),
     },
     "j614c": {
         "platform": "MacBookPro14M4Max",
         "description": "MacBook Pro (14-inch, M4 Max, 2024)",
         "fd": "MACBOOKPRO14M4MAX_EFI.fd",
-        "on": ("storage", "wireless", "battery"),
+        "on": ("storage", "wireless", "battery", "aura-windows"),
     },
     "j616c": {
         "platform": "MacBookPro16M4Max",
         "description": "MacBook Pro (16-inch, M4 Max, 2024)",
         "fd": "MACBOOKPRO16M4MAX_EFI.fd",
-        "on": ("storage", "wireless", "battery"),
+        "on": ("storage", "wireless", "battery", "aura-windows"),
     },
     "j514s": {
         "platform": "MacBookPro14M3Pro",
