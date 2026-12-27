@@ -15,7 +15,8 @@ DefinitionBlock ("ANE.aml", "SSDT", 2, "AURORA", "J714ANE0", 0x00000001)
   {
     Device (ANE0)
     {
-      Name (_HID, "AURA8145")
+      Name (_HID, "AURAANE0")
+      Name (_CID, "AURA8145")
       Name (_UID, Zero)
       Name (_CCA, One)
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 //
 // J804 (MacBook Pro 14-inch, M6, T8152) FaceTime HD Camera ISP SSDT
-// (\_SB.ISP0, ACPI\AURA8190 / NTAS0090). Gated in AcpiPlatformDxe by J8MEDCAP bit 1.
+// (\_SB.ISP0, ACPI\AURAISP0, _CID AURA8190 / NTAS0090). Gated in AcpiPlatformDxe by J8MEDCAP bit 1.
 //
 DefinitionBlock ("ISP.aml", "SSDT", 2, "AURORA", "J804ISP0", 1)
 {
@@ -9,8 +9,8 @@ DefinitionBlock ("ISP.aml", "SSDT", 2, "AURORA", "J804ISP0", 1)
     {
         Device (ISP0)
         {
-            Name (_HID, "AURA8190")
-            Name (_CID, "NTAS0090")
+            Name (_HID, "AURAISP0")
+            Name (_CID, Package () { "AURA8190", "NTAS0090" })
             Name (_UID, Zero)
             Name (_CCA, One)
             Name (_STA, 0x0F)

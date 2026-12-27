@@ -62,6 +62,7 @@
 #include "AuraLps0Publisher.h"
 #include "AuraRtcPublisher.h"
 #include "AuraMesaPublisher.h"
+#include "AuraMediaPublisher.h"
 
 #include <AuroraNv2Ctl.h>
 
@@ -2020,6 +2021,14 @@ AcpiPlatformEntryPoint (
   EFI_STATUS  MesaAcpiStatus = AuraInstallMesaTable (AcpiTable);
   if (EFI_ERROR (MesaAcpiStatus) && (MesaAcpiStatus != EFI_NOT_FOUND)) {
     DEBUG ((DEBUG_ERROR, "Aura MESA ACPI: SSDT installation failed: %r\n", MesaAcpiStatus));
+  }
+
+  // Publish resourceless AVD (\_SB.AVD0, _HID "AURAAVD0") and AVE (\_SB.AVE0,
+  // _HID "AURAAVE0") SSDTs when live ADT exposes /arm-io/avd* or /arm-io/ave*.
+  // Non-fatal by construction (empty _CRS, no IRQ).
+  EFI_STATUS  MediaAcpiStatus = AuraInstallMediaTables (AcpiTable);
+  if (EFI_ERROR (MediaAcpiStatus) && (MediaAcpiStatus != EFI_NOT_FOUND)) {
+    DEBUG ((DEBUG_ERROR, "Aura Media ACPI: SSDT installation failed: %r\n", MediaAcpiStatus));
   }
 
   //

@@ -27,6 +27,9 @@
   *_CLANGPDB_AARCH64_DLINK_FLAGS = /ALIGN:0x1000 /FILEALIGN:0x1000 # a hack to force 4k alignment - changing FDF rules was not working for whatever reason...
   *_GCC5_AARCH64_CC_FLAGS = -Wno-unused-const-variable -Wno-sometimes-uninitialized -D GCC
   *_*_*_CC_FLAGS = -D DISABLE_NEW_DEPRECATED_INTERFACES -D HAS_MEMCPY_INTRINSICS -march=armv8.2-a+crypto+rcpc -Wno-error=unaligned-access
+  # Permit Aurora canonical mnemonic 8-character ACPI _HID strings (e.g. AURAISP0,
+  # AURAANE0) whose 4-char suffixes are alphanumeric rather than strictly hex.
+  *_*_*_ASL_FLAGS = -vw 6035
   # TODO: add MSVC flags
 
 [BuildOptions.common.EDKII.SEC,BuildOptions.common.EDKII.MM_CORE_STANDALONE]

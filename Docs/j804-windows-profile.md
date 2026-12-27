@@ -45,8 +45,8 @@ Produces `J804MACBOOKPRO2026_EFI.fd` (30 MiB sealed FD with `OVERRIDE_PROOF.txt`
     `CPUF.asl` (`AURA8142` manual DVFS via `AppleCpuFreqPep`), unified
     `GPUF.asl` (`AURA815F` / `ACPI\AURA8151`, 22 QWordMemory windows for
     `AppleAgxWddm` G18G + DCP), plus `J8MEDCAP`-gated `AUDIO.asl`
-    (`NTAS0081` + resourceless `AURA8156`), `ISP.asl` (`AURA8190`/`NTAS0090`),
-    and `ANE.asl` (`AURA815A`).
+    (`NTAS0081` + resourceless `AURA8156`), `ISP.asl` (`AURAISP0`, `_CID`
+    `AURA8190`/`NTAS0090`), and `ANE.asl` (`AURAANE0`, `_CID` `AURA815A`).
 - **Dynamic publishers** (`AcpiPlatformDxe`):
   - `AcpiAnsPublisher.c` publishes `ANS0` (`ACPI\NTAS2004`, SART v4 +
     ASCWrap-v8 post-office mailbox + `/arm-io/pmgr-child` `_DSD`).
@@ -54,6 +54,9 @@ Produces `J804MACBOOKPRO2026_EFI.fd` (30 MiB sealed FD with `OVERRIDE_PROOF.txt`
     T8152 laptops via `/arm-io/mtp` even with redacted `/product/product-name`).
   - `AuraMesaPublisher.c` publishes `MESA` (`ACPI\NTAS00B0`) dynamically from
     the live ADT (no static `MESA.asl`).
+  - `AuraMediaPublisher.c` publishes resourceless `AVD0` (`ACPI\AURAAVD0`) and
+    `AVE0` (`ACPI\AURAAVE0`) SSDTs dynamically when `/arm-io/avd*` or
+    `/arm-io/ave*` is present in the live ADT.
   - `AuraUsbAcpiPublisher.c` publishes `J804TYPC` (`_HID "AURAUSBC"`,
     `_CID "AURA6038"`) and `J804USB4` (`_HID "AURA8159"`) unconditionally, and
     resolves T8152 `atc-phy` `axi2af` at `reg[3]` dynamically for sibling
