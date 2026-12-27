@@ -1741,6 +1741,62 @@ MtpTryAdoptPrebootHandoff (
   return Adopted;
 }
 
+static UINT64
+MtpResolveStagingVa (
+  IN UINT64  StagingPa,
+  IN UINT32  StagingSize
+  )
+{
+#ifdef AURORA_BIOS_HOST_TEST
+  (VOID)StagingSize;
+  return StagingPa;
+#else
+  EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Desc;
+  UINT64                           Window;
+  EFI_STATUS                       Status;
+
+  if ((StagingPa == 0ULL) || (StagingSize == 0u) || (gDS == NULL)) {
+    return 0ULL;
+  }
+  Status = gDS->GetMemorySpaceDescriptor (StagingPa, &Desc);
+  if (!EFI_ERROR (Status) && Desc.GcdMemoryType != EfiGcdMemoryTypeNonExistent) {
+    return StagingPa;
+  }
+  Window = PcdGet64 (PcdAppleMtpStagingDva);
+  if ((Window == 0ULL) || (Window > MAX_UINT64 - StagingSize)) {
+    return 0ULL;
+  }
+  Status = gDS->GetMemorySpaceDescriptor (Window, &Desc);
+  if (EFI_ERROR (Status)) {
+    return 0ULL;
+  }
+  if (Desc.GcdMemoryType == EfiGcdMemoryTypeNonExistent) {
+    Status = gDS->AddMemorySpace (
+                    EfiGcdMemoryTypeMemoryMappedIo,
+                    Window,
+                    StagingSize,
+                    EFI_MEMORY_UC | EFI_MEMORY_WC | EFI_MEMORY_WT | EFI_MEMORY_WB | EFI_MEMORY_XP
+                    );
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_ERROR, "[AURORA MTP] cannot add staging window 0x%Lx: %r\r\n", Window, Status));
+      return 0ULL;
+    }
+  } else if ((Desc.GcdMemoryType != EfiGcdMemoryTypeMemoryMappedIo) ||
+             (Desc.BaseAddress + Desc.Length < Window + StagingSize))
+  {
+    DEBUG ((DEBUG_ERROR, "[AURORA MTP] staging window 0x%Lx GCD type %d; refusing\r\n", Window, Desc.GcdMemoryType));
+    return 0ULL;
+  }
+  Status = gDS->SetMemorySpaceAttributes (Window, StagingSize, EFI_MEMORY_WB | EFI_MEMORY_XP);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "[AURORA MTP] cannot map staging window 0x%Lx: %r\r\n", Window, Status));
+    return 0ULL;
+  }
+  DEBUG ((DEBUG_ERROR, "[AURORA MTP] staging PA 0x%Lx outside guest RAM; using window 0x%Lx\r\n", StagingPa, Window));
+  return Window;
+#endif
+}
+
 BOOLEAN
 AuroraMtpHwInit (
   OUT AURORA_MTP_CONTEXT  *Ctx
@@ -1793,9 +1849,9 @@ AuroraMtpHwInit (
     return FALSE;
   }
 
-  Ctx->StagingVa   = PcdGet64 (PcdAppleMtpStagingBase);
-  Ctx->StagingDva  = PcdGet64 (PcdAppleMtpStagingDva);
   Ctx->StagingSize = PcdGet32 (PcdAppleMtpStagingSize);
+  Ctx->StagingDva  = PcdGet64 (PcdAppleMtpStagingDva);
+  Ctx->StagingVa   = MtpResolveStagingVa (PcdGet64 (PcdAppleMtpStagingBase), Ctx->StagingSize);
 
   // Suspend AppleMtpHidDxe (if active) before taking exclusive DockChannel ownership
   MtpConsoleControlSuspend ();
