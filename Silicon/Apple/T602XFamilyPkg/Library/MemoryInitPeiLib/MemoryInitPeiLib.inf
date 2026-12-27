@@ -35,6 +35,7 @@
   HobLib
   ArmMmuLib
   AppleDTLib
+  NtasiWirelessReservationLib
   PrintLib
 
 [Guids]
@@ -49,6 +50,7 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier
   gAppleSiliconPkgTokenSpaceGuid.PcdSystemMemoryUefiRegionSize
   gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer
+  gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer
 
   gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiACPIReclaimMemory
   gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiACPIMemoryNVS

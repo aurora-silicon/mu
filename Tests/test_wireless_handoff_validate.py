@@ -75,6 +75,16 @@ class TestWirelessHandoffValidate(unittest.TestCase):
             / "MemoryInitPeiLib"
             / "MemoryInitPeiLib.c"
         ).read_text(encoding="utf-8")
+        if "#include <Library/AppleMemoryInitPeiCommon.c.inc>" in pei:
+            pei += "\n" + (
+                REPO
+                / "Silicon"
+                / "Apple"
+                / "AppleSiliconPkg"
+                / "Include"
+                / "Library"
+                / "AppleMemoryInitPeiCommon.c.inc"
+            ).read_text(encoding="utf-8")
         dxe = (
             REPO
             / "Silicon"
