@@ -24,67 +24,86 @@
 
 #include "AcpiPlatformInternal.h"
 #define AURA_ACPI_PATCH_HELPERS_AML  1
-#include "AuraAcpiPatchHelpers.h"
+#include "AuraGpuDisplayPolicy.h"
 
-#if NTASI_GPU_ACPI_HID == 24
+#define NTASI_BUILD_LEGACY_DISPLAY_TABLE \
+  (NTASI_ENABLE_DISPLAY_ACPI_PUBLICATION && (NTASI_GPU_ACPI_HID != 24))
+#define NTASI_BUILD_LEGACY_WDDM_GPU_TABLE \
+  (NTASI_GPU_RESOURCE_PROFILE && NTASI_ENABLE_GPU_ACPI_PUBLICATION && (NTASI_GPU_ACPI_HID == 24))
+#define NTASI_NEED_LEGACY_DISPLAY_HELPERS \
+  (NTASI_BUILD_LEGACY_DISPLAY_TABLE || NTASI_BUILD_LEGACY_WDDM_GPU_TABLE)
+
+#if NTASI_GPU_RESOURCE_PROFILE && (NTASI_GPU_ACPI_HID == 24)
 STATIC CONST EFI_GUID  mNtasiGpuBackingPoolHobGuid =
   NTASI_GPU_BACKING_POOL_HOB_GUID;
 #endif
 
-#if NTASI_ENABLE_DISPLAY_ACPI_PUBLICATION || NTASI_GPU_RESOURCE_PROFILE
-STATIC
-BOOLEAN
-NtasiIsT600xChip (
-  IN UINT32  ChipId
-  )
-{
-  return (BOOLEAN)((ChipId == 0x6000U) || (ChipId == 0x6001U) || (ChipId == 0x6002U));
-}
-#endif
-
-#if NTASI_ENABLE_DISPLAY_ACPI_PUBLICATION && NTASI_ENABLE_DISPLAY_INTERRUPTS
+#if NTASI_NEED_LEGACY_DISPLAY_HELPERS && NTASI_ENABLE_DISPLAY_INTERRUPTS
 STATIC
 UINT32
 NtasiT600xDcpRecvIrq (
   VOID
   )
 {
-  dt_node_t    *DcpNode;
-  CONST UINT8  *Raw;
-  UINTN        Length;
-  UINTN        Index;
-  UINT32       Irq;
+  UINT32  Irq;
 
-  DcpNode = dt_get ("/arm-io/dcp");
-  if (DcpNode == NULL) {
-    DcpNode = dt_get ("/arm-io/dcp0");
-  }
-
-  if (DcpNode != NULL) {
-    Length = 0;
-    Raw    = (CONST UINT8 *)dt_node_prop (DcpNode, "interrupts", &Length);
-    if ((Raw != NULL) && ((Length % sizeof (UINT32)) == 0U)) {
-      if (Length >= 4U * sizeof (UINT32)) {
-        Index = 2U; /* recv-not-empty */
-      } else if (Length == sizeof (UINT32)) {
-        Index = 0U;
-      } else {
-        return 845U;
-      }
-
-      Irq = 0;
-      CopyMem (&Irq, Raw + Index * sizeof (UINT32), sizeof (Irq));
-      if ((Irq != 0U) && (Irq < 1020U)) {
-        return Irq;
-      }
-    }
+  if (AuraDtReadValidAscRecvIrq (AuraDtGetDcpNode (), &Irq)) {
+    return Irq;
   }
 
   return 845U;
 }
+
+STATIC
+EFI_STATUS
+NtasiAddLegacyDisplayInterrupts (
+  IN AML_OBJECT_NODE_HANDLE  CrsNode,
+  IN UINT32                  ChipId
+  )
+{
+  UINT32      InterruptsDefault[] = { 911, 932, 933, 934, 935 };
+  UINT32      InterruptsT600x[1];
+  UINT32      *Interrupts;
+  UINTN       IrqCount;
+  UINTN       IrqIndex;
+  EFI_STATUS  Status;
+
+  if (AuraGpuIsT600xChip (ChipId)) {
+    InterruptsT600x[0] = NtasiT600xDcpRecvIrq ();
+    Interrupts         = InterruptsT600x;
+    IrqCount           = ARRAY_SIZE (InterruptsT600x);
+  } else {
+    Interrupts = InterruptsDefault;
+    IrqCount   = ARRAY_SIZE (InterruptsDefault);
+  }
+
+  //
+  // One single-vector Extended Interrupt descriptor per vector.
+  // AmlCodeGenRdInterrupt (DynamicTablesPkg AmlLib, unfixed in Microsoft's
+  // mu_silicon_arm_tiano and mu_basecore) builds a one-vector descriptor on
+  // the stack, so any IrqCount above 1 overruns it.
+  //
+  for (IrqIndex = 0; IrqIndex < IrqCount; IrqIndex++) {
+    Status = AmlCodeGenRdInterrupt (
+               TRUE,
+               FALSE,
+               FALSE,
+               FALSE,
+               &Interrupts[IrqIndex],
+               1,
+               CrsNode,
+               NULL
+               );
+    if (EFI_ERROR (Status)) {
+      return Status;
+    }
+  }
+
+  return EFI_SUCCESS;
+}
 #endif
 
-#if NTASI_ENABLE_DISPLAY_ACPI_PUBLICATION
+#if NTASI_NEED_LEGACY_DISPLAY_HELPERS
 
 typedef struct {
   UINT64  Base;
@@ -124,12 +143,89 @@ NtasiDisplayWindowsForChip (
   OUT UINTN   *Count
   )
 {
-  if (NtasiIsT600xChip (ChipId)) {
+  if (AuraGpuIsT600xChip (ChipId)) {
     *Count = ARRAY_SIZE (mNtasiDisplayWindowsT6000);
     return mNtasiDisplayWindowsT6000;
   }
   *Count = ARRAY_SIZE (mNtasiDisplayWindows);
   return mNtasiDisplayWindows;
+}
+
+//
+// Authoritative legacy DCP display window selector shared by NTAS0070
+// (NtasiInstallDisplayTable) and unified WDDM NTAS0024 (NtasiPublishGpu).
+// Use the publisher's chip identity. Require legacy mode, a matching
+// display family, /arm-io/disp0 + DCP nodes, and /arm-io/disp0 reg[0] base
+// parity so unsupported or unified-mode Macs fail closed without claiming
+// phantom MMIO windows.
+//
+STATIC
+EFI_STATUS
+NtasiSelectLegacyDisplayWindows (
+  IN  CONST CHAR8                 *LogPrefix,
+  IN  CONST CHAR8                 *HidString,
+  IN  UINT32                      ChipId,
+  OUT CONST NTASI_DISPLAY_WINDOW  **WindowsOut,
+  OUT UINTN                       *CountOut
+  )
+{
+  dt_node_t                   *Disp0Node;
+  dt_node_t                   *DcpNode;
+  UINT64                      Disp0Base;
+  CONST NTASI_DISPLAY_WINDOW  *DisplayWindows;
+  UINTN                       DisplayCount;
+
+  if ((WindowsOut == NULL) || (CountOut == NULL)) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  *WindowsOut = NULL;
+  *CountOut   = 0;
+
+  if (!AuraGpuDisplayLegacyModeAllowed ()) {
+    DEBUG ((DEBUG_INFO, "%a: unified display marker active; legacy %a withheld\n", LogPrefix, HidString));
+    return EFI_NOT_FOUND;
+  }
+
+  if (!AuraGpuIsLegacyDisplayChip (ChipId, NTASI_GPU_ACPI_HID == 24)) {
+    DEBUG ((
+      DEBUG_INFO,
+      "%a: unsupported display chip 0x%x, legacy %a withheld\n",
+      LogPrefix,
+      ChipId,
+      HidString
+      ));
+    return EFI_NOT_FOUND;
+  }
+
+  Disp0Node = dt_get ("/arm-io/disp0");
+  DcpNode   = AuraDtGetDcpNode ();
+  if ((Disp0Node == NULL) || (DcpNode == NULL)) {
+    DEBUG ((DEBUG_INFO, "%a: /arm-io/disp0 or DCP node absent; legacy %a withheld\n", LogPrefix, HidString));
+    return EFI_NOT_FOUND;
+  }
+
+  DisplayWindows = NtasiDisplayWindowsForChip (ChipId, &DisplayCount);
+
+  Disp0Base = 0;
+  if ((dt_node_reg (Disp0Node, 0, &Disp0Base, NULL) != 0) ||
+      (Disp0Base != DisplayWindows[0].Base))
+  {
+    DEBUG ((
+      DEBUG_INFO,
+      "%a: /arm-io/disp0 reg[0] base 0x%lx != 0x%lx; legacy %a withheld\n",
+      LogPrefix,
+      Disp0Base,
+      DisplayWindows[0].Base,
+      HidString
+      ));
+    return EFI_NOT_FOUND;
+  }
+
+
+  *WindowsOut = DisplayWindows;
+  *CountOut   = DisplayCount;
+  return EFI_SUCCESS;
 }
 
 STATIC
@@ -210,7 +306,7 @@ NtasiResolveBootFramebuffer (
   return EFI_SUCCESS;
 }
 
-#if NTASI_GPU_ACPI_HID != 24
+#if NTASI_BUILD_LEGACY_DISPLAY_TABLE
 EFI_STATUS
 NtasiInstallDisplayTable (
   IN EFI_ACPI_TABLE_PROTOCOL  *AcpiTable
@@ -229,9 +325,6 @@ NtasiInstallDisplayTable (
   UINT64                       FramebufferBase;
   UINT64                       FramebufferLength;
   UINT32                       ChipId;
-  dt_node_t                    *Disp0Node;
-  dt_node_t                    *DcpNode;
-  UINT64                       Disp0Base;
   UINTN                        TableHandle;
   UINTN                        Index;
   UINTN                        DisplayCount;
@@ -241,55 +334,19 @@ NtasiInstallDisplayTable (
     return EFI_INVALID_PARAMETER;
   }
 
-  //
-  // mNtasiDisplayWindows[] covers T6020/T6021 (0x388000000) and
-  // mNtasiDisplayWindowsT6000[] covers T6000/T6001/T6002 (0x38A000000).
-  // Gate strictly on live ADT identity and disp0 reg[0] base so unsupported
-  // Macs never suffer cross-Mac MMIO collisions and unified display boots
-  // (aura,windows-unified-display-v1 == 1) never double-publish display
-  // ownership.
-  //
-  if (AuraDtReadUnifiedMarker ()) {
-    DEBUG ((DEBUG_INFO, "AppleDisplay ACPI: unified display marker active; legacy NTAS0070 withheld\n"));
+  if (!AuraDtReadChosenChipId (&ChipId)) {
     return EFI_NOT_FOUND;
   }
 
-  ChipId = 0;
-  if (!AuraDtReadU32 ("/chosen", "chip-id", &ChipId) ||
-      (!NtasiIsT600xChip (ChipId) && (ChipId != 0x6020U) && (ChipId != 0x6021U)))
-  {
-    DEBUG ((
-      DEBUG_INFO,
-      "AppleDisplay ACPI: chip-id 0x%x is not T600x/T6020/T6021; legacy NTAS0070 withheld\n",
-      ChipId
-      ));
-    return EFI_NOT_FOUND;
-  }
-
-  Disp0Node = dt_get ("/arm-io/disp0");
-  DcpNode   = dt_get ("/arm-io/dcp0");
-  if (DcpNode == NULL) {
-    DcpNode = dt_get ("/arm-io/dcp");
-  }
-
-  if ((Disp0Node == NULL) || (DcpNode == NULL)) {
-    DEBUG ((DEBUG_INFO, "AppleDisplay ACPI: /arm-io/disp0 or DCP node absent; legacy NTAS0070 withheld\n"));
-    return EFI_NOT_FOUND;
-  }
-
-  DisplayWindows = NtasiDisplayWindowsForChip (ChipId, &DisplayCount);
-
-  Disp0Base = 0;
-  if ((dt_node_reg (Disp0Node, 0, &Disp0Base, NULL) != 0) ||
-      (Disp0Base != DisplayWindows[0].Base))
-  {
-    DEBUG ((
-      DEBUG_INFO,
-      "AppleDisplay ACPI: /arm-io/disp0 reg[0] base 0x%lx != 0x%lx; legacy NTAS0070 withheld\n",
-      Disp0Base,
-      DisplayWindows[0].Base
-      ));
-    return EFI_NOT_FOUND;
+  Status = NtasiSelectLegacyDisplayWindows (
+             "AppleDisplay ACPI",
+             "NTAS0070",
+             ChipId,
+             &DisplayWindows,
+             &DisplayCount
+             );
+  if (EFI_ERROR (Status)) {
+    return Status;
   }
 
   Status = NtasiResolveBootFramebuffer (
@@ -357,38 +414,9 @@ NtasiInstallDisplayTable (
   }
 
 #if NTASI_ENABLE_DISPLAY_INTERRUPTS
-  {
-    UINT32  InterruptsDefault[] = { 911, 932, 933, 934, 935 };
-    UINT32  InterruptsT600x[1];
-    UINT32  *Interrupts;
-    UINTN   IrqCount;
-    UINTN   IrqIndex;
-
-    if (NtasiIsT600xChip (ChipId)) {
-      InterruptsT600x[0] = NtasiT600xDcpRecvIrq ();
-      Interrupts         = InterruptsT600x;
-      IrqCount           = ARRAY_SIZE (InterruptsT600x);
-    } else {
-      Interrupts = InterruptsDefault;
-      IrqCount   = ARRAY_SIZE (InterruptsDefault);
-    }
-
-    //
-    // One single-vector Extended Interrupt descriptor per vector.
-    // AmlCodeGenRdInterrupt (DynamicTablesPkg AmlLib, unfixed in Microsoft's
-    // mu_silicon_arm_tiano and mu_basecore) builds a one-vector descriptor on
-    // the stack, so any IrqCount above 1 overruns it.
-    //
-    for (IrqIndex = 0; IrqIndex < IrqCount; IrqIndex++) {
-      Status = AmlCodeGenRdInterrupt (
-                 TRUE, FALSE, FALSE, FALSE,
-                 &Interrupts[IrqIndex], 1,
-                 CrsNode, NULL
-                 );
-      if (EFI_ERROR (Status)) {
-        goto Exit;
-      }
-    }
+  Status = NtasiAddLegacyDisplayInterrupts (CrsNode, ChipId);
+  if (EFI_ERROR (Status)) {
+    goto Exit;
   }
 #endif
 
@@ -464,7 +492,7 @@ Exit:
 }
 #endif
 
-#endif // NTASI_ENABLE_DISPLAY_ACPI_PUBLICATION
+#endif // NTASI_NEED_LEGACY_DISPLAY_HELPERS
 
 
 #if NTASI_GPU_RESOURCE_PROFILE
@@ -647,7 +675,11 @@ NtasiCurrentStackPointer (
   UINT64  Sp;
 
   Sp = 0;
+#if defined (__aarch64__) || defined (_M_ARM64)
   __asm__ __volatile__ ("mov %0, sp" : "=r" (Sp));
+#else
+  Sp = (UINT64)(UINTN)&Sp;
+#endif
   return Sp;
 }
 
@@ -854,37 +886,7 @@ NtasiGpuCarveoutIsSafe (
   return TRUE;
 }
 
-//
-// Read a raw 64-bit Apple ADT scalar property (the "-base"/"-size" style
-// properties are stored as a bare native UINT64, not an OpenFirmware
-// #address-cells/#size-cells encoded "reg" pair -- see m1n1's
-// ADT_GETPROP(adt, node, "gfx-handoff-base", &u64_var) in src/adt.h,
-// which copies sizeof(UINT64) bytes verbatim).
-//
-STATIC
-BOOLEAN
-NtasiGpuDtNodeU64 (
-  IN  dt_node_t    *Node,
-  IN  CONST CHAR8  *PropName,
-  OUT UINT64       *Value
-  )
-{
-  VOID    *Raw;
-  UINTN   Length;
-
-  if (Node == NULL) {
-    return FALSE;
-  }
-
-  Raw = dt_node_prop (Node, PropName, &Length);
-  if ((Raw == NULL) || (Length < sizeof (UINT64))) {
-    return FALSE;
-  }
-
-  *Value = *(UINT64 *)Raw;
-  return TRUE;
-}
-
+#if NTASI_ENABLE_GPU_ACPI_PUBLICATION
 //
 // The AGX max frequency is the last/highest perf-states entry on this Mac.
 // J316s (/arm-io/sgx perf-states) reports 1296000000 Hz; 1296000 kHz is the
@@ -903,7 +905,7 @@ NtasiGpuMaxFrequencyKhz (
   UINT64     MaxHz;
   UINTN      Index;
 
-  if ((ChipId != 0x6000U) && (ChipId != 0x6001U) && (ChipId != 0x6002U)) {
+  if (!AuraGpuIsT600xChip (ChipId)) {
     return 1398000ULL;
   }
 
@@ -931,9 +933,9 @@ NtasiGpuMailboxAic (
   IN  UINT32  ChipId
   )
 {
-  return ((ChipId == 0x6000U) || (ChipId == 0x6001U) || (ChipId == 0x6002U))
-           ? 1062ULL : NTASI_GPU_PHYSICAL_AIC;
+  return AuraGpuIsT600xChip (ChipId) ? 1062ULL : NTASI_GPU_PHYSICAL_AIC;
 }
+#endif
 
 //
 // uat_ttbs / uat_pagetables / uat_handoff: fixed silicon carveouts read
@@ -965,22 +967,22 @@ NtasiReserveGpuAdtCarveout (
   OUT NTASI_GPU_REGION     *Region OPTIONAL
   )
 {
-  CHAR8       PropName[40];
-  UINT64      Base;
-  UINT64      Size;
-  EFI_STATUS  Status;
+  CONST CHAR8  *MissingSuffix;
+  UINT64       Base;
+  UINT64       Size;
+  EFI_STATUS   Status;
 
   DEBUG ((DEBUG_INFO, "AppleAgxGpu: stage \"resolve-%a\"\n", Label));
 
-  AsciiSPrint (PropName, sizeof (PropName), "%a-base", AdtPropertyPrefix);
-  if (!NtasiGpuDtNodeU64 (SgxNode, PropName, &Base)) {
-    DEBUG ((DEBUG_ERROR, "AppleAgxGpu: %a: missing ADT property \"%a\" on /arm-io/sgx; GPU degraded\n", Label, PropName));
-    return FALSE;
-  }
-
-  AsciiSPrint (PropName, sizeof (PropName), "%a-size", AdtPropertyPrefix);
-  if (!NtasiGpuDtNodeU64 (SgxNode, PropName, &Size)) {
-    DEBUG ((DEBUG_ERROR, "AppleAgxGpu: %a: missing ADT property \"%a\" on /arm-io/sgx; GPU degraded\n", Label, PropName));
+  MissingSuffix = NULL;
+  if (!AuraGpuReadSgxNodeRegion (SgxNode, AdtPropertyPrefix, &Base, &Size, &MissingSuffix)) {
+    DEBUG ((
+      DEBUG_ERROR,
+      "AppleAgxGpu: %a: missing ADT property \"%a%a\" on /arm-io/sgx; GPU degraded\n",
+      Label,
+      AdtPropertyPrefix,
+      (MissingSuffix != NULL) ? MissingSuffix : ""
+      ));
     return FALSE;
   }
 
@@ -1677,8 +1679,15 @@ NtasiGpuAllocatePlaceholderHandoff (
 STATIC
 EFI_STATUS
 NtasiInstallGpuTable (
-  IN EFI_ACPI_TABLE_PROTOCOL  *AcpiTable,
-  IN NTASI_GPU_HANDOFF        *Handoff
+  IN EFI_ACPI_TABLE_PROTOCOL      *AcpiTable,
+  IN NTASI_GPU_HANDOFF            *Handoff
+#if NTASI_GPU_ACPI_HID == 24
+  ,
+  IN CONST NTASI_DISPLAY_WINDOW   *DisplayWindows,
+  IN UINTN                        DisplayCount,
+  IN UINT64                       FramebufferBase,
+  IN UINT64                       FramebufferLength
+#endif
   )
 {
   EFI_STATUS                   Status;
@@ -1693,18 +1702,9 @@ NtasiInstallGpuTable (
   UINTN                        TableHandle;
   UINTN                        Index;
   UINT32                       Irq;
-#if NTASI_GPU_ACPI_HID == 24
-  UINTN                        DisplayCount;
-  CONST NTASI_DISPLAY_WINDOW   *DisplayWindows;
-  UINT64                       FramebufferBase;
-  UINT64                       FramebufferLength;
-#endif
 
   RootNode = NULL;
   Table    = NULL;
-#if NTASI_GPU_ACPI_HID == 24
-  DisplayWindows = NtasiDisplayWindowsForChip (Handoff->ChipId, &DisplayCount);
-#endif
 
   //
   // Resources 0 and 1 are the checked constants; 2-7 are already in Handoff.
@@ -1737,15 +1737,9 @@ NtasiInstallGpuTable (
   /* The full WDDM adapter is the sole owner of AGX and the internal panel.
    * Append the exact DCP windows and live boot framebuffer to its _CRS; do
    * not publish a second NTAS0070 hardware consumer. */
-  if (!Handoff->BackingPoolPresent) {
-    DEBUG ((DEBUG_ERROR, "AppleAgxWddm: authenticated AGBP HOB absent; NTAS0024 withheld\n"));
+  if (!Handoff->BackingPoolPresent || (DisplayWindows == NULL) || (DisplayCount == 0)) {
+    DEBUG ((DEBUG_ERROR, "AppleAgxWddm: authenticated AGBP HOB or legacy DCP windows absent; NTAS0024 withheld\n"));
     return EFI_NOT_FOUND;
-  }
-  Status = NtasiResolveBootFramebuffer (
-             NULL, &FramebufferBase, &FramebufferLength);
-  if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "AppleAgxWddm: live framebuffer invalid; unified NTAS0024 withheld: %r\n", Status));
-    return Status;
   }
   for (Index = 0; Index < DisplayCount; Index++) {
     UINTN  GpuIndex;
@@ -1964,50 +1958,19 @@ NtasiInstallGpuTable (
     // The unified node also owns DCP, so it must carry DCP's vectors: 911 is
     // the DART fault shared by dcp_dart/disp0_dart, and 932/933/934/935 are
     // the ASC mailbox quad (send-empty, send-not-empty, recv-empty,
-    // recv-not-empty). The D589 swap-complete callback -- this platform's ONLY
-    // present-completion signal, and therefore the only route out of the
-    // per-present CPU copy -- arrives on 935.
+    // recv-not-empty) on T602x, or the single recv-not-empty IRQ on T600x.
     //
     // Appended AFTER the AGX doorbell on purpose: the miniport takes the first
     // interrupt descriptor as its own and hands the remainder to the display
-    // resource validator, which accepts this exact five-vector set all-or-none.
+    // resource validator, which accepts this exact vector set all-or-none.
     //
-    // Off by default for the reason DISP.asl documents: publishing a resource
-    // is a promise PnP must keep, so a line that cannot be routed costs the
-    // whole device rather than just the completion path.
-    //
-    UINT32  DisplayInterruptsDefault[] = { 911, 932, 933, 934, 935 };
-    UINT32  DisplayInterruptsT600x[1];
-    UINT32  *DisplayInterrupts;
-    UINTN   DisplayIrqCount;
     UINT32  GpuChipId;
-    UINTN   IrqIndex;
 
     GpuChipId = (Handoff->ChipId != 0) ? Handoff->ChipId : NtasiGpuChipId ();
-    if (NtasiIsT600xChip (GpuChipId)) {
-      DisplayInterruptsT600x[0] = NtasiT600xDcpRecvIrq ();
-      DisplayInterrupts         = DisplayInterruptsT600x;
-      DisplayIrqCount           = ARRAY_SIZE (DisplayInterruptsT600x);
-    } else {
-      DisplayInterrupts = DisplayInterruptsDefault;
-      DisplayIrqCount   = ARRAY_SIZE (DisplayInterruptsDefault);
-    }
-
-    for (IrqIndex = 0; IrqIndex < DisplayIrqCount; IrqIndex++) {
-      Status = AmlCodeGenRdInterrupt (
-                 TRUE,                              // ResourceConsumer
-                 FALSE,                             // EdgeTriggered -> Level
-                 FALSE,                             // ActiveLow -> ActiveHigh
-                 FALSE,                             // Shared -> Exclusive
-                 &DisplayInterrupts[IrqIndex],
-                 1,
-                 CrsNode,
-                 NULL
-                 );
-      if (EFI_ERROR (Status)) {
-        DEBUG ((DEBUG_ERROR, "AppleAgxWddm: DCP interrupt descriptors refused: %r; NTAS0024 withheld\n", Status));
-        goto Exit;
-      }
+    Status    = NtasiAddLegacyDisplayInterrupts (CrsNode, GpuChipId);
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_ERROR, "AppleAgxWddm: DCP interrupt descriptors refused: %r; NTAS0024 withheld\n", Status));
+      goto Exit;
     }
   }
 #endif
@@ -2065,11 +2028,10 @@ NtasiInstallGpuTable (
       { "ntasp,gpu-pmgr-gpx-always-on",   1       },
     };
 
-    GpuChipId = (Handoff->ChipId != 0) ? Handoff->ChipId : NtasiGpuChipId ();
-    GpuGeneration = ((GpuChipId == 0x6000U) || (GpuChipId == 0x6001U) ||
-                     (GpuChipId == 0x6002U)) ? 13 : 14;
+    GpuChipId          = (Handoff->ChipId != 0) ? Handoff->ChipId : NtasiGpuChipId ();
+    GpuGeneration      = AuraGpuIsT600xChip ((UINT32)GpuChipId) ? 13 : 14;
     GpuMaxFrequencyKhz = NtasiGpuMaxFrequencyKhz ((UINT32)GpuChipId);
-    GpuMailboxAic = NtasiGpuMailboxAic ((UINT32)GpuChipId);
+    GpuMailboxAic      = NtasiGpuMailboxAic ((UINT32)GpuChipId);
 
     Properties[0].Value = GpuChipId;
     Properties[1].Value = GpuGeneration;
@@ -2166,16 +2128,22 @@ Exit:
   Resolve, reserve, back and publish the GPU. Non-fatal throughout.
 **/
 STATIC
-VOID
+EFI_STATUS
 NtasiPublishGpu (
   IN EFI_ACPI_TABLE_PROTOCOL  *AcpiTable,
   IN NTASI_GPU_HANDOFF        *Handoff
   )
 {
   EFI_STATUS  Status;
+#if NTASI_GPU_ACPI_HID == 24
+  CONST NTASI_DISPLAY_WINDOW  *DisplayWindows;
+  UINTN                       DisplayCount;
+  UINT64                      FramebufferBase;
+  UINT64                      FramebufferLength;
+#endif
 
   if (!NtasiGpuMmioWindowsAgreeWithAdt ()) {
-    return;
+    return EFI_NOT_FOUND;
   }
 
   //
@@ -2190,37 +2158,105 @@ NtasiPublishGpu (
     DEBUG ((
       DEBUG_ERROR,
       "AppleAgxGpu: one or more UAT carveouts did not resolve from the live ADT or failed a "
-      "safety check; NTAS0023 withheld. GPU unavailable; boot unaffected.\n"
+      "safety check; %a withheld. GPU unavailable; boot unaffected.\n",
+      NTASI_GPU_ACPI_HID_STRING
       ));
-    return;
+    return EFI_NOT_FOUND;
   }
+
+#if NTASI_GPU_ACPI_HID == 24
+  //
+  // Validate WDDM prerequisites (AGBP HOB, live-ADT legacy DCP windows, and
+  // boot framebuffer) BEFORE allocating placeholder reserved pages so a
+  // withheld NTAS0024 never strands 192 KiB of EfiReservedMemoryType.
+  //
+  if (!Handoff->BackingPoolPresent) {
+    DEBUG ((DEBUG_ERROR, "AppleAgxWddm: authenticated AGBP HOB absent; NTAS0024 withheld\n"));
+    return EFI_NOT_FOUND;
+  }
+
+  Status = NtasiSelectLegacyDisplayWindows (
+             "AppleAgxWddm",
+             NTASI_GPU_ACPI_HID_STRING,
+             Handoff->ChipId,
+             &DisplayWindows,
+             &DisplayCount
+             );
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Status = NtasiResolveBootFramebuffer (
+             NULL,
+             &FramebufferBase,
+             &FramebufferLength
+             );
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "AppleAgxWddm: live framebuffer invalid; unified NTAS0024 withheld: %r\n", Status));
+    return Status;
+  }
+
+#endif
 
   if (!Handoff->PrebootHandoffPresent) {
     if (!NtasiGpuAllocatePlaceholderHandoff (Handoff, NtasiCurrentStackPointer ())) {
-      return;
+      return EFI_NOT_FOUND;
     }
   }
 
+#if NTASI_GPU_ACPI_HID == 24
+  Status = NtasiInstallGpuTable (
+             AcpiTable,
+             Handoff,
+             DisplayWindows,
+             DisplayCount,
+             FramebufferBase,
+             FramebufferLength
+             );
+#else
   Status = NtasiInstallGpuTable (AcpiTable, Handoff);
+#endif
   if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "AppleAgxGpu: NTAS0023 SSDT installation failed: %r\n", Status));
+    DEBUG ((DEBUG_ERROR, "AppleAgxGpu: %a SSDT installation failed: %r\n", NTASI_GPU_ACPI_HID_STRING, Status));
   }
+
+  return Status;
 }
 
 #endif // NTASI_ENABLE_GPU_ACPI_PUBLICATION
 
-VOID
+EFI_STATUS
 NtasiPublishGpuIfEnabled (
   IN EFI_ACPI_TABLE_PROTOCOL  *AcpiTable
   )
 {
   NTASI_GPU_HANDOFF  GpuHandoff;
 
+  if (AcpiTable == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  //
+  // Authoritative unified-vs-legacy selection: when Aura requested unified
+  // display mode (/chosen/aura,windows-unified-display-v1 == 1), withhold
+  // legacy NTAS0023/NTAS0024 cleanly (without touching GCD or allocating
+  // placeholders) so the unified AURAAGX0 publisher is the sole owner.
+  //
+  if (!AuraGpuDisplayLegacyModeAllowed ()) {
+    DEBUG ((
+      DEBUG_INFO,
+      "AppleAgxGpu: unified display marker active; legacy %a withheld\n",
+      NTASI_GPU_ACPI_HID_STRING
+      ));
+    return EFI_NOT_FOUND;
+  }
+
   NtasiResolveAndReserveGpuCarveouts (&GpuHandoff);
 #if NTASI_ENABLE_GPU_ACPI_PUBLICATION
-  NtasiPublishGpu (AcpiTable, &GpuHandoff);
+  return NtasiPublishGpu (AcpiTable, &GpuHandoff);
 #else
   (VOID)AcpiTable;
+  return EFI_NOT_FOUND;
 #endif
 }
 #endif // NTASI_GPU_RESOURCE_PROFILE

@@ -16,6 +16,7 @@
 #include <Library/DebugLib.h>
 #include <Library/PcdLib.h>
 
+#include "AuraGpuDisplayPolicy.h"
 #include "AuraJ813UnifiedDisplay.h"
 
 STATIC BOOLEAN  mSelectionLatched;
@@ -27,30 +28,23 @@ ReadSelection (
   VOID
   )
 {
-  dt_node_t   *Chosen;
-  CONST VOID  *Property;
-  UINTN      Length;
-  UINT32      Value;
+  AURA_UNIFIED_MARKER_STATE  State;
+  UINTN                      Length;
+  UINT32                     Value;
 
-  /* dt_prop, not dt_get_prop: an absent marker is the normal default and
-   * must not print a "Missing DeviceTree prop" warning on every boot. */
-  Chosen   = dt_get ("/chosen");
-  Length   = 0;
-  Property = (Chosen != NULL) ?
-             dt_prop (Chosen, AURA_J813_UNIFIED_DISPLAY_MARKER, &Length) : NULL;
-  if (Property == NULL) {
+  State = AuraGpuReadUnifiedMarkerState (&Length, &Value);
+  if (State == AuraUnifiedMarkerAbsent) {
     DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura display: no unified marker; legacy AURA8170/AURA8180 selection\n"));
     return FALSE;
   }
 
-  if (Length != sizeof (Value)) {
-    DEBUG ((DEBUG_WARN, "Aura display: unified marker is %u bytes, not 4; legacy selection\n", (UINT32)Length));
-    return FALSE;
-  }
+  if (State == AuraUnifiedMarkerMalformed) {
+    if (Length != sizeof (Value)) {
+      DEBUG ((DEBUG_WARN, "Aura display: unified marker is %u bytes, not 4; legacy selection\n", (UINT32)Length));
+    } else {
+      DEBUG ((DEBUG_WARN, "Aura display: unified marker value %u, not 1; legacy selection\n", Value));
+    }
 
-  CopyMem (&Value, Property, sizeof (Value));
-  if (Value != 1) {
-    DEBUG ((DEBUG_WARN, "Aura display: unified marker value %u, not 1; legacy selection\n", Value));
     return FALSE;
   }
 

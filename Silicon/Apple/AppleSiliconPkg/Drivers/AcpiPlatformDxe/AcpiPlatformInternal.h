@@ -29,7 +29,7 @@ NtasiInstallDisplayTable (
 #endif
 
 #if NTASI_GPU_RESOURCE_PROFILE
-VOID
+EFI_STATUS
 NtasiPublishGpuIfEnabled (
   IN EFI_ACPI_TABLE_PROTOCOL  *AcpiTable
   );
