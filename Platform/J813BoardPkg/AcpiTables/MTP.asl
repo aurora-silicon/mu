@@ -55,7 +55,14 @@
   SPDX-License-Identifier: MIT
 **/
 
-DefinitionBlock ("MTP.aml", "SSDT", 0x02, "Apple", "J813MTP", 0x00000001)
+#ifndef J81X_MTP_OEM_TABLE_ID
+#define J81X_MTP_OEM_TABLE_ID  "J813MTP"
+#endif
+#ifndef J81X_MTP_FIRMWARE_NAME
+#define J81X_MTP_FIRMWARE_NAME  "apple/tpmtfw-j813.bin"
+#endif
+
+DefinitionBlock ("MTP.aml", "SSDT", 0x02, "Apple", J81X_MTP_OEM_TABLE_ID, 0x00000001)
 {
     Scope (\_SB)
     {
@@ -187,6 +194,10 @@ DefinitionBlock ("MTP.aml", "SSDT", 0x02, "Apple", "J813MTP", 0x00000001)
                 // AppleMtpEvtPrepareHardware agrees: it requires 3 or 4 memory
                 // resources and exactly one interrupt, and never checks how
                 // many GPIO connections it found.
+#ifdef J81X_MTP_INCLUDE_AFE_RESET_GPIO
+                GpioIo (Exclusive, PullNone, 0, 0, IoRestrictionOutputOnly,
+                    "\\_SB.SMCG", 0, ResourceConsumer, ,) { 28 }
+#endif
             })
 
             //
@@ -211,7 +222,7 @@ DefinitionBlock ("MTP.aml", "SSDT", 0x02, "Apple", "J813MTP", 0x00000001)
                     Package () { "ntasp,mtp-dart-fault-gsiv", 1275 },
                     Package () { "ntasp,mtp-afe-reset-gpio", 28 },
                     Package () { "ntasp,mtp-stm-reset-gpio", 29 },
-                    Package () { "ntasp,mtp-firmware-name", "apple/tpmtfw-j813.bin" },
+                    Package () { "ntasp,mtp-firmware-name", J81X_MTP_FIRMWARE_NAME },
                     Package () { "ntasp,mtp-fw-staging-dva", 0x0000000001800000 },
                     Package () { "ntasp,mtp-fw-staging-phys", 0x0000010020000000 },
                     Package () { "ntasp,mtp-fw-staging-size", 0x100000 },

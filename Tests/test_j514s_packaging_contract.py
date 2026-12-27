@@ -88,7 +88,12 @@ class J514sPackagingContract(unittest.TestCase):
                 continue
             with self.subTest(board=dsc_inc.parent.name):
                 dsdt = dsc_inc.parent / "AcpiTables/DSDT.asl"
-                self.assertRegex(dsdt.read_text(), r"Name \(PCEN, Zero\)")
+                text = dsdt.read_text()
+                for inc in re.findall(r'(?m)^\s*#include\s+"([^"]+)"', text):
+                    target = (dsdt.parent / inc).resolve()
+                    if target.is_file():
+                        text += "\n" + target.read_text()
+                self.assertRegex(text, r"Name \(PCEN, Zero\)")
 
     def test_typec_quirks_are_board_pcds(self) -> None:
         driver = TYPEC_DRIVER.read_text()

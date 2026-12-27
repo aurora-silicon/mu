@@ -13,7 +13,14 @@
 
 #include <IndustryStandard/Acpi65.h>
 
-DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", "J616c", 0x6041)
+#ifndef J616X_DSDT_OEM_TABLE_ID
+#define J616X_DSDT_OEM_TABLE_ID  "J616c"
+#endif
+#ifndef J616X_DSDT_OEM_REVISION
+#define J616X_DSDT_OEM_REVISION  0x6041
+#endif
+
+DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", J616X_DSDT_OEM_TABLE_ID, J616X_DSDT_OEM_REVISION)
 {
     Scope (\_SB)
     {

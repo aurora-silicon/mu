@@ -330,25 +330,33 @@ def find_iasl() -> str | None:
 def prepare_asl_for_iasl(src: Path, workdir: Path) -> Path:
     """Make an EDK2 ASL file standalone-compilable by iasl without MU_BASECORE."""
     text = src.read_text(encoding="utf-8")
-    # Remove EDK2-only header include (unused in ASL body) and substitute
-    # FixedPcdGet64/32 placeholders if present so standalone iasl works in CI.
-    text = re.sub(r"^\s*#include\s+<[^>]+>\s*$", "", text, flags=re.MULTILINE)
-    text = re.sub(r"FixedPcdGet64\s*\([^)]+\)", "0x580000000", text)
-    text = re.sub(r"FixedPcdGet32\s*\([^)]+\)", "0x0", text)
     out = workdir / f"{src.parent.parent.name}_{src.name}"
-    if re.search(r"^\s*#(if|ifdef|ifndef)\b", text, flags=re.MULTILINE):
-        raw = workdir / f"{src.parent.parent.name}_{src.stem}_raw.asl"
-        raw.write_text(text, encoding="utf-8")
+    if re.search(r"^\s*#(if|ifdef|ifndef|include|define)\b", text, flags=re.MULTILINE):
+        stub = workdir / "edk2_stub" / "IndustryStandard"
+        stub.mkdir(parents=True, exist_ok=True)
+        (stub / "Acpi65.h").write_text("", encoding="utf-8")
         pp = subprocess.run(
-            ["clang", "-E", "-x", "c", "-P", "-DNTASI_ENABLE_XHC2=0", str(raw)],
+            [
+                "clang",
+                "-E",
+                "-x",
+                "c",
+                "-P",
+                "-DNTASI_ENABLE_XHC2=0",
+                f"-I{workdir / 'edk2_stub'}",
+                f"-I{ROOT / 'Silicon/Apple/AppleSiliconPkg/Include'}",
+                f"-I{src.parent}",
+                str(src),
+            ],
             text=True,
             capture_output=True,
         )
         if pp.returncode != 0:
             raise AssertionError(f"clang -E failed for {src}:\n{pp.stderr}")
-        out.write_text(pp.stdout, encoding="utf-8")
-    else:
-        out.write_text(text, encoding="utf-8")
+        text = pp.stdout
+    text = re.sub(r"FixedPcdGet64\s*\([^)]+\)", "0x580000000", text)
+    text = re.sub(r"FixedPcdGet32\s*\([^)]+\)", "0x0", text)
+    out.write_text(text, encoding="utf-8")
     return out
 
 
@@ -496,7 +504,7 @@ class TestLps0AndLpi(unittest.TestCase):
         self.assertIn("Fadt->Flags &= ~EFI_ACPI_6_3_LOW_POWER_S0_IDLE_CAPABLE", fn)
         call = "AppleApplyS0ixPolicy ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable);"
         cksum = "AppleAcpiPlatformChecksum ((UINT8 *)CurrentTable"
-        self.assertEqual(src.count(call), 4)
+        self.assertEqual(src.count(call), 3)
         self.assertEqual(src.count(call), src.count(cksum))
 
     def test_lps0_host_gating_and_iasl_roundtrip(self) -> None:

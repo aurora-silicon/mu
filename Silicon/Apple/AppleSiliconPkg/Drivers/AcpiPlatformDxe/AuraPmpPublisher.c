@@ -27,6 +27,7 @@
 #include <Library/PrintLib.h>
 
 #include "AcpiPlatformInternal.h"
+#include "AuraAcpiPatchHelpers.h"
 #include "AuraPmpPublisher.h"
 
 #pragma pack(push, 1)
@@ -62,50 +63,6 @@ typedef struct {
   UINT32                PayloadCursor;
   BOOLEAN               Overflowed;
 } PROP_PACK_CTX;
-
-STATIC
-BOOLEAN
-ReadNodeU32Exact (
-  IN  dt_node_t    *Node,
-  IN  CONST CHAR8  *Key,
-  OUT UINT32       *Out
-  )
-{
-  CONST VOID  *Val;
-  UINTN       Len = 0;
-
-  if ((Node == NULL) || (Key == NULL) || (Out == NULL)) {
-    return FALSE;
-  }
-  Val = dt_prop (Node, Key, &Len);
-  if ((Val == NULL) || (Len != sizeof (UINT32))) {
-    return FALSE;
-  }
-  CopyMem (Out, Val, sizeof (UINT32));
-  return TRUE;
-}
-
-STATIC
-BOOLEAN
-ReadNodeU64Exact (
-  IN  dt_node_t    *Node,
-  IN  CONST CHAR8  *Key,
-  OUT UINT64       *Out
-  )
-{
-  CONST VOID  *Val;
-  UINTN       Len = 0;
-
-  if ((Node == NULL) || (Key == NULL) || (Out == NULL)) {
-    return FALSE;
-  }
-  Val = dt_prop (Node, Key, &Len);
-  if ((Val == NULL) || (Len != sizeof (UINT64))) {
-    return FALSE;
-  }
-  CopyMem (Out, Val, sizeof (UINT64));
-  return TRUE;
-}
 
 STATIC
 VOID
@@ -199,7 +156,7 @@ FindPhandleCb (
   UINT32             Ph  = 0;
 
   (VOID)Depth;
-  if (ReadNodeU32Exact (Node, "AAPL,phandle", &Ph) &&
+  if (AuraDtNodeReadU32 (Node, "AAPL,phandle", &Ph) &&
       (Ph == Ctx->TargetPhandle))
   {
     Ctx->Found = Node;
@@ -507,29 +464,29 @@ AuraInstallPmpTable (
   /* Read /chosen SoC & board identity */
   Chosen = dt_get ("/chosen");
   if (Chosen != NULL) {
-    if (ReadNodeU32Exact (Chosen, "chip-id", &Val32)) {
+    if (AuraDtNodeReadU32 (Chosen, "chip-id", &Val32)) {
       Hdr->ChipId = Val32;
     }
-    if (ReadNodeU32Exact (Chosen, "chip-revision", &Val32)) {
+    if (AuraDtNodeReadU32 (Chosen, "chip-revision", &Val32)) {
       Hdr->ChipRevision = Val32;
     }
-    if (ReadNodeU32Exact (Chosen, "board-id", &Val32)) {
+    if (AuraDtNodeReadU32 (Chosen, "board-id", &Val32)) {
       Hdr->BoardId = Val32;
       Hdr->Flags  |= AURA_PMP_FLAG_HAS_BOARD_ID;
     }
-    if (ReadNodeU32Exact (Chosen, "dram-vendor-id", &Val32)) {
+    if (AuraDtNodeReadU32 (Chosen, "dram-vendor-id", &Val32)) {
       Hdr->DramVendorId = Val32;
       Hdr->Flags       |= AURA_PMP_FLAG_HAS_DRAM_VENDOR_ID;
     }
-    if (ReadNodeU32Exact (Chosen, "dram-capacity", &Val32)) {
+    if (AuraDtNodeReadU32 (Chosen, "dram-capacity", &Val32)) {
       Hdr->DramCapacity = Val32;
       Hdr->Flags       |= AURA_PMP_FLAG_HAS_DRAM_CAPACITY;
     }
-    if (ReadNodeU32Exact (Chosen, "dram-channel-disable", &Val32)) {
+    if (AuraDtNodeReadU32 (Chosen, "dram-channel-disable", &Val32)) {
       Hdr->DramChannelDisable = Val32;
       Hdr->Flags             |= AURA_PMP_FLAG_HAS_DRAM_CH_DIS;
     }
-    if (ReadNodeU32Exact (Chosen, "soc-chip-variant", &Val32)) {
+    if (AuraDtNodeReadU32 (Chosen, "soc-chip-variant", &Val32)) {
       Hdr->SocChipVariant = Val32;
       Hdr->Flags         |= AURA_PMP_FLAG_HAS_CHIP_VARIANT;
     }
@@ -540,19 +497,19 @@ AuraInstallPmpTable (
 
   /* Optional nub scalars override/supplement /chosen */
   if (NubNode != NULL) {
-    if (ReadNodeU32Exact (NubNode, "dram-capacity", &Val32)) {
+    if (AuraDtNodeReadU32 (NubNode, "dram-capacity", &Val32)) {
       Hdr->DramCapacity = Val32;
       Hdr->Flags       |= AURA_PMP_FLAG_HAS_DRAM_CAPACITY;
     }
-    if (ReadNodeU32Exact (NubNode, "dram-channel-disable", &Val32)) {
+    if (AuraDtNodeReadU32 (NubNode, "dram-channel-disable", &Val32)) {
       Hdr->DramChannelDisable = Val32;
       Hdr->Flags             |= AURA_PMP_FLAG_HAS_DRAM_CH_DIS;
     }
-    if (ReadNodeU32Exact (NubNode, "pmc-msg-disabled", &Val32)) {
+    if (AuraDtNodeReadU32 (NubNode, "pmc-msg-disabled", &Val32)) {
       Hdr->PmcMsgDisabled = Val32;
       Hdr->Flags         |= AURA_PMP_FLAG_HAS_PMC_MSG_DIS;
     }
-    if (ReadNodeU32Exact (NubNode, "soc-chip-variant", &Val32)) {
+    if (AuraDtNodeReadU32 (NubNode, "soc-chip-variant", &Val32)) {
       Hdr->SocChipVariant = Val32;
       Hdr->Flags         |= AURA_PMP_FLAG_HAS_CHIP_VARIANT;
     }
@@ -567,11 +524,11 @@ AuraInstallPmpTable (
       Hdr->PmgrSize = PmgrSize;
       Hdr->Flags   |= AURA_PMP_FLAG_HAS_PMGR;
     }
-    if (ReadNodeU32Exact (Pmgr, "pmc", &Val32)) {
+    if (AuraDtNodeReadU32 (Pmgr, "pmc", &Val32)) {
       Hdr->Pmc    = Val32;
       Hdr->Flags |= AURA_PMP_FLAG_HAS_PMC;
     }
-    if (ReadNodeU32Exact (Pmgr, "pmc-pmgr", &Val32)) {
+    if (AuraDtNodeReadU32 (Pmgr, "pmc-pmgr", &Val32)) {
       Hdr->PmcPmgr = Val32;
       Hdr->Flags  |= AURA_PMP_FLAG_HAS_PMC_PMGR;
     }
@@ -613,8 +570,8 @@ AuraInstallPmpTable (
 
   /* PMS SRAM from iop-<name>-nub region-base/region-size, fallback reg[2] */
   if ((NubNode != NULL) &&
-      ReadNodeU64Exact (NubNode, "region-base", &Hdr->SramBase) &&
-      ReadNodeU64Exact (NubNode, "region-size", &Hdr->SramSize) &&
+      AuraDtNodeReadU64 (NubNode, "region-base", &Hdr->SramBase) &&
+      AuraDtNodeReadU64 (NubNode, "region-size", &Hdr->SramSize) &&
       (Hdr->SramBase != 0ULL) && (Hdr->SramSize >= 0x40000ULL))
   {
     /* Cross-match which reg[] index holds SRAM so we exclude it from PIO ranges */
@@ -650,7 +607,7 @@ AuraInstallPmpTable (
   }
 
   /* PTD aperture via ptd-update-reg-index */
-  if (ReadNodeU32Exact (PmpNode, "ptd-update-reg-index", &PtdRegIdx)) {
+  if (AuraDtNodeReadU32 (PmpNode, "ptd-update-reg-index", &PtdRegIdx)) {
     UINT64  UpdBase = 0, UpdSize = 0;
     if ((dt_node_reg (PmpNode, PtdRegIdx, &UpdBase, &UpdSize) == 0) &&
         (UpdBase >= 0x10000ULL))
@@ -684,7 +641,7 @@ AuraInstallPmpTable (
   }
 
   /* Resolve PMP DART via iommu-parent phandle (mapper -> parent DART) */
-  if (ReadNodeU32Exact (PmpNode, "iommu-parent", &IommuPh) && (IommuPh != 0U)) {
+  if (AuraDtNodeReadU32 (PmpNode, "iommu-parent", &IommuPh) && (IommuPh != 0U)) {
     PHANDLE_FIND_CTX  PhCtx = { IommuPh, NULL };
     dt_parse (ArmIo, 0, NULL, FindPhandleCb, &PhCtx, NULL, NULL);
     if (PhCtx.Found != NULL) {
@@ -695,7 +652,7 @@ AuraInstallPmpTable (
       } else {
         /* Mapper child (e.g. dart-pmp0/mapper-pmp0): reg[0] is SID, parent is DART */
         UINT32  SidVal = 0;
-        if (ReadNodeU32Exact (PhCtx.Found, "reg", &SidVal)) {
+        if (AuraDtNodeReadU32 (PhCtx.Found, "reg", &SidVal)) {
           Hdr->DartSid = SidVal;
         }
         DartNode = dt_node_parent (PhCtx.Found);
@@ -718,16 +675,16 @@ AuraInstallPmpTable (
       Hdr->Flags   |= AURA_PMP_FLAG_HAS_DART;
       CopyNodeStringProp (DartNode, "compatible", Hdr->DartCompat, sizeof (Hdr->DartCompat));
       Hdr->DartType = ClassifyDartType (Hdr->DartCompat);
-      if (ReadNodeU32Exact (DartNode, "page-size", &Val32) && (Val32 != 0U)) {
+      if (AuraDtNodeReadU32 (DartNode, "page-size", &Val32) && (Val32 != 0U)) {
         Hdr->DartPageSize = Val32;
       } else {
         Hdr->DartPageSize = 16384U;
       }
-      if (ReadNodeU64Exact (DartNode, "vm-base", &Val64)) {
+      if (AuraDtNodeReadU64 (DartNode, "vm-base", &Val64)) {
         Hdr->DartVmBase = Val64;
         Hdr->Flags     |= AURA_PMP_FLAG_HAS_DART_VM;
       }
-      if (ReadNodeU64Exact (DartNode, "vm-size", &Val64)) {
+      if (AuraDtNodeReadU64 (DartNode, "vm-size", &Val64)) {
         Hdr->DartVmSize = Val64;
       }
     }

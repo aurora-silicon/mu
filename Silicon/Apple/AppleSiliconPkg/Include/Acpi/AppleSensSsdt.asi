@@ -1,0 +1,221 @@
+/** @file
+  Shared Apple Silicon Sensors SSDT template (SMCS, TZ00..TZ07, optional LID0,
+  optional PBTN, and optional AOPS).
+
+  Include from a board package's AcpiTables/SENS.asl after defining:
+    #define APPLE_SENS_OEM_TABLE_ID    "<OEM table ID, e.g. J516SENS>"
+  Optional configuration macros:
+    #define APPLE_SENS_INCLUDE_LID     1|0  (default 1; set 0 on desktops)
+    #define APPLE_SENS_INCLUDE_PBTN    1    (emit companion NTAS0054 PBTN)
+    #define APPLE_SENS_STATIC_STA      1    (emit Name (_STA, 0x0F) instead of Method (_STA))
+    #define APPLE_SENS_AOPS_BROKERED   1    (emit AURA8156 AOPS with empty _CRS)
+    #define APPLE_SENS_AOPS_DIRECT     1    (emit AURA8156 AOPS with 4 QWordMemory windows
+                                             via APPLE_SENS_AOPS_{ASC,SRAM,DART,MBOX}_{BASE,LIMIT,SIZE}
+                                             and APPLE_SENS_AOPS_STA)
+
+  Copyright (c) 2026 Aurora Silicon
+  SPDX-License-Identifier: MIT
+**/
+
+#ifndef APPLE_SENS_OEM_TABLE_ID
+#error "Define APPLE_SENS_OEM_TABLE_ID before including Acpi/AppleSensSsdt.asi"
+#endif
+
+#ifndef APPLE_SENS_INCLUDE_LID
+#define APPLE_SENS_INCLUDE_LID  1
+#endif
+
+#ifndef APPLE_SENS_AOPS_STA
+#define APPLE_SENS_AOPS_STA  0x0F
+#endif
+
+DefinitionBlock ("SENS.aml", "SSDT", 0x02, "AURORA", APPLE_SENS_OEM_TABLE_ID, 0x00000001)
+{
+    Scope (\_SB)
+    {
+        Device (SMCS)
+        {
+            Name (_HID, "AURA8155")
+            Name (_UID, Zero)
+            Name (_CCA, One)
+#ifdef APPLE_SENS_STATIC_STA
+            Name (_STA, 0x0F)
+#endif
+            Name (AVAL, Zero)
+
+            OperationRegion (SMCR, 0x80, 0x00, 0x100)
+            Field (SMCR, DWordAcc, NoLock, Preserve)
+            {
+                TMP0, 32,
+                TMP1, 32,
+                TMP2, 32,
+                TMP3, 32,
+                TMP4, 32,
+                TMP5, 32,
+                TMP6, 32,
+                TMP7, 32,
+                LIDS, 32,
+                PWRM, 32,
+                TPRS, 32
+            }
+
+            Method (_REG, 2, NotSerialized)
+            {
+                If (LEqual (Arg0, 0x80))
+                {
+                    Store (Arg1, AVAL)
+                }
+            }
+
+            Method (NTFY, 0, NotSerialized)
+            {
+                If (AVAL)
+                {
+                    Notify (\_SB.TZ00, 0x80)
+                    Notify (\_SB.TZ01, 0x80)
+                    Notify (\_SB.TZ02, 0x80)
+                    Notify (\_SB.TZ03, 0x80)
+                    Notify (\_SB.TZ04, 0x80)
+                    Notify (\_SB.TZ05, 0x80)
+                    Notify (\_SB.TZ06, 0x80)
+                    Notify (\_SB.TZ07, 0x80)
+#if APPLE_SENS_INCLUDE_LID
+                    Notify (\_SB.LID0, 0x80)
+#endif
+                }
+            }
+
+#ifndef APPLE_SENS_STATIC_STA
+            Method (_STA, 0, NotSerialized)
+            {
+                Return (0x0F)
+            }
+#endif
+        }
+
+        ThermalZone (TZ00)
+        {
+            Name (_CRT, 3782) Name (_PSV, 3682) Name (_TC1, 1) Name (_TC2, 5) Name (_TSP, 100) Name (_TZP, 30)
+            Method (_TMP, 0, NotSerialized) { If (\_SB.SMCS.AVAL) { Return (\_SB.SMCS.TMP0) } Return (3002) }
+        }
+        ThermalZone (TZ01)
+        {
+            Name (_CRT, 3782) Name (_PSV, 3682) Name (_TC1, 1) Name (_TC2, 5) Name (_TSP, 100) Name (_TZP, 30)
+            Method (_TMP, 0, NotSerialized) { If (\_SB.SMCS.AVAL) { Return (\_SB.SMCS.TMP1) } Return (3002) }
+        }
+        ThermalZone (TZ02)
+        {
+            Name (_CRT, 3782) Name (_PSV, 3682) Name (_TC1, 1) Name (_TC2, 5) Name (_TSP, 100) Name (_TZP, 30)
+            Method (_TMP, 0, NotSerialized) { If (\_SB.SMCS.AVAL) { Return (\_SB.SMCS.TMP2) } Return (3002) }
+        }
+        ThermalZone (TZ03)
+        {
+            Name (_CRT, 3782) Name (_PSV, 3682) Name (_TC1, 1) Name (_TC2, 5) Name (_TSP, 100) Name (_TZP, 30)
+            Method (_TMP, 0, NotSerialized) { If (\_SB.SMCS.AVAL) { Return (\_SB.SMCS.TMP3) } Return (3002) }
+        }
+        ThermalZone (TZ04)
+        {
+            Name (_CRT, 3782) Name (_PSV, 3682) Name (_TC1, 1) Name (_TC2, 5) Name (_TSP, 100) Name (_TZP, 30)
+            Method (_TMP, 0, NotSerialized) { If (\_SB.SMCS.AVAL) { Return (\_SB.SMCS.TMP4) } Return (3002) }
+        }
+        ThermalZone (TZ05)
+        {
+            Name (_CRT, 3782) Name (_PSV, 3682) Name (_TC1, 1) Name (_TC2, 5) Name (_TSP, 100) Name (_TZP, 30)
+            Method (_TMP, 0, NotSerialized) { If (\_SB.SMCS.AVAL) { Return (\_SB.SMCS.TMP5) } Return (3002) }
+        }
+        ThermalZone (TZ06)
+        {
+            Name (_CRT, 3782) Name (_PSV, 3682) Name (_TC1, 1) Name (_TC2, 5) Name (_TSP, 100) Name (_TZP, 30)
+            Method (_TMP, 0, NotSerialized) { If (\_SB.SMCS.AVAL) { Return (\_SB.SMCS.TMP6) } Return (3002) }
+        }
+        ThermalZone (TZ07)
+        {
+            Name (_CRT, 3782) Name (_PSV, 3682) Name (_TC1, 1) Name (_TC2, 5) Name (_TSP, 100) Name (_TZP, 30)
+            Method (_TMP, 0, NotSerialized) { If (\_SB.SMCS.AVAL) { Return (\_SB.SMCS.TMP7) } Return (3002) }
+        }
+
+#if APPLE_SENS_INCLUDE_LID
+        Device (LID0)
+        {
+            Name (_HID, EisaId ("PNP0C0D"))
+            Name (_UID, Zero)
+#ifdef APPLE_SENS_STATIC_STA
+            Name (_STA, 0x0F)
+#endif
+
+            Method (_LID, 0, NotSerialized)
+            {
+                If (\_SB.SMCS.AVAL)
+                {
+                    Return (\_SB.SMCS.LIDS)
+                }
+                Return (One)
+            }
+
+#ifndef APPLE_SENS_STATIC_STA
+            Method (_STA, 0, NotSerialized)
+            {
+                Return (0x0F)
+            }
+#endif
+        }
+#endif
+
+#ifdef APPLE_SENS_INCLUDE_PBTN
+        Device (PBTN)
+        {
+            Name (_HID, "NTAS0054")
+            Name (_UID, Zero)
+            Name (_CCA, One)
+#ifdef APPLE_SENS_STATIC_STA
+            Name (_STA, 0x0F)
+#else
+            Method (_STA, 0, NotSerialized)
+            {
+                Return (0x0F)
+            }
+#endif
+        }
+#endif
+
+#if defined (APPLE_SENS_AOPS_BROKERED) || defined (APPLE_SENS_AOPS_DIRECT)
+        Device (AOPS)
+        {
+            Name (_HID, "AURA8156")
+            Name (_UID, Zero)
+            Name (_CCA, One)
+
+#ifdef APPLE_SENS_AOPS_DIRECT
+            Name (_CRS, ResourceTemplate ()
+            {
+                QWordMemory (
+                    ResourceConsumer, PosDecode, MinFixed, MaxFixed, NonCacheable, ReadWrite, 0,
+                    APPLE_SENS_AOPS_ASC_BASE, APPLE_SENS_AOPS_ASC_LIMIT, 0, APPLE_SENS_AOPS_ASC_SIZE
+                )
+                QWordMemory (
+                    ResourceConsumer, PosDecode, MinFixed, MaxFixed, NonCacheable, ReadWrite, 0,
+                    APPLE_SENS_AOPS_SRAM_BASE, APPLE_SENS_AOPS_SRAM_LIMIT, 0, APPLE_SENS_AOPS_SRAM_SIZE
+                )
+                QWordMemory (
+                    ResourceConsumer, PosDecode, MinFixed, MaxFixed, NonCacheable, ReadWrite, 0,
+                    APPLE_SENS_AOPS_DART_BASE, APPLE_SENS_AOPS_DART_LIMIT, 0, APPLE_SENS_AOPS_DART_SIZE
+                )
+                QWordMemory (
+                    ResourceConsumer, PosDecode, MinFixed, MaxFixed, NonCacheable, ReadWrite, 0,
+                    APPLE_SENS_AOPS_MBOX_BASE, APPLE_SENS_AOPS_MBOX_LIMIT, 0, APPLE_SENS_AOPS_MBOX_SIZE
+                )
+            })
+#else
+            Name (_CRS, ResourceTemplate ()
+            {
+            })
+#endif
+
+            Method (_STA, 0, NotSerialized)
+            {
+                Return (APPLE_SENS_AOPS_STA)
+            }
+        }
+#endif
+    }
+}

@@ -378,112 +378,64 @@ STATIC CONST AURA_USB_MMIO_WINDOW  mT8132Usb4PortWindows[] = {
 };
 
 STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
-  {
-    /* J813 (Mac17,3 / T8142 / M5) */
-    .ChipId               = 0x8142U,
-    .BoardId              = 0x24U,
-    .BoardName            = "J813",
-    .PolicyChosenProp     = NULL,
-    .MaxPorts             = 2U,
-    .MaxSections          = 64U,
-    .TypecOemTableId      = "J813TYPC",
-    .TypecHid             = "AURAUSBC",
-    .TypecCid             = "AURA8158",
-    .Usb4OemTableId       = "J813USB4",
-    .Usb4Hid              = "AURAUSB4",
-    .Usb4Cid              = "AURA8159",
-    .AtcPortBase          = 0x0000000400000000ULL,
-    .AtcPortStride        = 0x0000000008000000ULL,
-    .Axi2afAliasPort      = 0xFFU,
-    .Axi2afAliasIpa       = 0ULL,
-    .TypecPreHandoffMmio  = {
-      { 0x0000000388908000ULL, 0x00004000ULL }, /* NUB_SPMI_A0 */
-      { 0x0000000388280070ULL, 0x00000080ULL }, /* PMGR_NUB_USBC */
-      { 0x00000003807002C8ULL, 0x00000010ULL }, /* PMGR_ATC_COMMON */
-    },
-    .TypecPostHandoffMmio = { 0ULL, 0ULL },
-    .TypecPortWindows     = mT8142TypecPortWindows,
-    .TypecPortWindowCount = ARRAY_SIZE (mT8142TypecPortWindows),
-    .TypecIrqs            = { 591U, 0U },
-    .TypecIrqCount        = 1U,
-    .Usb4PreHandoffMmio   = {
-      { 0x0000000380780000ULL, 0x00004000ULL }, /* CIO_RESET */
-      { 0x00000003807003C8ULL, 0x00000020ULL }, /* PMGR_ATC_CIO */
-      { 0x00000003807004D8ULL, 0x00000020ULL }, /* PMGR_ATC_CIO_SUB */
-    },
-    .Usb4PostHandoffMmio  = { 0ULL, 0ULL },
-    .Usb4PortWindows      = mT8142Usb4PortWindows,
-    .Usb4PortWindowCount  = ARRAY_SIZE (mT8142Usb4PortWindows),
-    .EcamBase             = 0x0000001C50000000ULL,
-    .EcamStride           = 0x0000000010000000ULL,
-    .EcamMapSize          = 0x01000000ULL,
-    .Usb4PortIrqs         = {
-      { 991U, 976U, 990U, 989U, 988U, 986U, 987U },
-      { 985U, 975U, 983U, 982U, 981U, 979U, 980U },
-      { 0U },
-      { 0U },
-    },
-    .Apciec0MsiGsivBase   = 950U,
-    .HasLioaTunable       = TRUE,
-    .AcioTunables         = mAcioV2Tunables,
-    .AcioTunableCount     = ARRAY_SIZE (mAcioV2Tunables),
-    .ApciecTunables       = mApciecV2Tunables,
-    .ApciecTunableCount   = ARRAY_SIZE (mApciecV2Tunables),
-    .DartTunableRegSize   = 0x0C000U,
-  },
+#define AURA_USB_T8142_AIR_BOARD(Bid, Name, TypecTid, Usb4Tid)                \
+  {                                                                           \
+    .ChipId               = 0x8142U,                                          \
+    .BoardId              = (Bid),                                            \
+    .BoardName            = (Name),                                           \
+    .PolicyChosenProp     = NULL,                                             \
+    .MaxPorts             = 2U,                                               \
+    .MaxSections          = 64U,                                              \
+    .TypecOemTableId      = (TypecTid),                                       \
+    .TypecHid             = "AURAUSBC",                                       \
+    .TypecCid             = "AURA8158",                                       \
+    .Usb4OemTableId       = (Usb4Tid),                                        \
+    .Usb4Hid              = "AURAUSB4",                                       \
+    .Usb4Cid              = "AURA8159",                                       \
+    .AtcPortBase          = 0x0000000400000000ULL,                            \
+    .AtcPortStride        = 0x0000000008000000ULL,                            \
+    .Axi2afAliasPort      = 0xFFU,                                            \
+    .Axi2afAliasIpa       = 0ULL,                                             \
+    .TypecPreHandoffMmio  = {                                                 \
+      { 0x0000000388908000ULL, 0x00004000ULL }, /* NUB_SPMI_A0 */             \
+      { 0x0000000388280070ULL, 0x00000080ULL }, /* PMGR_NUB_USBC */           \
+      { 0x00000003807002C8ULL, 0x00000010ULL }, /* PMGR_ATC_COMMON */         \
+    },                                                                        \
+    .TypecPostHandoffMmio = { 0ULL, 0ULL },                                   \
+    .TypecPortWindows     = mT8142TypecPortWindows,                           \
+    .TypecPortWindowCount = ARRAY_SIZE (mT8142TypecPortWindows),              \
+    .TypecIrqs            = { 591U, 0U },                                     \
+    .TypecIrqCount        = 1U,                                               \
+    .Usb4PreHandoffMmio   = {                                                 \
+      { 0x0000000380780000ULL, 0x00004000ULL }, /* CIO_RESET */               \
+      { 0x00000003807003C8ULL, 0x00000020ULL }, /* PMGR_ATC_CIO */            \
+      { 0x00000003807004D8ULL, 0x00000020ULL }, /* PMGR_ATC_CIO_SUB */        \
+    },                                                                        \
+    .Usb4PostHandoffMmio  = { 0ULL, 0ULL },                                   \
+    .Usb4PortWindows      = mT8142Usb4PortWindows,                            \
+    .Usb4PortWindowCount  = ARRAY_SIZE (mT8142Usb4PortWindows),               \
+    .EcamBase             = 0x0000001C50000000ULL,                            \
+    .EcamStride           = 0x0000000010000000ULL,                            \
+    .EcamMapSize          = 0x01000000ULL,                                    \
+    .Usb4PortIrqs         = {                                                 \
+      { 991U, 976U, 990U, 989U, 988U, 986U, 987U },                           \
+      { 985U, 975U, 983U, 982U, 981U, 979U, 980U },                           \
+      { 0U },                                                                 \
+      { 0U },                                                                 \
+    },                                                                        \
+    .Apciec0MsiGsivBase   = 950U,                                             \
+    .HasLioaTunable       = TRUE,                                             \
+    .AcioTunables         = mAcioV2Tunables,                                  \
+    .AcioTunableCount     = ARRAY_SIZE (mAcioV2Tunables),                     \
+    .ApciecTunables       = mApciecV2Tunables,                                \
+    .ApciecTunableCount   = ARRAY_SIZE (mApciecV2Tunables),                   \
+    .DartTunableRegSize   = 0x0C000U,                                         \
+  }
+  /* J813 (Mac17,3 / T8142 / M5, 13-inch MacBook Air) */
+  AURA_USB_T8142_AIR_BOARD (0x24U, "J813", "J813TYPC", "J813USB4"),
   /* J815 (Mac17,4 / T8142 / M5, 15-inch MacBook Air) */
-  {
-    .ChipId               = 0x8142U,
-    .BoardId              = 0x26U,
-    .BoardName            = "J815",
-    .PolicyChosenProp     = NULL,
-    .MaxPorts             = 2U,
-    .MaxSections          = 64U,
-    .TypecOemTableId      = "J815TYPC",
-    .TypecHid             = "AURAUSBC",
-    .TypecCid             = "AURA8158",
-    .Usb4OemTableId       = "J815USB4",
-    .Usb4Hid              = "AURAUSB4",
-    .Usb4Cid              = "AURA8159",
-    .AtcPortBase          = 0x0000000400000000ULL,
-    .AtcPortStride        = 0x0000000008000000ULL,
-    .Axi2afAliasPort      = 0xFFU,
-    .Axi2afAliasIpa       = 0ULL,
-    .TypecPreHandoffMmio  = {
-      { 0x0000000388908000ULL, 0x00004000ULL }, /* NUB_SPMI_A0 */
-      { 0x0000000388280070ULL, 0x00000080ULL }, /* PMGR_NUB_USBC */
-      { 0x00000003807002C8ULL, 0x00000010ULL }, /* PMGR_ATC_COMMON */
-    },
-    .TypecPostHandoffMmio = { 0ULL, 0ULL },
-    .TypecPortWindows     = mT8142TypecPortWindows,
-    .TypecPortWindowCount = ARRAY_SIZE (mT8142TypecPortWindows),
-    .TypecIrqs            = { 591U, 0U },
-    .TypecIrqCount        = 1U,
-    .Usb4PreHandoffMmio   = {
-      { 0x0000000380780000ULL, 0x00004000ULL }, /* CIO_RESET */
-      { 0x00000003807003C8ULL, 0x00000020ULL }, /* PMGR_ATC_CIO */
-      { 0x00000003807004D8ULL, 0x00000020ULL }, /* PMGR_ATC_CIO_SUB */
-    },
-    .Usb4PostHandoffMmio  = { 0ULL, 0ULL },
-    .Usb4PortWindows      = mT8142Usb4PortWindows,
-    .Usb4PortWindowCount  = ARRAY_SIZE (mT8142Usb4PortWindows),
-    .EcamBase             = 0x0000001C50000000ULL,
-    .EcamStride           = 0x0000000010000000ULL,
-    .EcamMapSize          = 0x01000000ULL,
-    .Usb4PortIrqs         = {
-      { 991U, 976U, 990U, 989U, 988U, 986U, 987U },
-      { 985U, 975U, 983U, 982U, 981U, 979U, 980U },
-      { 0U },
-      { 0U },
-    },
-    .Apciec0MsiGsivBase   = 950U,
-    .HasLioaTunable       = TRUE,
-    .AcioTunables         = mAcioV2Tunables,
-    .AcioTunableCount     = ARRAY_SIZE (mAcioV2Tunables),
-    .ApciecTunables       = mApciecV2Tunables,
-    .ApciecTunableCount   = ARRAY_SIZE (mApciecV2Tunables),
-    .DartTunableRegSize   = 0x0C000U,
-  },
+  AURA_USB_T8142_AIR_BOARD (0x26U, "J815", "J815TYPC", "J815USB4"),
+#undef AURA_USB_T8142_AIR_BOARD
   {
     /* J704 (Mac17,2 / T8142 / M5 MacBook Pro 14-inch: ports 0,1,3 + nub-spmi-a0/a1) */
     .ChipId               = 0x8142U,
@@ -792,248 +744,78 @@ STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
   AURA_USB_T6050_BOARD (0U,    "K114c", "K114TYPC", "K114USB4"),
   AURA_USB_T6050_BOARD (0U,    "K116c", "K116TYPC", "K116USB4"),
 #undef AURA_USB_T6050_BOARD
-  {
-    /* J713 (Mac16,12 / T8132 / M4 MacBook Air 13-inch) */
-    .ChipId               = 0x8132U,
-    .BoardId              = 0x2CU,
-    .BoardName            = "J713",
-    .PolicyChosenProp     = NULL,
-    .MaxPorts             = 2U,
-    .MaxSections          = 128U,
-    .TypecOemTableId      = "J713TYPC",
-    .TypecHid             = "AURAUSBC",
-    .TypecCid             = "AURA8158",
-    .Usb4OemTableId       = "J713USB4",
-    .Usb4Hid              = "AURAUSB4",
-    .Usb4Cid              = "AURA6039",
-    .AtcPortBase          = 0x0000000400000000ULL,
-    .AtcPortStride        = 0x0000000008000000ULL,
-    .Axi2afAliasPort      = 0xFFU,
-    .Axi2afAliasIpa       = 0ULL,
-    .TypecPreHandoffMmio  = {
-      { 0x0000000388908000ULL, 0x00004000ULL }, /* NUB_SPMI_A0 */
-      { 0x00000003882800B0ULL, 0x00000040ULL }, /* PMGR_NUB_USBC (ATC0..3_USB_AON/USB) */
-      { 0x0000000380700378ULL, 0x00000028ULL }, /* PMGR_ATC_COMMON (ATC0_COMMON; disjoint from 0x3A0) */
-    },
-    .TypecPostHandoffMmio = { 0x0000000388A08000ULL, 0x00004000ULL }, /* NUB_SPMI_A1 */
-    .TypecPortWindows     = mT8142TypecPortWindows,
-    .TypecPortWindowCount = ARRAY_SIZE (mT8142TypecPortWindows),
-    .TypecIrqs            = { 520U, 522U },
-    .TypecIrqCount        = 2U,
-    .Usb4PreHandoffMmio   = {
-      { 0x0000000380780000ULL, 0x00004000ULL }, /* CIO_RESET (pmgr_cio, reg @ +0x8) */
-      { 0x00000003807003A0ULL, 0x00000080ULL }, /* PMGR_ATC_CIO (0x3A0..0x41F) */
-      { 0x0000000380700420ULL, 0x000000A0ULL }, /* PMGR_ATC_CIO_SUB (0x420..0x4BF) */
-    },
-    .Usb4PostHandoffMmio  = { 0x0000000390824000ULL, 0x00004000ULL }, /* AOP_GPIO0 */
-    .Usb4PortWindows      = mT8132Usb4PortWindows,
-    .Usb4PortWindowCount  = ARRAY_SIZE (mT8132Usb4PortWindows),
-    .EcamBase             = 0x0000001C50000000ULL,
-    .EcamStride           = 0x0000000010000000ULL,
-    .EcamMapSize          = 0x01000000ULL,
-    /* Matched to T8132FamilyPkg/AcpiTables/CSRT.aslc & hv_aic_aliases_t8132[]:
-     *   port 0: mbox=971(1317)/972(1316), rx0=974(1299), tx0=973(1287), dart-acio=968(1314), apciec=969(1267), dart-apciec=960(1268)
-     *   port 1: mbox=961(1379)/962(1378), rx0=957(1361), tx0=956(1349), dart-acio=958(1376), apciec=959(1329), dart-apciec=950(1330) */
-    .Usb4PortIrqs         = {
-      { 971U, 972U, 974U, 973U, 968U, 969U, 960U },
-      { 961U, 962U, 957U, 956U, 958U, 959U, 950U },
-      { 0U },
-      { 0U },
-    },
-    .Apciec0MsiGsivBase   = 0U,
-    .HasLioaTunable       = TRUE,
-    .AcioTunables         = mAcioV1Tunables,
-    .AcioTunableCount     = ARRAY_SIZE (mAcioV1Tunables),
-    .ApciecTunables       = mApciecV1Tunables,
-    .ApciecTunableCount   = ARRAY_SIZE (mApciecV1Tunables),
-    .DartTunableRegSize   = 0x20000U,
-    .HasDynCioReset       = TRUE,
-    .DynCioResetReg       = 0x08U,
-    .DynCioReqStride      = 1U,
-    .DynCioBusyBaseBit    = 16U,
-    .DynCioBusyStride     = 1U,
-    .DynCioPreBusyMask    = 0U,
-  },
-  {
-    /* J715 (Mac16,13 / T8132 / M4 MacBook Air 15-inch: identical to J713) */
-    .ChipId               = 0x8132U,
-    .BoardId              = 0U,
-    .BoardName            = "J715",
-    .PolicyChosenProp     = NULL,
-    .MaxPorts             = 2U,
-    .MaxSections          = 128U,
-    .TypecOemTableId      = "J715TYPC",
-    .TypecHid             = "AURAUSBC",
-    .TypecCid             = "AURA8158",
-    .Usb4OemTableId       = "J715USB4",
-    .Usb4Hid              = "AURAUSB4",
-    .Usb4Cid              = "AURA6039",
-    .AtcPortBase          = 0x0000000400000000ULL,
-    .AtcPortStride        = 0x0000000008000000ULL,
-    .Axi2afAliasPort      = 0xFFU,
-    .Axi2afAliasIpa       = 0ULL,
-    .TypecPreHandoffMmio  = {
-      { 0x0000000388908000ULL, 0x00004000ULL }, /* NUB_SPMI_A0 */
-      { 0x00000003882800B0ULL, 0x00000040ULL }, /* PMGR_NUB_USBC */
-      { 0x0000000380700378ULL, 0x00000028ULL }, /* PMGR_ATC_COMMON */
-    },
-    .TypecPostHandoffMmio = { 0x0000000388A08000ULL, 0x00004000ULL }, /* NUB_SPMI_A1 */
-    .TypecPortWindows     = mT8142TypecPortWindows,
-    .TypecPortWindowCount = ARRAY_SIZE (mT8142TypecPortWindows),
-    .TypecIrqs            = { 520U, 522U },
-    .TypecIrqCount        = 2U,
-    .Usb4PreHandoffMmio   = {
-      { 0x0000000380780000ULL, 0x00004000ULL }, /* CIO_RESET */
-      { 0x00000003807003A0ULL, 0x00000080ULL }, /* PMGR_ATC_CIO */
-      { 0x0000000380700420ULL, 0x000000A0ULL }, /* PMGR_ATC_CIO_SUB */
-    },
-    .Usb4PostHandoffMmio  = { 0x0000000390824000ULL, 0x00004000ULL }, /* AOP_GPIO0 */
-    .Usb4PortWindows      = mT8132Usb4PortWindows,
-    .Usb4PortWindowCount  = ARRAY_SIZE (mT8132Usb4PortWindows),
-    .EcamBase             = 0x0000001C50000000ULL,
-    .EcamStride           = 0x0000000010000000ULL,
-    .EcamMapSize          = 0x01000000ULL,
-    .Usb4PortIrqs         = {
-      { 971U, 972U, 974U, 973U, 968U, 969U, 960U },
-      { 961U, 962U, 957U, 956U, 958U, 959U, 950U },
-      { 0U },
-      { 0U },
-    },
-    .Apciec0MsiGsivBase   = 0U,
-    .HasLioaTunable       = TRUE,
-    .AcioTunables         = mAcioV1Tunables,
-    .AcioTunableCount     = ARRAY_SIZE (mAcioV1Tunables),
-    .ApciecTunables       = mApciecV1Tunables,
-    .ApciecTunableCount   = ARRAY_SIZE (mApciecV1Tunables),
-    .DartTunableRegSize   = 0x20000U,
-    .HasDynCioReset       = TRUE,
-    .DynCioResetReg       = 0x08U,
-    .DynCioReqStride      = 1U,
-    .DynCioBusyBaseBit    = 16U,
-    .DynCioBusyStride     = 1U,
-    .DynCioPreBusyMask    = 0U,
-  },
-  {
-    /* J604 (Mac16,1 / T8132 / M4 MacBook Pro 14-inch: ports 0,1,3 USB-C/USB4 + nub-spmi-a0/a1) */
-    .ChipId               = 0x8132U,
-    .BoardId              = 0U,
-    .BoardName            = "J604",
-    .PolicyChosenProp     = NULL,
-    .MaxPorts             = 4U,
-    .MaxSections          = 128U,
-    .TypecOemTableId      = "J604TYPC",
-    .TypecHid             = "AURAUSBC",
-    .TypecCid             = "AURA8158",
-    .Usb4OemTableId       = "J604USB4",
-    .Usb4Hid              = "AURAUSB4",
-    .Usb4Cid              = "AURA6039",
-    .AtcPortBase          = 0x0000000400000000ULL,
-    .AtcPortStride        = 0x0000000008000000ULL,
-    .Axi2afAliasPort      = 0xFFU,
-    .Axi2afAliasIpa       = 0ULL,
-    .TypecPreHandoffMmio  = {
-      { 0x0000000388908000ULL, 0x00004000ULL }, /* NUB_SPMI_A0 */
-      { 0x00000003882800B0ULL, 0x00000040ULL }, /* PMGR_NUB_USBC */
-      { 0x0000000380700378ULL, 0x00000028ULL }, /* PMGR_ATC_COMMON */
-    },
-    .TypecPostHandoffMmio = { 0x0000000388A08000ULL, 0x00004000ULL }, /* NUB_SPMI_A1 */
-    .TypecPortWindows     = mT8142TypecPortWindows,
-    .TypecPortWindowCount = ARRAY_SIZE (mT8142TypecPortWindows),
-    .TypecIrqs            = { 520U, 522U },
-    .TypecIrqCount        = 2U,
-    .Usb4PreHandoffMmio   = {
-      { 0x0000000380780000ULL, 0x00004000ULL }, /* CIO_RESET */
-      { 0x00000003807003A0ULL, 0x00000080ULL }, /* PMGR_ATC_CIO */
-      { 0x0000000380700420ULL, 0x000000A0ULL }, /* PMGR_ATC_CIO_SUB */
-    },
-    .Usb4PostHandoffMmio  = { 0x0000000390824000ULL, 0x00004000ULL }, /* AOP_GPIO0 */
-    .Usb4PortWindows      = mT8132Usb4PortWindows,
-    .Usb4PortWindowCount  = ARRAY_SIZE (mT8132Usb4PortWindows),
-    .EcamBase             = 0x0000001C50000000ULL,
-    .EcamStride           = 0x0000000010000000ULL,
-    .EcamMapSize          = 0x01000000ULL,
-    .Usb4PortIrqs         = {
-      { 971U, 972U, 974U, 973U, 968U, 969U, 960U },
-      { 961U, 962U, 957U, 956U, 958U, 959U, 950U },
-      { 0U },
-      { 951U, 952U, 954U, 953U, 946U, 947U, 944U },
-    },
-    .Apciec0MsiGsivBase   = 0U,
-    .HasLioaTunable       = TRUE,
-    .AcioTunables         = mAcioV1Tunables,
-    .AcioTunableCount     = ARRAY_SIZE (mAcioV1Tunables),
-    .ApciecTunables       = mApciecV1Tunables,
-    .ApciecTunableCount   = ARRAY_SIZE (mApciecV1Tunables),
-    .DartTunableRegSize   = 0x20000U,
-    .HasDynCioReset       = TRUE,
-    .DynCioResetReg       = 0x08U,
-    .DynCioReqStride      = 1U,
-    .DynCioBusyBaseBit    = 16U,
-    .DynCioBusyStride     = 1U,
-    .DynCioPreBusyMask    = 0U,
-  },
-  {
-    /* J773g (Mac16,10 / T8132 / M4 Mac mini: ports 0..3 USB-C, ports 0,1,3 USB4; no nub-spmi-a1, no acio2) */
-    .ChipId               = 0x8132U,
-    .BoardId              = 0x2AU,
-    .BoardName            = "J773g",
-    .PolicyChosenProp     = NULL,
-    .MaxPorts             = 4U,
-    .MaxSections          = 128U,
-    .TypecOemTableId      = "J773TYPC",
-    .TypecHid             = "AURAUSBC",
-    .TypecCid             = "AURA8158",
-    .Usb4OemTableId       = "J773USB4",
-    .Usb4Hid              = "AURAUSB4",
-    .Usb4Cid              = "AURA6039",
-    .AtcPortBase          = 0x0000000400000000ULL,
-    .AtcPortStride        = 0x0000000008000000ULL,
-    .Axi2afAliasPort      = 0xFFU,
-    .Axi2afAliasIpa       = 0ULL,
-    .TypecPreHandoffMmio  = {
-      { 0x0000000388908000ULL, 0x00004000ULL }, /* NUB_SPMI_A0 (only SPMI bus on J773g) */
-      { 0x00000003882800B0ULL, 0x00000040ULL }, /* PMGR_NUB_USBC */
-      { 0x0000000380700378ULL, 0x00000028ULL }, /* PMGR_ATC_COMMON */
-    },
-    .TypecPostHandoffMmio = { 0ULL, 0ULL },
-    .TypecPortWindows     = mT8142TypecPortWindows,
-    .TypecPortWindowCount = ARRAY_SIZE (mT8142TypecPortWindows),
-    .TypecIrqs            = { 520U, 0U },
-    .TypecIrqCount        = 1U,
-    .Usb4PreHandoffMmio   = {
-      { 0x0000000380780000ULL, 0x00004000ULL }, /* CIO_RESET (pmgr_cio, reg @ +0x8) */
-      { 0x00000003807003A0ULL, 0x00000080ULL }, /* PMGR_ATC_CIO */
-      { 0x0000000380700420ULL, 0x000000A0ULL }, /* PMGR_ATC_CIO_SUB */
-    },
-    .Usb4PostHandoffMmio  = { 0x0000000390824000ULL, 0x00004000ULL }, /* AOP_GPIO0 */
-    .Usb4PortWindows      = mT8132Usb4PortWindows,
-    .Usb4PortWindowCount  = ARRAY_SIZE (mT8132Usb4PortWindows),
-    .EcamBase             = 0x0000001C50000000ULL,
-    .EcamStride           = 0x0000000010000000ULL,
-    .EcamMapSize          = 0x01000000ULL,
-    /* Matched to T8132FamilyPkg/AcpiTables/CSRT.aslc & hv_aic_aliases_t8132[]:
-     *   port 0, 1: identical to J713; port 2: USB-C only (no acio2);
-     *   port 3: mbox=951(1503)/952(1502), rx0=954(1485), tx0=953(1473), dart-acio=946(1500), apciec=947(1453), dart-apciec=944(1454) */
-    .Usb4PortIrqs         = {
-      { 971U, 972U, 974U, 973U, 968U, 969U, 960U },
-      { 961U, 962U, 957U, 956U, 958U, 959U, 950U },
-      { 0U },
-      { 951U, 952U, 954U, 953U, 946U, 947U, 944U },
-    },
-    .Apciec0MsiGsivBase   = 0U,
-    .HasLioaTunable       = TRUE,
-    .AcioTunables         = mAcioV1Tunables,
-    .AcioTunableCount     = ARRAY_SIZE (mAcioV1Tunables),
-    .ApciecTunables       = mApciecV1Tunables,
-    .ApciecTunableCount   = ARRAY_SIZE (mApciecV1Tunables),
-    .DartTunableRegSize   = 0x20000U,
-    .HasDynCioReset       = TRUE,
-    .DynCioResetReg       = 0x08U,
-    .DynCioReqStride      = 1U,
-    .DynCioBusyBaseBit    = 16U,
-    .DynCioBusyStride     = 1U,
-    .DynCioPreBusyMask    = 0U,
-  },
+#define AURA_USB_T8132_P3_IRQS     { 951U, 952U, 954U, 953U, 946U, 947U, 944U }
+#define AURA_USB_T8132_NO_P3_IRQS  { 0U }
+#define AURA_USB_T8132_BOARD(Bid, Name, Ports, TypecTid, Usb4Tid, PostBase, PostSize, Irq1, IrqCnt, P3Irqs) \
+  {                                                                           \
+    .ChipId               = 0x8132U,                                          \
+    .BoardId              = (Bid),                                            \
+    .BoardName            = (Name),                                           \
+    .PolicyChosenProp     = NULL,                                             \
+    .MaxPorts             = (Ports),                                          \
+    .MaxSections          = 128U,                                             \
+    .TypecOemTableId      = (TypecTid),                                       \
+    .TypecHid             = "AURAUSBC",                                       \
+    .TypecCid             = "AURA8158",                                       \
+    .Usb4OemTableId       = (Usb4Tid),                                        \
+    .Usb4Hid              = "AURAUSB4",                                       \
+    .Usb4Cid              = "AURA6039",                                       \
+    .AtcPortBase          = 0x0000000400000000ULL,                            \
+    .AtcPortStride        = 0x0000000008000000ULL,                            \
+    .Axi2afAliasPort      = 0xFFU,                                            \
+    .Axi2afAliasIpa       = 0ULL,                                             \
+    .TypecPreHandoffMmio  = {                                                 \
+      { 0x0000000388908000ULL, 0x00004000ULL }, /* NUB_SPMI_A0 */             \
+      { 0x00000003882800B0ULL, 0x00000040ULL }, /* PMGR_NUB_USBC */           \
+      { 0x0000000380700378ULL, 0x00000028ULL }, /* PMGR_ATC_COMMON */         \
+    },                                                                        \
+    .TypecPostHandoffMmio = { (PostBase), (PostSize) },                       \
+    .TypecPortWindows     = mT8142TypecPortWindows,                           \
+    .TypecPortWindowCount = ARRAY_SIZE (mT8142TypecPortWindows),              \
+    .TypecIrqs            = { 520U, (Irq1) },                                 \
+    .TypecIrqCount        = (IrqCnt),                                         \
+    .Usb4PreHandoffMmio   = {                                                 \
+      { 0x0000000380780000ULL, 0x00004000ULL }, /* CIO_RESET */               \
+      { 0x00000003807003A0ULL, 0x00000080ULL }, /* PMGR_ATC_CIO */            \
+      { 0x0000000380700420ULL, 0x000000A0ULL }, /* PMGR_ATC_CIO_SUB */        \
+    },                                                                        \
+    .Usb4PostHandoffMmio  = { 0x0000000390824000ULL, 0x00004000ULL },         \
+    .Usb4PortWindows      = mT8132Usb4PortWindows,                            \
+    .Usb4PortWindowCount  = ARRAY_SIZE (mT8132Usb4PortWindows),               \
+    .EcamBase             = 0x0000001C50000000ULL,                            \
+    .EcamStride           = 0x0000000010000000ULL,                            \
+    .EcamMapSize          = 0x01000000ULL,                                    \
+    .Usb4PortIrqs         = {                                                 \
+      { 971U, 972U, 974U, 973U, 968U, 969U, 960U },                           \
+      { 961U, 962U, 957U, 956U, 958U, 959U, 950U },                           \
+      { 0U },                                                                 \
+      P3Irqs,                                                                 \
+    },                                                                        \
+    .Apciec0MsiGsivBase   = 0U,                                               \
+    .HasLioaTunable       = TRUE,                                             \
+    .AcioTunables         = mAcioV1Tunables,                                  \
+    .AcioTunableCount     = ARRAY_SIZE (mAcioV1Tunables),                     \
+    .ApciecTunables       = mApciecV1Tunables,                                \
+    .ApciecTunableCount   = ARRAY_SIZE (mApciecV1Tunables),                   \
+    .DartTunableRegSize   = 0x20000U,                                         \
+    .HasDynCioReset       = TRUE,                                             \
+    .DynCioResetReg       = 0x08U,                                            \
+    .DynCioReqStride      = 1U,                                               \
+    .DynCioBusyBaseBit    = 16U,                                              \
+    .DynCioBusyStride     = 1U,                                               \
+    .DynCioPreBusyMask    = 0U,                                               \
+  }
+  /* J713 (Mac16,12 / T8132 / M4 MacBook Air 13") */
+  AURA_USB_T8132_BOARD (0x2CU, "J713",  2U, "J713TYPC", "J713USB4", 0x0000000388A08000ULL, 0x00004000ULL, 522U, 2U, AURA_USB_T8132_NO_P3_IRQS),
+  /* J715 (Mac16,13 / T8132 / M4 MacBook Air 15") */
+  AURA_USB_T8132_BOARD (0U,    "J715",  2U, "J715TYPC", "J715USB4", 0x0000000388A08000ULL, 0x00004000ULL, 522U, 2U, AURA_USB_T8132_NO_P3_IRQS),
+  /* J604 (Mac16,1 / T8132 / M4 MacBook Pro 14") */
+  AURA_USB_T8132_BOARD (0U,    "J604",  4U, "J604TYPC", "J604USB4", 0x0000000388A08000ULL, 0x00004000ULL, 522U, 2U, AURA_USB_T8132_P3_IRQS),
+  /* J773g (Mac16,10 / T8132 / M4 Mac mini: single SPMI bus, no acio2) */
+  AURA_USB_T8132_BOARD (0x2AU, "J773g", 4U, "J773TYPC", "J773USB4", 0ULL,                  0ULL,          0U,   1U, AURA_USB_T8132_P3_IRQS),
+#undef AURA_USB_T8132_BOARD
+#undef AURA_USB_T8132_NO_P3_IRQS
+#undef AURA_USB_T8132_P3_IRQS
 #define AURA_USB_T604X_BOARD(Chip, Bid, Name, TypecTid, Usb4Tid)              \
   {                                                                           \
     .ChipId               = (Chip),                                           \

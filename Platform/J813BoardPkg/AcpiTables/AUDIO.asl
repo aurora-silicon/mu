@@ -18,8 +18,15 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
+#ifndef J81X_AUDIO_OEM_TABLE_ID
+#define J81X_AUDIO_OEM_TABLE_ID  "J813AUD0"
+#endif
+#ifndef J81X_AUDIO_BOARD_NAME
+#define J81X_AUDIO_BOARD_NAME  "j813"
+#endif
+
 #ifdef NTASI_J813_AUDIO
-DefinitionBlock ("AUDIO.aml", "SSDT", 0x02, "Apple", "J813AUD0", 0x00000001)
+DefinitionBlock ("AUDIO.aml", "SSDT", 0x02, "Apple", J81X_AUDIO_OEM_TABLE_ID, 0x00000001)
 {
     Scope (\_SB)
     {
@@ -92,14 +99,14 @@ DefinitionBlock ("AUDIO.aml", "SSDT", 0x02, "Apple", "J813AUD0", 0x00000001)
                 Package ()
                 {
                     Package () { "ntasp,soc", "t8142" },
-                    Package () { "ntasp,board", "j813" }
+                    Package () { "ntasp,board", J81X_AUDIO_BOARD_NAME }
                 }
             })
         }
     }
 }
 #else
-DefinitionBlock ("AUDIO.aml", "SSDT", 0x02, "Apple", "J813AUD0", 0x00000001)
+DefinitionBlock ("AUDIO.aml", "SSDT", 0x02, "Apple", J81X_AUDIO_OEM_TABLE_ID, 0x00000001)
 {
 }
 #endif

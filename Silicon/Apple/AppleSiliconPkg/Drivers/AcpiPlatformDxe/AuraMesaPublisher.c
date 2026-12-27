@@ -23,6 +23,8 @@
 #include <Library/DxeServicesTableLib.h>
 #include <Library/MemoryAllocationLib.h>
 
+#define AURA_ACPI_PATCH_HELPERS_AML  1
+#include "AuraAcpiPatchHelpers.h"
 #include "AuraMesaPublisher.h"
 
 #define AURA_MESA_MEDIA_CAPS_CALL  0x4A384D4544434150ULL /* "J8MEDCAP" */
@@ -48,11 +50,7 @@ typedef struct {
   dt_node_t  *SpiNode;
 } AURA_MESA_SPI_FIND_CTX;
 
-STATIC CONST UINT8  mDsdPropertiesUuid[16] = {
-  // daffd814-6eba-4d8c-8a91-bc9bbf4aa301
-  0x14, 0xD8, 0xFF, 0xDA, 0xBA, 0x6E, 0x8C, 0x4D,
-  0x8A, 0x91, 0xBC, 0x9B, 0xBF, 0x4A, 0xA3, 0x01
-};
+STATIC CONST UINT8  mDsdPropertiesUuid[16] = AURA_ACPI_DSD_PROPERTIES_UUID_BYTES_INIT;
 
 STATIC
 BOOLEAN
@@ -516,40 +514,6 @@ MapMesaHandoffPage (
   return gDS->SetMemorySpaceAttributes (Base, Size, EFI_MEMORY_UC);
 }
 
-STATIC
-EFI_STATUS
-AddMesaQWordMemory (
-  IN AML_OBJECT_NODE_HANDLE  CrsNode,
-  IN UINT64                  Base,
-  IN UINT64                  Length,
-  IN BOOLEAN                 IsWritable
-  )
-{
-  if ((Length == 0ULL) || (Base > MAX_UINT64 - (Length - 1ULL))) {
-    return EFI_INVALID_PARAMETER;
-  }
-
-  return AmlCodeGenRdQWordMemory (
-           TRUE,                       // IsResourceConsumer (ResourceConsumer)
-           TRUE,                       // IsPosDecode (PosDecode)
-           TRUE,                       // IsMinFixed (MinFixed)
-           TRUE,                       // IsMaxFixed (MaxFixed)
-           AmlMemoryNonCacheable,      // Cacheable
-           IsWritable,                 // IsReadWrite
-           0,                          // AddressGranularity
-           Base,                       // AddressMinimum
-           Base + Length - 1ULL,       // AddressMaximum
-           0,                          // AddressTranslation
-           Length,                     // RangeLength
-           0,                          // ResourceSourceIndex
-           NULL,                       // ResourceSource
-           AmlAddressRangeMemory,      // MemoryRangeType
-           TRUE,                       // IsTypeStatic
-           CrsNode,
-           NULL
-           );
-}
-
 EFI_STATUS
 EFIAPI
 AuraInstallMesaTable (
@@ -695,31 +659,31 @@ AuraInstallMesaTable (
   }
 
   // Win 0: SEP mailbox alias (RW)
-  Status = AddMesaQWordMemory (Crs, AURA_MESA_MBOX_ALIAS_BASE, AURA_MESA_MBOX_ALIAS_SIZE, TRUE);
+  Status = AuraAmlAddQWordMemory (Crs, AURA_MESA_MBOX_ALIAS_BASE, AURA_MESA_MBOX_ALIAS_SIZE, FALSE, TRUE);
   if (EFI_ERROR (Status)) {
     goto Done;
   }
 
   // Win 1: Board SPI controller (RW)
-  Status = AddMesaQWordMemory (Crs, SpiBase, AURA_MESA_SPI_SIZE, TRUE);
+  Status = AuraAmlAddQWordMemory (Crs, SpiBase, AURA_MESA_SPI_SIZE, FALSE, TRUE);
   if (EFI_ERROR (Status)) {
     goto Done;
   }
 
   // Win 2: GPIO/PMGR alias (RW)
-  Status = AddMesaQWordMemory (Crs, AURA_MESA_GPIO_ALIAS_BASE, AURA_MESA_GPIO_ALIAS_SIZE, TRUE);
+  Status = AuraAmlAddQWordMemory (Crs, AURA_MESA_GPIO_ALIAS_BASE, AURA_MESA_GPIO_ALIAS_SIZE, FALSE, TRUE);
   if (EFI_ERROR (Status)) {
     goto Done;
   }
 
   // Win 3: 64 KiB RO handoff region (RO)
-  Status = AddMesaQWordMemory (Crs, AURA_MESA_HANDOFF_BASE, AURA_MESA_HANDOFF_SIZE, FALSE);
+  Status = AuraAmlAddQWordMemory (Crs, AURA_MESA_HANDOFF_BASE, AURA_MESA_HANDOFF_SIZE, FALSE, FALSE);
   if (EFI_ERROR (Status)) {
     goto Done;
   }
 
   // Win 4: 4 MiB NC SEP DMA arena (RW)
-  Status = AddMesaQWordMemory (Crs, AURA_MESA_ARENA_BASE, AURA_MESA_ARENA_SIZE, TRUE);
+  Status = AuraAmlAddQWordMemory (Crs, AURA_MESA_ARENA_BASE, AURA_MESA_ARENA_SIZE, FALSE, TRUE);
   if (EFI_ERROR (Status)) {
     goto Done;
   }

@@ -21,71 +21,9 @@ DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", "J714s", 0x6050) {
       Name (_STA, 0x0F)
     }
 
-    Name (CLPI, Package () {
-      0,
-      0,
-      1,
-      Package () {
-        100,
-        50,
-        1,
-        0,
-        0,
-        0,
-        ResourceTemplate () {
-          Register (FFixedHW, 32, 0, 0x0000000001010000, 4)
-        },
-        ResourceTemplate () {
-          Register (SystemMemory, 0, 0, 0, 0)
-        },
-        ResourceTemplate () {
-          Register (SystemMemory, 0, 0, 0, 0)
-        },
-        "ClusterRetention"
-      }
-    })
-
-    Name (PLPI, Package () {
-      0,
-      0,
-      2,
-      Package () {
-        1,
-        1,
-        1,
-        0,
-        0,
-        0,
-        ResourceTemplate () {
-          Register (FFixedHW, 32, 0, 0x00000000FFFFFFFF, 4)
-        },
-        ResourceTemplate () {
-          Register (SystemMemory, 0, 0, 0, 0)
-        },
-        ResourceTemplate () {
-          Register (SystemMemory, 0, 0, 0, 0)
-        },
-        "WFI"
-      },
-      Package () {
-        100,
-        30,
-        1,
-        0,
-        0,
-        0,
-        ResourceTemplate () {
-          Register (FFixedHW, 32, 0, 0x0000000000010000, 4)
-        },
-        ResourceTemplate () {
-          Register (SystemMemory, 0, 0, 0, 0)
-        },
-        ResourceTemplate () {
-          Register (SystemMemory, 0, 0, 0, 0)
-        },
-        "CorePowerDown"
-      }
-    })
+#define APPLE_LPI_INCLUDE_CLPI_FFH  1
+#include <Acpi/AppleLpiStates.asi>
+#undef APPLE_LPI_INCLUDE_CLPI_FFH
 
     // usb-drd0 (0x2A2280000+0x11800, AIC 1419 -> GSIV 997)
     Device (XHC0) {

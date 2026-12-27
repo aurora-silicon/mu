@@ -40,7 +40,6 @@
 #include <IndustryStandard/Acpi64.h>
 #include <IndustryStandard/WirelessHandoff.h>
 #include <Drivers/NtasiMadtTrim.h>
-#include <IndustryStandard/WirelessHandoff.h>
 #include <IndustryStandard/GpuBackingPool.h>
 #include <IndustryStandard/AuraN1Handoff.h>
 #include <Library/IoLib.h>
@@ -53,6 +52,8 @@
 //
 #include <Drivers/AppleAnsPmgrDomain.h>
 #include <Drivers/NtasiMemoryMapDump.h>
+#define AURA_ACPI_PATCH_HELPERS_AML  1
+#include "AuraAcpiPatchHelpers.h"
 #include "AuraG17GpuDevice.h"
 #include "AuraJ813DisplayDevice.h"
 #include "AuraGenericGpuDevice.h"
@@ -83,8 +84,7 @@ IsStaticGpuSsdt (
          (CompareMem (&Hdr->OemTableId, "AURA817G", 8) == 0) ||
          (CompareMem (&Hdr->OemTableId, "AURA815F", 8) == 0) ||
          (CompareMem (&Hdr->OemTableId, "AURA603F", 8) == 0) ||
-         (CompareMem (&Hdr->OemTableId, "AURA810F", 8) == 0) ||
-         (CompareMem (&Hdr->OemTableId, "AURA6030", 8) == 0);
+         (CompareMem (&Hdr->OemTableId, "AURA810F", 8) == 0);
 }
 
 #define APPLE_ANS_ACPI_OEM_ID        "NTASP "
@@ -161,10 +161,7 @@ AuroraNv2IsArmed (
 //
 // ACPI 6.4 s6.2.5 device-properties UUID, daffd814-6eba-4d8c-8a91-bc9bbf4aa301.
 //
-CONST EFI_GUID  gAppleAnsDsdPropertiesGuid = {
-  0xdaffd814, 0x6eba, 0x4d8c,
-  { 0x8a, 0x91, 0xbc, 0x9b, 0xbf, 0x4a, 0xa3, 0x01 }
-};
+CONST EFI_GUID  gAppleAnsDsdPropertiesGuid = AURA_ACPI_DSD_PROPERTIES_GUID_INIT;
 
 EFI_STATUS
 AppleAnsAddMemoryResource (
@@ -173,29 +170,7 @@ AppleAnsAddMemoryResource (
   IN UINT64                  Length
   )
 {
-  if ((Length == 0) || (Base > MAX_UINT64 - (Length - 1))) {
-    return EFI_INVALID_PARAMETER;
-  }
-
-  return AmlCodeGenRdQWordMemory (
-           TRUE,                       // ResourceConsumer
-           TRUE,                       // PosDecode
-           TRUE,                       // MinFixed
-           TRUE,                       // MaxFixed
-           AmlMemoryNonCacheable,
-           TRUE,                       // ReadWrite
-           0,
-           Base,
-           Base + Length - 1,
-           0,
-           Length,
-           0,
-           NULL,
-           AmlAddressRangeMemory,
-           TRUE,
-           CrsNode,
-           NULL
-           );
+  return AuraAmlAddQWordMemory (CrsNode, Base, Length, FALSE, TRUE);
 }
 
 
@@ -891,15 +866,6 @@ AppleAcpiTrimPpttToUidMask (
     (UINT32)FinalLen
     ));
 }
-
-// EFI_STATUS AcpiPlatformInstallMadtTable(VOID) {
-//   //
-//   // We need to install an MADT - we can use the same table regardless of
-//   // whether we're using a vGIC or not.
-//   //
-  
-//   return EFI_UNSUPPORTED;
-// }
 
 //
 // Modern Standby (S0 low-power idle) on aura's Windows boot.  aura publishes
@@ -1605,9 +1571,6 @@ AcpiPlatformEntryPoint (
   //
   // Read tables from the storage file.
   //
-  Nv2Armed = AuroraNv2IsArmed ();
-  {
-
   while (Status == EFI_SUCCESS) {
     Status = FwVol2->ReadSection (
                       FwVol2,
@@ -1674,79 +1637,6 @@ AcpiPlatformEntryPoint (
           LiveCpuUidMask
           );
       }
-
-      AppleApplyS0ixPolicy ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable);
-
-      //
-      // Checksum ACPI table
-      //
-      AppleAcpiPlatformChecksum ((UINT8 *)CurrentTable, TableSize);
-
-      if (IsStaticGpuSsdt ((CONST EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)) {
-        StaticGpuTableInstalled = TRUE;
-      }
-
-      //
-      // Install ACPI table
-      //
-      Status = AcpiTable->InstallAcpiTable (
-                            AcpiTable,
-                            CurrentTable,
-                            TableSize,
-                            &TableHandle
-                            );
-
-      //
-      // Free memory allocated by ReadSection
-      //
-      gBS->FreePool (CurrentTable);
-
-      if (EFI_ERROR (Status)) {
-        return EFI_ABORTED;
-      }
-
-      //
-      // Increment the instance
-      //
-      Instance++;
-      CurrentTable = NULL;
-    }
-  }
-  }
-
-
-  //
-  // Locate the firmware volume protocol
-  //
-  DEBUG((DEBUG_ERROR, "%a: Locating generic ACPI tables\n", __FUNCTION__));
-  Status = LocateFvInstanceWithTables ((EFI_GUID *)PcdGetPtr (PcdGenericAcpiTableStorageFile), &FwVol2);
-  if (EFI_ERROR (Status)) {
-    DEBUG((DEBUG_ERROR, "%a: Failed to locate generic tables, status %r (error code %llx)\n", __FUNCTION__, Status, Status));
-    ASSERT(FALSE);
-    return EFI_ABORTED;
-  }
-
-  //
-  // Read tables from the storage file.
-  //
-  while (Status == EFI_SUCCESS) {
-    Status = FwVol2->ReadSection (
-                      FwVol2,
-                      (EFI_GUID *)PcdGetPtr (PcdGenericAcpiTableStorageFile),
-                      EFI_SECTION_RAW,
-                      Instance,
-                      (VOID **)&CurrentTable,
-                      &Size,
-                      &FvStatus
-                      );
-    if (!EFI_ERROR (Status)) {
-      //
-      // Add the table
-      //
-      TableHandle = 0;
-
-      TableSize = ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Length;
-      ASSERT (Size >= TableSize);
 
       AppleApplyS0ixPolicy ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable);
 
@@ -1882,16 +1772,6 @@ AcpiPlatformEntryPoint (
       CurrentTable = NULL;
     }
   }
-
-  //
-  // Dynamically generate and install the MADT table.
-  // We have to do this because we will only know the number of cores
-  // (which is needed to allocate for redistributors correctly) at runtime.
-  //
-
-  // Temporarily disabled - using a static MADT for now
-
-  // Status = AcpiPlatformInstallMadtTable();
 
 #if NTASI_ENABLE_DISPLAY_ACPI_PUBLICATION && (NTASI_GPU_ACPI_HID != 24)
   // NTAS0070 must be generated from the live boot framebuffer. dxgkrnl marks

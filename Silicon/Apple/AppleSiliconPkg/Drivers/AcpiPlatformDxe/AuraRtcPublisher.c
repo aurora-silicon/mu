@@ -18,6 +18,7 @@
 #include <Library/DebugLib.h>
 #include <Library/MemoryAllocationLib.h>
 
+#include "AuraAcpiPatchHelpers.h"
 #include "AuraRtcPublisher.h"
 
 /*
@@ -131,26 +132,6 @@ STATIC CONST UINT8  mAuraRtcSsdtTemplate[] = {
   0x54, 0x4D, 0x58, 0xA4, 0x60
 };
 
-STATIC
-BOOLEAN
-AuraRtcChosenFlag (
-  IN dt_node_t    *Chosen,
-  IN CONST CHAR8  *Name
-  )
-{
-  CONST VOID  *Property;
-  UINTN       Length = 0;
-  UINT32      Value;
-
-  Property = (Chosen != NULL) ? dt_prop (Chosen, Name, &Length) : NULL;
-  if ((Property == NULL) || (Length != sizeof (Value))) {
-    return FALSE;
-  }
-
-  CopyMem (&Value, Property, sizeof (Value));
-  return (BOOLEAN)(Value == 1);
-}
-
 EFI_STATUS
 AuraInstallRtcTable (
   IN EFI_ACPI_TABLE_PROTOCOL  *AcpiTable
@@ -166,7 +147,7 @@ AuraInstallRtcTable (
   }
 
   Chosen = dt_get ("/chosen");
-  if (!AuraRtcChosenFlag (Chosen, "aura,rtc-tad-v1")) {
+  if (!AuraDtChosenFlag (Chosen, "aura,rtc-tad-v1")) {
     return EFI_NOT_FOUND;
   }
 
