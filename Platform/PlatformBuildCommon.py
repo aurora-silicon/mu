@@ -32,11 +32,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from edk2toolext.environment import shell_environment
-
 import Features
 import Overrides
-from edk2toolext.invocables.edk2_setup import RequiredSubmodule
 
 WORKSPACE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -101,6 +98,7 @@ class ApplePlatformSettings:
         return TARGETS_SUPPORTED
 
     def GetRequiredSubmodules(self):
+        from edk2toolext.invocables.edk2_setup import RequiredSubmodule
         return [RequiredSubmodule(path, True) for path in SUBMODULES]
 
     def SetArchitectures(self, list_of_requested_architectures):
@@ -149,6 +147,7 @@ class ApplePlatformBuilder:
 
     PLATFORM = None
     DEVICE = None
+    EXTRA_ENV = ()
 
     @property
     def _dsc(self):
@@ -161,6 +160,7 @@ class ApplePlatformBuilder:
                  "DXE and is the only valid option for this platform.")
 
     def RetrieveCommandLineOptions(self, args):
+        from edk2toolext.environment import shell_environment
         if args.build_arch.upper() != "AARCH64":
             raise Exception(
                 "Invalid Arch Specified. See PlatformBuildCommon.ApplePlatformBuilder.")
@@ -172,6 +172,7 @@ class ApplePlatformBuilder:
         return WORKSPACE_ROOT
 
     def GetPackagesPath(self):
+        from edk2toolext.environment import shell_environment
         paths = [shell_environment.GetBuildVars().GetValue("FEATURE_CONFIG_PATH", "")]
         paths.extend(PACKAGES_PATH)
         return paths
@@ -202,6 +203,21 @@ class ApplePlatformBuilder:
         # The MFCI test cert is the default; pass BLD_*_SHIP_MODE=TRUE for retail.
         self.env.SetValue("BLD_*_SHIP_MODE", "FALSE", "Default")
         self._set_feature_defines()
+        for key, value, comment in self.EXTRA_ENV:
+            self.env.SetValue(key, value, comment)
+
+        # WinPE deploy-verdict echo. Off unless the operator asks, and
+        # deliberately not keyed to a profile.
+        echo = os.environ.get("NTASI_DEPLOY_EVIDENCE_ECHO", "0").strip()
+        if echo not in ("0", "1"):
+            raise ValueError(
+                "NTASI_DEPLOY_EVIDENCE_ECHO must be 0 or 1, got: " + repr(echo))
+        if echo == "1":
+            logging.info(
+                "NTASI_DEPLOY_EVIDENCE_ECHO=1: this build echoes deploy verdicts")
+        self.env.SetValue(
+            "BLD_*_NTASI_DEPLOY_EVIDENCE_ECHO", echo,
+            "Selected by NTASI_DEPLOY_EVIDENCE_ECHO")
         return 0
 
     def _set_feature_defines(self):
@@ -247,6 +263,35 @@ class ApplePlatformBuilder:
 
     def FlashRomImage(self):
         return 0
+
+
+def make_platform(platform, device=None, extra_env=()):
+    """Create the (SettingsManager, PlatformBuilder) classes for a platform.
+
+    edk2toolext is imported lazily here so PlatformBuildCommon stays
+    import-safe outside the stuart venv and exposes no SettingsManager or
+    PlatformBuilder subclasses at module scope (where locate_class_in_module
+    could otherwise mis-select them).
+    """
+    from edk2toolext.environment.uefi_build import UefiBuilder
+    from edk2toolext.invocables.edk2_platform_build import BuildSettingsManager
+    from edk2toolext.invocables.edk2_pr_eval import PrEvalSettingsManager
+    from edk2toolext.invocables.edk2_setup import SetupSettingsManager
+    from edk2toolext.invocables.edk2_update import UpdateSettingsManager
+
+    class SettingsManager(ApplePlatformSettings, UpdateSettingsManager,
+                          SetupSettingsManager, PrEvalSettingsManager):
+        PLATFORM = platform
+
+    class PlatformBuilder(ApplePlatformBuilder, UefiBuilder, BuildSettingsManager):
+        PLATFORM = platform
+        DEVICE = device
+        EXTRA_ENV = tuple(extra_env)
+
+        def __init__(self):
+            UefiBuilder.__init__(self)
+
+    return SettingsManager, PlatformBuilder
 
 
 def stuart_main(script_path):

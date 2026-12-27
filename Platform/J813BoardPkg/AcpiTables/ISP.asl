@@ -19,7 +19,14 @@
   SPDX-License-Identifier: MIT
 **/
 
-DefinitionBlock ("ISP.aml", "SSDT", 2, "AURORA", "J813ISP0", 0x00000001)
+#ifndef J81X_ISP_OEM_TABLE_ID
+#define J81X_ISP_OEM_TABLE_ID  "J813ISP0"
+#endif
+#ifndef J81X_ISP_PLATFORM_ID
+#define J81X_ISP_PLATFORM_ID   0x71
+#endif
+
+DefinitionBlock ("ISP.aml", "SSDT", 2, "AURORA", J81X_ISP_OEM_TABLE_ID, 0x00000001)
 {
     Scope (\_SB)
     {
@@ -84,7 +91,7 @@ DefinitionBlock ("ISP.aml", "SSDT", 2, "AURORA", "J813ISP0", 0x00000001)
                 ToUUID ("daffd814-6eba-4d8c-8a91-bc9bbf4aa301"),
                 Package ()
                 {
-                    Package () { "ntasp,isp-platform-id", 0x71 },
+                    Package () { "ntasp,isp-platform-id", J81X_ISP_PLATFORM_ID },
                     Package () { "ntasp,isp-sensor", "IMX958" },
                     Package () { "ntasp,isp-camera-config-index", 8 },
                     Package () { "ntasp,isp-dart-vm-size", 0xE0000000 },

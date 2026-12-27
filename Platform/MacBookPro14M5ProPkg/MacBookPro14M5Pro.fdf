@@ -1,13 +1,15 @@
-# UEFI Flash Description File for MacBook Pro 14-inch (M5 Pro, J714s).
+## @file
+#  UEFI Flash Description File for MacBookPro14M5Pro.
 #
-# Copyright (c) 2026 Aurora Silicon
-# SPDX-License-Identifier: BSD-2-Clause-Patent
+#  Copyright (c) 2018, Linaro Limited. All rights reserved.
+#  Copyright (c) 2026 Aurora Silicon.
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
 
 [FD.J714sMacBookPro14M5Pro_EFI]
 BaseAddress   = 0x10300000000|gArmTokenSpaceGuid.PcdFdBaseAddress
 Size          = 0x00001E00000|gArmTokenSpaceGuid.PcdFdSize
 ErasePolarity = 1
-
 BlockSize     = 0x4000
 NumBlocks     = 0x780
 
@@ -16,7 +18,7 @@ DATA = {
   0x01, 0x00, 0x00, 0x10,                         # code0: adr x1, .
   0xff, 0x1f, 0x00, 0x14,                         # code1: b 0x8000
   0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, # text_offset: 512 KB
-  0x00, 0x00, 0xe0, 0x01, 0x00, 0x00, 0x00, 0x00, # image_size: 30 MB
+  0x00, 0x00, 0xe0, 0x01, 0x00, 0x00, 0x00, 0x00, # image_size
   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, # flags
   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, # res2
   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, # res3
@@ -36,26 +38,9 @@ gArmTokenSpaceGuid.PcdFvBaseAddress|gArmTokenSpaceGuid.PcdFvSize
 FV = FVMAIN_COMPACT
 
 [FV.FvMain]
-BlockSize          = 0x40
 FvAlignment        = 16
-ERASE_POLARITY     = 1
-MEMORY_MAPPED      = TRUE
-STICKY_WRITE       = TRUE
-LOCK_CAP           = TRUE
-LOCK_STATUS        = TRUE
-WRITE_DISABLED_CAP = TRUE
-WRITE_ENABLED_CAP  = TRUE
-WRITE_STATUS       = TRUE
-WRITE_LOCK_CAP     = TRUE
-WRITE_LOCK_STATUS  = TRUE
-READ_DISABLED_CAP  = TRUE
-READ_ENABLED_CAP   = TRUE
-READ_STATUS        = TRUE
-READ_LOCK_CAP      = TRUE
-READ_LOCK_STATUS   = TRUE
 FvNameGuid         = 84c90f2e-22a5-4c84-a199-a17f7ea7cf6d
-
-  !include AppleSiliconPkg/Include/DXEApriori.fdf.inc
+!include AppleSiliconPkg/AppleSiliconFvMainAttrs.fdf.inc
 
   DEFINE PLATFORM_PKG = MacBookPro14M5ProPkg
   DEFINE PLATFORM_BOARD_PKG = J714sBoardPkg
@@ -73,41 +58,13 @@ FvNameGuid         = 84c90f2e-22a5-4c84-a199-a17f7ea7cf6d
 
   !include AppleSiliconPkg/AppleSiliconFvMain.fdf.inc
 
-  FILE FREEFORM = PCD(gMsCorePkgTokenSpaceGuid.PcdRegulatoryGraphicFileGuid) {
-    SECTION RAW = MacBookAirMid2020Pkg/Resources/RegulatoryLogos.png
-  }
-
   FILE FREEFORM = 03914625-010C-4637-B31E-C69F0CDC7546 {
     SECTION RAW = MacBookPro14M5ProPkg/Resources/startup.nsh
     SECTION UI = "startup.nsh"
   }
 
-!include AppleSiliconPkg/FrontpageFdf.inc
+!include AppleSiliconPkg/AppleSiliconFvMainTail.fdf.inc
 
 [FV.FVMAIN_COMPACT]
 FvAlignment        = 16
-ERASE_POLARITY     = 1
-MEMORY_MAPPED      = TRUE
-STICKY_WRITE       = TRUE
-LOCK_CAP           = TRUE
-LOCK_STATUS        = TRUE
-WRITE_DISABLED_CAP = TRUE
-WRITE_ENABLED_CAP  = TRUE
-WRITE_STATUS       = TRUE
-WRITE_LOCK_CAP     = TRUE
-WRITE_LOCK_STATUS  = TRUE
-READ_DISABLED_CAP  = TRUE
-READ_ENABLED_CAP   = TRUE
-READ_STATUS        = TRUE
-READ_LOCK_CAP      = TRUE
-READ_LOCK_STATUS   = TRUE
-
-  INF RuleOverride = SELF_RELOC AppleSiliconPkg/PrePi/PrePi.inf
-
-  FILE FV_IMAGE = 9E21FD93-9C72-4c15-8C4B-E77F1DB2D792 {
-    SECTION GUIDED EE4E5898-3914-4259-9D6E-DC7BD79403CF PROCESSING_REQUIRED = TRUE {
-      SECTION FV_IMAGE = FVMAIN
-    }
-  }
-
-!include AppleSiliconPkg/AppleSiliconFdfRules.fdf.inc
+!include AppleSiliconPkg/AppleSiliconFvMainCompact.fdf.inc

@@ -7,6 +7,10 @@
   SPDX-License-Identifier: MIT
 **/
 
+#ifndef J616X_MTP_FIRMWARE_NAME
+#define J616X_MTP_FIRMWARE_NAME  "apple/tpmtfw-j616c.bin"
+#endif
+
 DefinitionBlock ("MTP.aml", "SSDT", 0x02, "Apple", "J616MTP", 0x00000001)
 {
   Scope (\_SB)
@@ -69,7 +73,7 @@ DefinitionBlock ("MTP.aml", "SSDT", 0x02, "Apple", "J616MTP", 0x00000001)
           Package () { "ntasp,mtp-dart-size", 0xC000 },
           Package () { "ntasp,mtp-dart-stream-id", Zero },
           Package () { "ntasp,mtp-dart-fault-gsiv", 775 },
-          Package () { "ntasp,mtp-firmware-name", "apple/tpmtfw-j616c.bin" },
+          Package () { "ntasp,mtp-firmware-name", J616X_MTP_FIRMWARE_NAME },
           Package () { "ntasp,mtp-fw-staging-dva", 0x0000000001800000 },
           Package () { "ntasp,mtp-fw-staging-phys", 0x0000010100000000 },
           Package () { "ntasp,mtp-fw-staging-size", 0x100000 },

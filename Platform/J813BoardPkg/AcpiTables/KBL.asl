@@ -22,7 +22,11 @@
   SPDX-License-Identifier: MIT
 **/
 
-DefinitionBlock ("KBL.aml", "SSDT", 0x02, "Apple", "J813KBL", 0x00000001)
+#ifndef J81X_KBL_OEM_TABLE_ID
+#define J81X_KBL_OEM_TABLE_ID  "J813KBL"
+#endif
+
+DefinitionBlock ("KBL.aml", "SSDT", 0x02, "Apple", J81X_KBL_OEM_TABLE_ID, 0x00000001)
 {
     Scope (\_SB)
     {
