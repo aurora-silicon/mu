@@ -643,12 +643,7 @@ MemoryPeim (
   // Reserve an appended NTASI ramdisk placed immediately after the FD and
   // publish its physical location to BootRamdiskHelperDxe.
   //
-#ifdef APPLE_MEMINIT_CUSTOM_APPENDED_RAMDISK_HOOK
-  Status = APPLE_MEMINIT_CUSTOM_APPENDED_RAMDISK_HOOK (FdTop, SystemMemoryTop, ResourceAttributes);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-#else
+#ifndef APPLE_MEMINIT_CUSTOM_APPENDED_RAMDISK_HOOK
   AppendedReservationSize = 0;
   AppendedHeader          = (CONST NTASI_APPENDED_RAMDISK_HEADER *)(UINTN)FdTop;
   if (AppendedHeader->Signature == NTASI_APPENDED_RAMDISK_SIGNATURE) {
@@ -822,6 +817,16 @@ MemoryPeim (
   if (EFI_ERROR (Status)) {
     return Status;
   }
+
+  // T602X keeps the ramdisk CPU-accessible as allocated system memory.
+  // Carve out the boot and MTP handoffs first, so a conflicting image
+  // cannot be split by a later reservation inside its allocation HOB.
+#ifdef APPLE_MEMINIT_CUSTOM_APPENDED_RAMDISK_HOOK
+  Status = APPLE_MEMINIT_CUSTOM_APPENDED_RAMDISK_HOOK (FdTop, SystemMemoryTop, ResourceAttributes);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+#endif
 
 #ifdef APPLE_MEMINIT_POST_MTP_HOOK
   APPLE_MEMINIT_POST_MTP_HOOK (SystemMemoryTop, FdTop, UefiMemoryBase, UefiMemorySize);

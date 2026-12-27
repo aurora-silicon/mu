@@ -43,16 +43,11 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSartVersion|2
 
   #
-  # Boot args and ADT pointers. These are FixedAtBuild -- unlike the memory base
-  # above they are not patched at runtime, so a value outside DRAM is fatal
-  # rather than merely wrong. DRAM + 0x220000000, the offset both proven
-  # families use.
+  # EarlySetup copies the boot arguments and ADT here before MemoryPeim
+  # reserves them. Use the T811X 8 GiB layout relative to T8140 DRAM.
   #
-  # UNVERIFIED: these must match where m1n1 actually deposits the boot args and
-  # the ADT on this family. Inside DRAM is necessary, not sufficient.
-  #
-  gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer|0x10220000000
-  gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer|0x10220004000
+  gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer|0x10120000000
+  gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer|0x10120004000
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuIdentifier|"T8140"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuModel|"Apple A18 Pro"
 
@@ -67,9 +62,9 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdInitializeRamdisk|TRUE
 
   #
-  # SEC phase stack, DRAM + 12GB, matching both proven families.
+  # SEC phase stack PCD, DRAM + 5 GiB.
   #
-  gAppleSiliconPkgTokenSpaceGuid.PcdSecPhaseStackBase|0x10300000000
+  gAppleSiliconPkgTokenSpaceGuid.PcdSecPhaseStackBase|0x10140000000
 
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount|6|UINT32|0x00004406
   gAppleSiliconPkgTokenSpaceGuid.PcdClusterCount|2|UINT32|0x00004407

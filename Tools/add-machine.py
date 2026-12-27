@@ -112,11 +112,21 @@ def retarget_soc(dst: Path, platform: str, old_pkg: str, new_pkg: str,
     text = text.replace(old_pkg, new_pkg)
     text = text.replace(f"{old_name}_SYSTEM_MEMORY_SIZE", f"{new_name}_SYSTEM_MEMORY_SIZE")
     define = f"  DEFINE {new_name}_SYSTEM_MEMORY_SIZE = {memory_size}\n"
-    if f"{new_name}_SYSTEM_MEMORY_SIZE =" not in text:
+    # Replace the template value even if its DEFINE uses padded columns.
+    size_line = rf"^([ \t]*DEFINE[ \t]+{re.escape(new_name)}_SYSTEM_MEMORY_SIZE[ \t]*=[ \t]*)\S+"
+    text, replaced = re.subn(size_line, lambda m: m[1] + memory_size, text, flags=re.M)
+    if not replaced:
         # Every generated family takes its size this way; a template that
         # hardcoded one leaves the DEFINE absent and the build unresolved.
-        text = re.sub(r"(\[Defines\]\n)", r"\1" + define.replace("\\", "\\\\"),
-                      text, count=1)
+        if "!include ApplePlatformDefaults.pre.dsc.inc\n" in text:
+            text = text.replace(
+                "!include ApplePlatformDefaults.pre.dsc.inc\n",
+                "!include ApplePlatformDefaults.pre.dsc.inc\n" + define,
+                1,
+            )
+        else:
+            text = re.sub(r"(\[Defines\]\n)", r"\1" + define.replace("\\", "\\\\"),
+                          text, count=1)
     dsc.write_text(text, encoding="utf-8")
 
     fdf = dst / f"{platform}.fdf"
@@ -295,6 +305,7 @@ def generate(device: str, dts: Path, template: str, platform: str,
     # for the template.
     text = re.sub(rf"\s*-D\s*NTASI_{device.upper()}_\w+(=\S+)?", "", text)
     text = re.sub(r"\s*-D\s*NTASI_T6020_\w+_HOMOGENEOUS_EFFICIENCY(=\S+)?", "", text)
+    text = re.sub(r"^\s*\*_\*_\*_CC_FLAGS\s*=\s*\n", "", text, flags=re.M)
 
     model = facts["model"].replace("Apple ", "")
     text = re.sub(r'(PcdSmbiosSystemModel\|)"[^"]*"', lambda m: f'{m.group(1)}"{model}"', text)
@@ -354,11 +365,25 @@ def generate(device: str, dts: Path, template: str, platform: str,
 
     if soc_pkg:
         dsc = dst / f"{platform}.dsc"
-        dsc.write_text(
-            re.sub(r"(DEFINE NTASI_SOC_HAS_PCIE = )\S+",
-                   lambda m: m.group(1) + ("1" if soc_has_pcie(soc_pkg) else "0"),
-                   dsc.read_text(encoding="utf-8")),
-            encoding="utf-8")
+        text = dsc.read_text(encoding="utf-8")
+        has_pcie = soc_has_pcie(soc_pkg)
+        if has_pcie:
+            if "!include ApplePlatformDefaults.pre.dsc.inc" in text:
+                text = re.sub(r"^\s*DEFINE NTASI_SOC_HAS_PCIE\s*=\s*\S+\n", "", text, flags=re.M)
+            else:
+                text = re.sub(r"(DEFINE NTASI_SOC_HAS_PCIE\s*=\s*)\S+", r"\g<1>1", text)
+        else:
+            if re.search(r"^\s*DEFINE NTASI_SOC_HAS_PCIE\s*=", text, re.M):
+                text = re.sub(r"(DEFINE NTASI_SOC_HAS_PCIE\s*=\s*)\S+", r"\g<1>0", text)
+            elif "!include ApplePlatformDefaults.pre.dsc.inc\n" in text:
+                text = text.replace(
+                    "!include ApplePlatformDefaults.pre.dsc.inc\n",
+                    "!include ApplePlatformDefaults.pre.dsc.inc\n  DEFINE NTASI_SOC_HAS_PCIE = 0\n",
+                    1,
+                )
+            else:
+                text = re.sub(r"(\[Defines\]\n)", r"\1  DEFINE NTASI_SOC_HAS_PCIE = 0\n", text, count=1)
+        dsc.write_text(text, encoding="utf-8")
 
     if board_pkg:
         retarget_board(dst, platform, board_pkg)

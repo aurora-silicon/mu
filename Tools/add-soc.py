@@ -143,11 +143,11 @@ def gen_dsc_inc(name, facts, socs):
     pkg = f"{name}FamilyPkg"
     c = facts["cpu"]
     dram = facts["memory_base"]
-    # Both proven families put the SEC stack 12GB into DRAM and the boot-args /
-    # ADT pointers 8.5GB in. Those offsets are m1n1's contract, not the SoC's,
-    # so they carry across unchanged.
-    sec_stack = dram + 12 * (1 << 30)
-    bootargs = dram + 0x220000000
+    # Use the T811X offsets for an 8 GiB DT. The larger-family offsets
+    # would place EarlySetup's copy outside RAM on an 8 GiB machine.
+    small = facts["memory_size"] == 8 * (1 << 30)
+    sec_stack = dram + (5 if small else 12) * (1 << 30)
+    bootargs = dram + (0x120000000 if small else 0x220000000)
     adt = bootargs + 0x4000
 
     pcie = facts["pcie"]
@@ -248,13 +248,8 @@ def gen_dsc_inc(name, facts, socs):
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSartVersion|2
 
   #
-  # Boot args and ADT pointers. These are FixedAtBuild -- unlike the memory base
-  # above they are not patched at runtime, so a value outside DRAM is fatal
-  # rather than merely wrong. DRAM + 0x220000000, the offset both proven
-  # families use.
-  #
-  # UNVERIFIED: these must match where m1n1 actually deposits the boot args and
-  # the ADT on this family. Inside DRAM is necessary, not sufficient.
+  # EarlySetup copies the boot arguments and ADT to these fixed locations.
+  # Verify they fit the smallest supported guest and its loader reservations.
   #
   gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer|0x{bootargs:X}
   gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer|0x{adt:X}
@@ -272,7 +267,7 @@ def gen_dsc_inc(name, facts, socs):
   gAppleSiliconPkgTokenSpaceGuid.PcdInitializeRamdisk|TRUE
 
   #
-  # SEC phase stack, DRAM + 12GB, matching both proven families.
+  # SEC phase stack PCD, DRAM + {(sec_stack - dram) >> 30} GiB.
   #
   gAppleSiliconPkgTokenSpaceGuid.PcdSecPhaseStackBase|0x{sec_stack:X}
 
@@ -1141,6 +1136,8 @@ def gen_memory_init_inf(name: str) -> str:
 
 [LibraryClasses]
   DebugLib
+  MemoryAllocationLib
+  IoLib
   HobLib
   ArmMmuLib
   AppleDTLib

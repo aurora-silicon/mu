@@ -7,10 +7,14 @@
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #endif
+#ifdef HOST_T6050
+#define MTP_BASE PcdAppleMtpStagingBase
+#else
 #define MTP_BASE 0x10020000000ULL
+#endif
 #define MTP_SIZE 0x200000ULL
 static dt_node_t chosen;
-static bool mtp_property, mtp_no_chosen;
+static bool mtp_property, mtp_no_chosen, mtp_node;
 static UINT8 mtp_disabled[4];
 static size_t mtp_length;
 
@@ -36,7 +40,11 @@ void BuildResourceDescriptorHob(int type, UINT64 attr, UINT64 base, UINT64 size)
   hobs[count++] = (EFI_HOB_RESOURCE_DESCRIPTOR){type, attr, base, size};
 }
 void BuildMemoryAllocationHob(UINT64 base, UINT64 size, int type) {
+#ifdef HOST_T602X
+  assert(type == (allocation_count ? EfiReservedMemoryType : EfiRuntimeServicesData));
+#else
   assert(type == EfiBootServicesData);
+#endif
   allocation_count++; allocation_base=base; allocation_size=size;
 }
 void *BuildGuidDataHob(const EFI_GUID *guid, const void *data, UINTN size) {
@@ -51,7 +59,10 @@ RETURN_STATUS ArmConfigureMmu(ARM_MEMORY_REGION_DESCRIPTOR *table, void **base, 
 UINTN AsciiSPrint(char *str, UINTN size, const char *format, ...) {
   va_list args; va_start(args,format); int n=vsnprintf(str,size,format,args); va_end(args); return n;
 }
-dt_node_t *dt_get(const char *name) { return !mtp_no_chosen && !strcmp(name,"/chosen") ? &chosen : NULL; }
+dt_node_t *dt_get(const char *name) {
+  if (mtp_node && !strcmp(name,"/arm-io/mtp")) return &chosen;
+  return !mtp_no_chosen && !strcmp(name,"/chosen") ? &chosen : NULL;
+}
 void *dt_node_prop(dt_node_t *node, const char *name, size_t *length) {
   assert(node == &chosen);
   if (strcmp(name,"aura,windows-mtp-disabled") || !mtp_property) return NULL;
@@ -134,11 +145,15 @@ int main(int argc, char **argv) {
     BuildResourceDescriptorHob(EFI_RESOURCE_MEMORY_RESERVED,0,PcdBootArgsPointer,0x100000);
     BuildResourceDescriptorHob(EFI_RESOURCE_SYSTEM_MEMORY,63,PcdBootArgsPointer+0x100000,31U*1024*1024);
   }
-  if (!strcmp(name,"overlap-appended")) {
+  bool disjoint=!strcmp(name,"mtp-disjoint-appended");
+  bool overlap=!strcmp(name,"mtp-overlap-appended");
+  mtp_node=overlap || disjoint;
+  if (disjoint) expected_ok=true;
+  if (disjoint || overlap || !strcmp(name,"overlap-appended")) {
     NTASI_APPENDED_RAMDISK_HEADER *h=(void *)(UINTN)(PcdFdBaseAddress+PcdFdSize);
     h->Signature=NTASI_APPENDED_RAMDISK_SIGNATURE;
     h->Version=NTASI_APPENDED_RAMDISK_VERSION;
-    h->HeaderSize=4096; h->ImageSize=32U*1024*1024;
+    h->HeaderSize=4096; h->ImageSize=(disjoint ? 4U : overlap ? 16U : 32U)*1024*1024;
     h->HeaderCrc32=NtasiAppendedRamdiskCrc32(h,offsetof(NTASI_APPENDED_RAMDISK_HEADER,HeaderCrc32));
   }
   UINT64 scratch_start=PcdBootArgsPointer, scratch_end=ALIGN_VALUE(PcdAdtPointer+ba->devtree_size,4096);
@@ -165,8 +180,12 @@ int main(int argc, char **argv) {
       fprintf(stderr,"active MTP staging or RTKit pool remains allocatable: %s\n",name); return 6;
     }
     if (!expect_mtp && mtp_reserved) return 7;
-    if (!reserved || total != PcdSystemMemorySize || allocation_count != 1 ||
-        allocation_base != PcdFdBaseAddress || allocation_size != PcdFdSize) return 4;
+    if (!reserved || total != PcdSystemMemorySize) return 4;
+    if (disjoint) {
+      if (allocation_count != 2 || allocation_base != PcdFdBaseAddress+PcdFdSize ||
+          allocation_size != 4096+4U*1024*1024) return 4;
+    } else if (allocation_count != 1 || allocation_base != PcdFdBaseAddress ||
+               allocation_size != PcdFdSize) return 4;
   } else if (result == EFI_SUCCESS || installed_mmu) {
     fprintf(stderr,"unsafe handoff accepted: %s\n",name); return 5;
   }

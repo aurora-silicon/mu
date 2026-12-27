@@ -22,25 +22,11 @@
 
 [Defines]
   PLATFORM_NAME                  = MacBookAirMid2020
-  #
-  # Whether this SoC's family package found a PCIe root complex in
-  # Asahi's tree. The board DSDT declares its root bridge only when
-  # there is one to describe.
-  #
-  DEFINE NTASI_SOC_HAS_PCIE = 1
-
   PLATFORM_GUID                  = 482c40bb-f36c-4c25-bc04-2c05e75542ef
-  PLATFORM_VERSION               = 1.0
-  DSC_SPECIFICATION              = 0x00010005
-  OUTPUT_DIRECTORY               = Build/MacBookAirMid2020-$(ARCH)
-  SUPPORTED_ARCHITECTURES        = AARCH64
-  BUILD_TARGETS                  = DEBUG|RELEASE
-  SKUID_IDENTIFIER               = DEFAULT
-  FLASH_DEFINITION               = MacBookAirMid2020Pkg/MacBookAirMid2020.fdf
-  SECURE_BOOT_ENABLE             = FALSE
-  AIC_BUILD                      = TRUE #AIC build enabled by default, change to false if you want to use a vGIC
+!include ApplePlatformDefaults.pre.dsc.inc
   USES_MAC_CPU                   = TRUE # a futureproofing switch, changes SoC identifier in SMBIOS
-  NETWORK_TLS_ENABLE             = TRUE
+  DEFINE APPLE_PLATFORM_LEGACY_FEATURE_FLAGS = FALSE
+  DEFINE APPLE_PLATFORM_COMMON_BOOT_PCDS     = FALSE
 
 [BuildOptions.common]
   GCC:*_*_AARCH64_CC_FLAGS = -DSILICON_PLATFORM=8103
@@ -75,10 +61,8 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ313UnifiedDisplay|TRUE
 
 [Components.common]
-
   MacBookAirMid2020Pkg/AcpiTables/DeviceAcpiTables.inf
 
 !include MacBookAirFamilyPkg/MacBookAirFamily.dsc.inc
 !include T810XFamilyPkg/T810XFamilyPkg.dsc.inc
-!include AppleSiliconPkg/AppleSiliconPkg.dsc.inc
-!include AppleSiliconPkg/FrontpageDsc.inc
+!include ApplePlatformDefaults.post.dsc.inc

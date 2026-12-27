@@ -3445,15 +3445,17 @@ DeviceBootManagerPriorityBoot (
   mAuroraShellRequested = FALSE;
 
   //
-  // Honor UEFI BootNext (e.g. BootRamdiskHelperDxe's Boot00FE appended RAM
+  // Honor a resolvable UEFI BootNext (e.g. BootRamdiskHelperDxe's Boot00FE appended RAM
   // WinPE recovery/installer, or an OS-set BootNext) before running any hotkey
   // stall loop, CSM check, or AuroraTryPreferredArmBoot(). Returning
   // EFI_NOT_FOUND preserves *BootNext in PlatformBootManagerPriorityBoot() so
   // BdsEntry() transfers control to BootNext directly.
   //
   if (gRT != NULL) {
-    UINT16  BootNextVal  = 0;
-    UINTN   BootNextSize = sizeof (BootNextVal);
+    UINT16                        BootNextVal  = 0;
+    UINTN                         BootNextSize = sizeof (BootNextVal);
+    CHAR16                        Name[sizeof ("Boot####")];
+    EFI_BOOT_MANAGER_LOAD_OPTION  Next;
     if (!EFI_ERROR (gRT->GetVariable (
                            EFI_BOOT_NEXT_VARIABLE_NAME,
                            &gEfiGlobalVariableGuid,
@@ -3463,12 +3465,14 @@ DeviceBootManagerPriorityBoot (
                            )) &&
         (BootNextSize == sizeof (BootNextVal)))
     {
-      DEBUG ((
-        DEBUG_INFO,
-        "[Bds] BootNext=Boot%04x is set -> yielding priority boot to UEFI BootNext\n",
-        BootNextVal
-        ));
-      return EFI_NOT_FOUND;
+      // BdsEntry uses the same parser. A missing or malformed Boot####
+      // must not suppress Setup, alternate boot or the preferred ARM path.
+      UnicodeSPrint (Name, sizeof (Name), L"Boot%04x", BootNextVal);
+      if (!EFI_ERROR (EfiBootManagerVariableToLoadOption (Name, &Next))) {
+        EfiBootManagerFreeLoadOption (&Next);
+        DEBUG ((DEBUG_INFO, "[Bds] Yielding priority boot to %s\n", Name));
+        return EFI_NOT_FOUND;
+      }
     }
   }
 

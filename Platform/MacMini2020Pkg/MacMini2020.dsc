@@ -24,30 +24,13 @@
 
 [Defines]
   PLATFORM_NAME                  = MacMini2020
-  #
-  # Whether this SoC's family package found a PCIe root complex in
-  # Asahi's tree. The board DSDT declares its root bridge only when
-  # there is one to describe.
-  #
-  DEFINE NTASI_SOC_HAS_PCIE = 1
-
   PLATFORM_GUID                  = 1d0c231c-6c6f-4cbf-b147-da738f745bca
-  PLATFORM_VERSION               = 1.0
-  DSC_SPECIFICATION              = 0x00010005
-  OUTPUT_DIRECTORY               = Build/MacMini2020-$(ARCH)
-  SUPPORTED_ARCHITECTURES        = AARCH64
-  BUILD_TARGETS                  = DEBUG|RELEASE
-  SKUID_IDENTIFIER               = DEFAULT
-  FLASH_DEFINITION               = MacMini2020Pkg/MacMini2020.fdf
-  SECURE_BOOT_ENABLE             = FALSE #disable secure boot for now
-  AIC_BUILD                      = TRUE #AIC build enabled by default, change to false if you want to use a vGIC
-  NETWORK_TLS_ENABLE             = TRUE
-
+!include ApplePlatformDefaults.pre.dsc.inc
+  DEFINE APPLE_PLATFORM_LEGACY_FEATURE_FLAGS = FALSE
+  DEFINE APPLE_PLATFORM_COMMON_BOOT_PCDS     = FALSE
 
 [BuildOptions.common]
   GCC:*_*_AARCH64_CC_FLAGS = -DSILICON_PLATFORM=8103
-  #*_*_*_CC_FLAGS = -D DISABLE_NEW_DEPRECATED_INTERFACES -D HAS_MEMCPY_INTRINSICS
-
 
 [PcdsFixedAtBuild.common]
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModel|"Mac Mini (2020)"
@@ -55,27 +38,10 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku|"Mac Mini (Mac9,1)"
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Controllers|2 # M1 Max case is hardcoded for now.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Darts|4 # M1 Max case is hardcoded for now.
-  #will be changed later on, default values
-  # gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferWidth|1920
-  # gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferHeight|1080
-  # gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferPixelBpp|30
-  
-[PcdsDynamicDefault.common]
-  # #borrowed from SurfaceDuoPkg
-  # gEfiMdeModulePkgTokenSpaceGuid.PcdVideoHorizontalResolution|1920
-  # gEfiMdeModulePkgTokenSpaceGuid.PcdVideoVerticalResolution|1080
-  # gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoHorizontalResolution|1920
-  # gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoVerticalResolution|1080
-  # gEfiMdeModulePkgTokenSpaceGuid.PcdSetupConOutRow|300
-  # gEfiMdeModulePkgTokenSpaceGuid.PcdSetupConOutColumn|50
-  # gEfiMdeModulePkgTokenSpaceGuid.PcdConOutRow|300 
-  # gEfiMdeModulePkgTokenSpaceGuid.PcdConOutColumn|50
 
 [Components.common]
-
 MacMini2020Pkg/AcpiTables/DeviceAcpiTables.inf
 
 !include MacMiniFamilyPkg/MacMiniFamilyPkg.dsc.inc
 !include T810XFamilyPkg/T810XFamilyPkg.dsc.inc
-!include AppleSiliconPkg/AppleSiliconPkg.dsc.inc
-!include AppleSiliconPkg/FrontpageDsc.inc
+!include ApplePlatformDefaults.post.dsc.inc

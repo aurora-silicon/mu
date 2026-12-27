@@ -45,7 +45,18 @@ typedef struct { UINT32 a; UINT16 b,c; UINT8 d[8]; } EFI_GUID;
 #define MAX_UINTN UINTPTR_MAX
 #define ALIGN_VALUE(x,a) (((x) + (a) - 1) & ~((a) - 1))
 #define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
-#define BIT0 1U
+#define BIT0 (1U << 0)
+#define BIT1 (1U << 1)
+#define BIT2 (1U << 2)
+#define BIT3 (1U << 3)
+#define BIT4 (1U << 4)
+#define BIT5 (1U << 5)
+#define BIT6 (1U << 6)
+#define BIT7 (1U << 7)
+#define SIZE_16GB 0x400000000ULL
+#define SIZE_16KB 0x4000ULL
+#define SIZE_64KB 0x10000ULL
+#define SIZE_2MB 0x200000ULL
 #define SIGNATURE_64(a,b,c,d,e,f,g,h) ((UINT64)(a)|((UINT64)(b)<<8)|((UINT64)(c)<<16)|((UINT64)(d)<<24)|((UINT64)(e)<<32)|((UINT64)(f)<<40)|((UINT64)(g)<<48)|((UINT64)(h)<<56))
 #define ASSERT(x) assert(x)
 #define STATIC_ASSERT(x,m) _Static_assert(x,m)
@@ -71,6 +82,12 @@ typedef struct { UINT32 a; UINT16 b,c; UINT8 d[8]; } EFI_GUID;
 #define EFI_RESOURCE_ATTRIBUTE_TESTED 32
 #define EFI_HOB_TYPE_RESOURCE_DESCRIPTOR 3
 #define EfiBootServicesData 4
+#define EfiRuntimeServicesData 6
+#define SIZE_4GB 0x100000000ULL
+#define MAX(a,b) ((a)>(b)?(a):(b))
+#define MIN(a,b) ((a)<(b)?(a):(b))
+#define PcdAppleSocIdentifier 0x6020
+#define PcdAppleMtpStagingBase 0x10100000000ULL
 #define EfiReservedMemoryType 0
 typedef struct {
   int ResourceType;

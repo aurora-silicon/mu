@@ -339,6 +339,15 @@ LoadBiosConfig (
     }
   }
 
+  // A config saved by a CSM build can name a target absent from this
+  // firmware. Normalize both UI copies without rewriting the ESP on load.
+  if (!PcdGetBool (PcdAuroraCsmEnable)) {
+    Host->State.Config.CsmEnable = 0u;
+    if (Host->State.Config.DefaultBootTarget == AURORA_BOOT_TARGET_CSM) {
+      Host->State.Config.DefaultBootTarget = AURORA_BOOT_TARGET_OS;
+    }
+  }
+
   SetDebugPrintErrorLevel (AuroraBiosDebugLevelToMask (Host->State.Config.SerialDebugLevel));
   CopyMem (&Host->State.SavedConfig, &Host->State.Config, sizeof (AURORA_BIOS_CONFIG));
 }
