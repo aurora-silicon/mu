@@ -64,6 +64,7 @@
 #include "AuraRtcPublisher.h"
 #include "AuraMesaPublisher.h"
 #include "AuraMediaPublisher.h"
+#include "AuraDcpExtAcpiPublisher.h"
 
 #include <AuroraNv2Ctl.h>
 
@@ -1284,6 +1285,8 @@ AppleN1TableAdmitted (
 #define J804_MEDIA_CAP_AUDIO  (1ULL << 0)
 #define J804_MEDIA_CAP_SDXC   (1ULL << 3)
 #define J804_MEDIA_CAP_TBT1   (1ULL << 7)
+#define J804_MEDIA_CAP_TBT2   (1ULL << 8)
+#define J804_MEDIA_CAP_TBT0   (1ULL << 9)
 
 STATIC
 BOOLEAN
@@ -1320,6 +1323,10 @@ AppleJ804MediaTableAdmitted (
       RequiredCap = J804_MEDIA_CAP_SDXC;
     } else if (CompareMem (&Table->OemTableId, "J714TBT1", 8) == 0) {
       RequiredCap = J804_MEDIA_CAP_TBT1;
+    } else if (CompareMem (&Table->OemTableId, "J714TBT2", 8) == 0) {
+      RequiredCap = J804_MEDIA_CAP_TBT2;
+    } else if (CompareMem (&Table->OemTableId, "J714TBT0", 8) == 0) {
+      RequiredCap = J804_MEDIA_CAP_TBT0;
     } else {
       return TRUE;
     }
@@ -1923,6 +1930,13 @@ AcpiPlatformEntryPoint (
   EFI_STATUS  MediaAcpiStatus = AuraInstallMediaTables (AcpiTable);
   if (EFI_ERROR (MediaAcpiStatus) && (MediaAcpiStatus != EFI_NOT_FOUND)) {
     DEBUG ((DEBUG_ERROR, "Aura Media ACPI: SSDT installation failed: %r\n", MediaAcpiStatus));
+  }
+
+  // Publish external DisplayPort/HDMI audio (\_SB.DPAU, _HID "AURA8183") SSDT
+  // from live ADT /arm-io/admac-dispext* discovery. Non-fatal by construction.
+  EFI_STATUS  DpauAcpiStatus = AuraInstallDcpExtAudioTable (AcpiTable);
+  if (EFI_ERROR (DpauAcpiStatus) && (DpauAcpiStatus != EFI_NOT_FOUND)) {
+    DEBUG ((DEBUG_ERROR, "Aura DPAU ACPI: SSDT installation failed: %r\n", DpauAcpiStatus));
   }
 
   //

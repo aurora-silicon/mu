@@ -12,12 +12,14 @@
 
 #define J714S_SDXC_ECAM_BASE  0x0000000F90000000ULL
 #define J714S_TBT1_ECAM_BASE  0x0000001C60000000ULL
+#define J714S_TBT2_ECAM_BASE  0x0000001C70000000ULL
+#define J714S_TBT0_ECAM_BASE  0x0000001C50000000ULL
 
 #pragma pack (1)
 
 typedef struct {
   EFI_ACPI_MEMORY_MAPPED_CONFIGURATION_BASE_ADDRESS_TABLE_HEADER                           Header;
-  EFI_ACPI_MEMORY_MAPPED_ENHANCED_CONFIGURATION_SPACE_BASE_ADDRESS_ALLOCATION_STRUCTURE    Allocation[2];
+  EFI_ACPI_MEMORY_MAPPED_ENHANCED_CONFIGURATION_SPACE_BASE_ADDRESS_ALLOCATION_STRUCTURE    Allocation[4];
 } J714S_MCFG_TABLE;
 
 STATIC J714S_MCFG_TABLE  Mcfg = {
@@ -46,6 +48,20 @@ STATIC J714S_MCFG_TABLE  Mcfg = {
     {
       J714S_TBT1_ECAM_BASE, // Guarded apciec1 ECAM (TBT/USB4 Port 1, buses 0..15)
       1,                    // PciSegmentGroupNumber
+      0,                    // StartBusNumber
+      15,                   // EndBusNumber
+      0                     // Reserved
+    },
+    {
+      J714S_TBT2_ECAM_BASE, // Guarded apciec2 ECAM (TBT/USB4 Port 2, buses 0..15)
+      2,                    // PciSegmentGroupNumber
+      0,                    // StartBusNumber
+      15,                   // EndBusNumber
+      0                     // Reserved
+    },
+    {
+      J714S_TBT0_ECAM_BASE, // Guarded apciec0 ECAM (TBT/USB4 Port 0, buses 0..15)
+      3,                    // PciSegmentGroupNumber
       0,                    // StartBusNumber
       15,                   // EndBusNumber
       0                     // Reserved

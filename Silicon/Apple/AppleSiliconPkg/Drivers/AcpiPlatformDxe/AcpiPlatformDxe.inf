@@ -55,6 +55,8 @@
   AuraMesaPublisher.h
   AuraMediaPublisher.c
   AuraMediaPublisher.h
+  AuraDcpExtAcpiPublisher.c
+  AuraDcpExtAcpiPublisher.h
 
 [Packages]
   MdePkg/MdePkg.dec
