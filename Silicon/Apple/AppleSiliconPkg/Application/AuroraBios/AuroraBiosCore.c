@@ -18,6 +18,7 @@
 #else
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
+#include <Library/PcdLib.h>
 #include <Library/PrintLib.h>
 #endif
 
@@ -838,6 +839,11 @@ AuroraBiosStateInit (
   State->Info.SecureBootMode = AURORA_SECBOOT_MODE_DISABLED;
   State->Info.KeyProfile     = AURORA_SECBOOT_PROFILE_MS_AND_3P;
   BiosStrCpy (State->Info.SepDigestPrefix, sizeof (State->Info.SepDigestPrefix), "N/A");
+#ifdef AURORA_BIOS_HOST_TEST
+  State->Info.CsmAvailable   = TRUE;
+#else
+  State->Info.CsmAvailable   = PcdGetBool (PcdAuroraCsmEnable);
+#endif
 
   State->Mode           = AURORA_MODE_EASY;
   State->ActiveTab      = AURORA_TAB_TWEAKER;
@@ -986,7 +992,9 @@ AuroraBiosBuildLayout (
       // Row 2 controls
       AddCtrl (State, QaX + 12 + 0 * (ColW + 8), Row2Y, ColW, 28, AURORA_CTRL_TOGGLE, CTRL_SET_USB_AUTO, 0);
       AddCtrl (State, QaX + 12 + 1 * (ColW + 8), Row2Y, ColW, 28, AURORA_CTRL_CHOICE, CTRL_SET_BOOT_TIMEOUT, 0);
-      AddCtrl (State, QaX + 12 + 2 * (ColW + 8), Row2Y, ColW, 28, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_ENABLE, 0);
+      if (State->Info.CsmAvailable) {
+        AddCtrl (State, QaX + 12 + 2 * (ColW + 8), Row2Y, ColW, 28, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_ENABLE, 0);
+      }
     }
   } else {
     // ADVANCED MODE: 6 horizontal Gigabyte sub-tabs (Tweaker | Settings | Security | System Info. | Boot | Save & Exit)
@@ -1028,11 +1036,13 @@ AuroraBiosBuildLayout (
         AddCtrl (State, PaneX + 12, SetRowY + 4 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_ENTER_ONCE, 0);
         AddCtrl (State, PaneX + 12, TbtGrpY + 0 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_CHOICE, CTRL_SET_TBT_IOMMU, 0);
         AddCtrl (State, PaneX + 12, TbtGrpY + 1 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_PCIE_REBAR, 0);
-        AddCtrl (State, PaneX + 12, CsmGrpY + 0 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_NIC, 0);
-        AddCtrl (State, PaneX + 12, CsmGrpY + 1 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_PXE, 0);
-        AddCtrl (State, PaneX + 12, CsmGrpY + 2 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_AUDIO, 0);
-        AddCtrl (State, PaneX + 12, CsmGrpY + 3 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_USB, 0);
-        AddCtrl (State, PaneX + 12, CsmGrpY + 4 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_FULL_HEIGHT_SCALE, 0);
+        if (State->Info.CsmAvailable) {
+          AddCtrl (State, PaneX + 12, CsmGrpY + 0 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_NIC, 0);
+          AddCtrl (State, PaneX + 12, CsmGrpY + 1 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_PXE, 0);
+          AddCtrl (State, PaneX + 12, CsmGrpY + 2 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_AUDIO, 0);
+          AddCtrl (State, PaneX + 12, CsmGrpY + 3 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_USB, 0);
+          AddCtrl (State, PaneX + 12, CsmGrpY + 4 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_FULL_HEIGHT_SCALE, 0);
+        }
         AddCtrl (State, PaneX + 12, BtnY, 280, 34, AURORA_CTRL_BUTTON, CTRL_BTN_SCAN_USB, 0);
         AddCtrl (State, PaneX + 308, BtnY, 280, 34, AURORA_CTRL_BUTTON, CTRL_BTN_LOAD_DEFAULTS, 0);
         break;
@@ -1058,7 +1068,8 @@ AuroraBiosBuildLayout (
         INT32   BootRowY = 156;
         INT32   BootStep = 30;
         INT32   BootRowH = 26;
-        INT32   ListY    = BootRowY + 11 * BootStep + 34;  // 520
+        INT32   TopRows  = State->Info.CsmAvailable ? 11 : 3;
+        INT32   ListY    = BootRowY + TopRows * BootStep + 34;  // 520 (CSM) or 280 (no CSM)
         INT32   ListStep = 30;
         INT32   BtnY     = H - 96;
         INT32   AvailH   = BtnY - 8 - ListY;
@@ -1079,22 +1090,28 @@ AuroraBiosBuildLayout (
         AddCtrl (State, PaneX + 12, BootRowY +  0 * BootStep, PaneW - 24, BootRowH, AURORA_CTRL_CHOICE, CTRL_SET_DEFAULT_TARGET, 0);
         AddCtrl (State, PaneX + 12, BootRowY +  1 * BootStep, PaneW - 24, BootRowH, AURORA_CTRL_CHOICE, CTRL_SET_ARM_BOOT_ORDER, 0);
         AddCtrl (State, PaneX + 12, BootRowY +  2 * BootStep, PaneW - 24, BootRowH, AURORA_CTRL_CHOICE, CTRL_SET_BOOT_TIMEOUT, 0);
-        AddCtrl (State, PaneX + 12, BootRowY +  3 * BootStep, PaneW - 24, BootRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_ENABLE, 0);
-        AddCtrl (State, PaneX + 12, BootRowY +  4 * BootStep, PaneW - 24, BootRowH, AURORA_CTRL_CHOICE, CTRL_SET_CSM_BOOT_ORDER, 0);
-        AddCtrl (State, PaneX + 12, BootRowY +  5 * BootStep, PaneW - 24, BootRowH, AURORA_CTRL_CHOICE, CTRL_SET_CSM_BOOT_MODE, 0);
-        AddCtrl (State, PaneX + 12, BootRowY +  6 * BootStep, PaneW - 24, BootRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_TSO, 0);
-        AddCtrl (State, PaneX + 12, BootRowY +  7 * BootStep, PaneW - 24, BootRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_HW_MMU, 0);
-        AddCtrl (State, PaneX + 12, BootRowY +  8 * BootStep, PaneW - 24, BootRowH, AURORA_CTRL_CHOICE, CTRL_SET_CSM_VCPUS, 0);
-        AddCtrl (State, PaneX + 12, BootRowY +  9 * BootStep, PaneW - 24, BootRowH, AURORA_CTRL_CHOICE, CTRL_SET_CSM_RAM, 0);
-        AddCtrl (State, PaneX + 12, BootRowY + 10 * BootStep, PaneW - 24, BootRowH, AURORA_CTRL_CHOICE, CTRL_SET_CSM_ISO, 0);
+        if (State->Info.CsmAvailable) {
+          AddCtrl (State, PaneX + 12, BootRowY +  3 * BootStep, PaneW - 24, BootRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_ENABLE, 0);
+          AddCtrl (State, PaneX + 12, BootRowY +  4 * BootStep, PaneW - 24, BootRowH, AURORA_CTRL_CHOICE, CTRL_SET_CSM_BOOT_ORDER, 0);
+          AddCtrl (State, PaneX + 12, BootRowY +  5 * BootStep, PaneW - 24, BootRowH, AURORA_CTRL_CHOICE, CTRL_SET_CSM_BOOT_MODE, 0);
+          AddCtrl (State, PaneX + 12, BootRowY +  6 * BootStep, PaneW - 24, BootRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_TSO, 0);
+          AddCtrl (State, PaneX + 12, BootRowY +  7 * BootStep, PaneW - 24, BootRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_HW_MMU, 0);
+          AddCtrl (State, PaneX + 12, BootRowY +  8 * BootStep, PaneW - 24, BootRowH, AURORA_CTRL_CHOICE, CTRL_SET_CSM_VCPUS, 0);
+          AddCtrl (State, PaneX + 12, BootRowY +  9 * BootStep, PaneW - 24, BootRowH, AURORA_CTRL_CHOICE, CTRL_SET_CSM_RAM, 0);
+          AddCtrl (State, PaneX + 12, BootRowY + 10 * BootStep, PaneW - 24, BootRowH, AURORA_CTRL_CHOICE, CTRL_SET_CSM_ISO, 0);
+        }
         for (B = 0; B < MaxVis; B++) {
           AddCtrl (State, PaneX + 12, ListY + (INT32)B * ListStep, PaneW - 24, 26, AURORA_CTRL_BOOT_ROW, CTRL_BOOT_ROW_BASE + B, BaseIdx + B);
         }
         AddCtrl (State, PaneX + 12,  BtnY, 136, 32, AURORA_CTRL_BUTTON, CTRL_BTN_BOOT_UP, 0);
         AddCtrl (State, PaneX + 158, BtnY, 136, 32, AURORA_CTRL_BUTTON, CTRL_BTN_BOOT_DOWN, 0);
         AddCtrl (State, PaneX + 304, BtnY, 186, 32, AURORA_CTRL_BUTTON, CTRL_BTN_BOOT_NOW, 0);
-        AddCtrl (State, PaneX + 500, BtnY, 174, 32, AURORA_CTRL_BUTTON, CTRL_BTN_LAUNCH_CSM, 0);
-        AddCtrl (State, PaneX + 684, BtnY, 174, 32, AURORA_CTRL_BUTTON, CTRL_BTN_LAUNCH_SHELL, 0);
+        if (State->Info.CsmAvailable) {
+          AddCtrl (State, PaneX + 500, BtnY, 174, 32, AURORA_CTRL_BUTTON, CTRL_BTN_LAUNCH_CSM, 0);
+          AddCtrl (State, PaneX + 684, BtnY, 174, 32, AURORA_CTRL_BUTTON, CTRL_BTN_LAUNCH_SHELL, 0);
+        } else {
+          AddCtrl (State, PaneX + 500, BtnY, 174, 32, AURORA_CTRL_BUTTON, CTRL_BTN_LAUNCH_SHELL, 0);
+        }
         break;
       }
 
@@ -1300,7 +1317,10 @@ ActivateControl (
 
     case CTRL_SET_DEFAULT_TARGET: {
       UINT32  Next = (State->Config.DefaultBootTarget + (Dir < 0 ? 3u : 1u)) % 4u;
-      if (Next == AURORA_BOOT_TARGET_CSM && IsSecureBootEnforced (State)) {
+      if (Next == AURORA_BOOT_TARGET_CSM && !State->Info.CsmAvailable) {
+        Next = (Next + (Dir < 0 ? 3u : 1u)) % 4u;
+        AuroraBiosSetStatus (State, "Default Boot Target updated", T->AccentHi);
+      } else if (Next == AURORA_BOOT_TARGET_CSM && IsSecureBootEnforced (State)) {
         Next = (Next + (Dir < 0 ? 3u : 1u)) % 4u;
         AuroraBiosSetStatus (State, "CSM boot target unavailable while Secure Boot is Enforced", T->Amber);
       } else {
@@ -1351,6 +1371,10 @@ ActivateControl (
       return;
 
     case CTRL_SET_CSM_ENABLE:
+      if (!State->Info.CsmAvailable) {
+        AuroraBiosSetStatus (State, "Aurora CSM is not enabled in this firmware build", T->Red);
+        return;
+      }
       if (State->Config.CsmEnable == 0u && IsSecureBootEnforced (State)) {
         AuroraBiosSetStatus (
           State,
@@ -1613,6 +1637,10 @@ ActivateControl (
       return;
 
     case CTRL_BTN_LAUNCH_CSM:
+      if (!State->Info.CsmAvailable) {
+        AuroraBiosSetStatus (State, "Aurora CSM is not enabled in this firmware build", T->Red);
+        return;
+      }
       if (IsSecureBootEnforced (State)) {
         AuroraBiosSetStatus (
           State,
@@ -3297,7 +3325,9 @@ RenderEasyMode (
         PrimaryLabel = "UEFI Internal Shell";
       } else if (State->Config.DefaultBootTarget == AURORA_BOOT_TARGET_BIOS) {
         PrimaryLabel = "Aurora UEFI Setup";
-      } else if (State->Config.DefaultBootTarget == AURORA_BOOT_TARGET_CSM && State->Config.CsmEnable != 0u) {
+      } else if (State->Info.CsmAvailable &&
+                 State->Config.DefaultBootTarget == AURORA_BOOT_TARGET_CSM &&
+                 State->Config.CsmEnable != 0u) {
         PrimaryLabel = "Aurora CSM (x86/x64)";
       } else if (State->Config.ArmPreferredBootLabel[0] != '\0') {
         PrimaryLabel = State->Config.ArmPreferredBootLabel;
@@ -3736,7 +3766,9 @@ RenderAdvancedMode (
     }
 
     DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 10 * Step, T->TextSec, "Aurora CSM Engine (x86/x64)");
-    if (State->Config.CsmEnable == 0u) {
+    if (!State->Info.CsmAvailable) {
+      DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx, Sy + 10 * Step, T->TextMuted, "Not Built  (Native ARM64 UEFI)");
+    } else if (State->Config.CsmEnable == 0u) {
       DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx, Sy + 10 * Step, T->TextMuted, "Disabled  (Native ARM64 UEFI Only)");
     } else {
       BiosStrCpy (Tmp, sizeof (Tmp), (State->Info.CsmTsoSupported && State->Config.CsmTsoEnable) ? "HW TSO" : "SW Order");
@@ -3774,8 +3806,10 @@ RenderAdvancedMode (
         BiosStrCat (Tmp, sizeof (Tmp), State->Config.ArmPreferredBootLabel);
         BiosStrCat (Tmp, sizeof (Tmp), ")");
       }
-      BiosStrCat (Tmp, sizeof (Tmp), "  |  CSM: ");
-      BiosStrCat (Tmp, sizeof (Tmp), CsmStr);
+      if (State->Info.CsmAvailable) {
+        BiosStrCat (Tmp, sizeof (Tmp), "  |  CSM: ");
+        BiosStrCat (Tmp, sizeof (Tmp), CsmStr);
+      }
       DrawTextClipped (Buf, W, H, &mAuroraFontBody, Vx, Sy + 11 * Step, (PaneX + PaneW - 14) - Vx, T->TextPri, Tmp);
     }
 
@@ -3817,11 +3851,14 @@ RenderAdvancedMode (
   } else if (State->ActiveTab == AURORA_TAB_SETTINGS) {
     FillRect (Buf, W, H, PaneX + 12, 326, PaneW - 24, 1, T->Divider);
     DrawTextFace (Buf, W, H, &mAuroraFontBold, PaneX + 16, 333, T->WarmHi, "Thunderbolt / PCIe eGPU (IOMMU & ReBAR)");
-    FillRect (Buf, W, H, PaneX + 12, 425, PaneW - 24, 1, T->Divider);
-    DrawTextFace (Buf, W, H, &mAuroraFontBold, PaneX + 16, 432, T->WarmHi, "CSM Guest Peripherals & Networking");
+    if (State->Info.CsmAvailable) {
+      FillRect (Buf, W, H, PaneX + 12, 425, PaneW - 24, 1, T->Divider);
+      DrawTextFace (Buf, W, H, &mAuroraFontBold, PaneX + 16, 432, T->WarmHi, "CSM Guest Peripherals & Networking");
+    }
   } else if (State->ActiveTab == AURORA_TAB_BOOT) {
-    FillRect (Buf, W, H, PaneX + 12, 488, PaneW - 24, 1, T->Divider);
-    DrawTextFace (Buf, W, H, &mAuroraFontBold, PaneX + 16, 495, T->WarmHi, "UEFI Boot Option Priorities (Double-Click to Boot)");
+    INT32  BootDivY = State->Info.CsmAvailable ? 488 : 248;
+    FillRect (Buf, W, H, PaneX + 12, BootDivY, PaneW - 24, 1, T->Divider);
+    DrawTextFace (Buf, W, H, &mAuroraFontBold, PaneX + 16, BootDivY + 7, T->WarmHi, "UEFI Boot Option Priorities (Double-Click to Boot)");
   }
 
   // Render all registered Advanced Mode controls

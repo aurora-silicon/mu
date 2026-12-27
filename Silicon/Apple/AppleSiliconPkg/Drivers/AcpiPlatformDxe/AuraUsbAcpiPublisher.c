@@ -2266,8 +2266,6 @@ BuildDynamicUsbBoardFromAdt (
   UINT64     CommonPmgrAddrs[AURA_USB_MAX_PORTS_CAP];
   UINTN      CommonPmgrCount = 0;
   UINT64     Axi2afPort2Alias = 0;
-  CONST VOID *AliasProp;
-  UINTN      AliasLen = 0;
 
   ZeroMem (OutBoard, sizeof (*OutBoard));
 
@@ -2313,10 +2311,7 @@ BuildDynamicUsbBoardFromAdt (
     }
   }
 
-  AliasProp = dt_get_prop ("/chosen", "aura,axi2af-port2-alias", &AliasLen);
-  if ((AliasProp != NULL) && (AliasLen == sizeof (Axi2afPort2Alias))) {
-    CopyMem (&Axi2afPort2Alias, AliasProp, sizeof (Axi2afPort2Alias));
-  } else if ((ChipId == 0x6030U) || (ChipId == 0x6031U) || (ChipId == 0x6034U)) {
+  if ((ChipId == 0x6030U) || (ChipId == 0x6031U) || (ChipId == 0x6034U)) {
     /* Aura hv.c maps Port 2 axi2af at 0xF00100000 to avoid vGIC GICD @ 0xF00000000. */
     Axi2afPort2Alias = 0x0000000F00100000ULL;
   }

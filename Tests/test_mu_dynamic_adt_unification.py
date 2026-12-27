@@ -34,7 +34,7 @@ Failure modes pinned BEFORE modifying production DXE code (per AGENTS.md):
   M1  AppleMtpHidDxe.c contains a hardcoded "J815" board string check for
       SMC GPIO reset instead of using PCD + live ADT properties.
   M2  AppleMtpHidDxe.c misses function-ipd-pwr-seq-control on /arm-io/mtp or
-      /arm-io/mtp/iop-mtp-nub/multi-touch, misses /chosen/aura,mtp-require-smc-gpio-reset,
+      /arm-io/mtp/iop-mtp-nub/multi-touch,
       misfires on empty (0-byte) function-ipd-pwr-seq-control, or falsely
       matches plain function-afe-reset (breaking J813/J516c UEFI SimplePointer).
 
@@ -929,9 +929,6 @@ static const char *g_target_type = NULL;
 static const char *g_ipd_pwr_seq_node = NULL;
 static size_t      g_ipd_pwr_seq_len = 0;
 static bool        g_has_afe_reset = false;
-static bool        g_has_chosen_override = false;
-static UINT32      g_chosen_override_val = 0;
-static size_t      g_chosen_override_len = 4;
 
 static dt_node_t *dt_get(const char *Name) {
   if (!strcmp(Name, "/")) return &n_root;
@@ -955,10 +952,6 @@ static void *dt_prop(dt_node_t *Node, const char *Key, UINTN *Len) {
     if (Len) *Len = strlen(g_target_type) + 1;
     return (void *)g_target_type;
   }
-  if (Node == &n_chosen && !strcmp(Key, "aura,mtp-require-smc-gpio-reset") && g_has_chosen_override) {
-    if (Len) *Len = g_chosen_override_len;
-    return &g_chosen_override_val;
-  }
   if (!strcmp(Key, "function-ipd-pwr-seq-control") && g_ipd_pwr_seq_node && !strcmp(Node->path, g_ipd_pwr_seq_node)) {
     if (Len) *Len = g_ipd_pwr_seq_len;
     return dummy_fn;
@@ -980,9 +973,6 @@ static void reset_mtp(void) {
   g_ipd_pwr_seq_node = NULL;
   g_ipd_pwr_seq_len = 0;
   g_has_afe_reset = false;
-  g_has_chosen_override = false;
-  g_chosen_override_val = 0;
-  g_chosen_override_len = 4;
 }
 
 int main(void) {
@@ -1021,17 +1011,6 @@ int main(void) {
     g_ipd_pwr_seq_len = 0;
     assert(!MtpBoardRequiresSmcGpioReset());
   }
-
-  /* M2c: /chosen/aura,mtp-require-smc-gpio-reset live ADT policy */
-  reset_mtp();
-  g_has_chosen_override = true; g_chosen_override_val = 1; g_chosen_override_len = 4;
-  assert(MtpBoardRequiresSmcGpioReset());
-
-  g_chosen_override_val = 0; g_chosen_override_len = 4;
-  assert(!MtpBoardRequiresSmcGpioReset());
-
-  g_chosen_override_val = 0; g_chosen_override_len = 2; /* malformed fails closed */
-  assert(MtpBoardRequiresSmcGpioReset());
 
   printf("{\"suite\":\"mtp-dynamic-adt\",\"result\":\"passed\"}\n");
   return 0;

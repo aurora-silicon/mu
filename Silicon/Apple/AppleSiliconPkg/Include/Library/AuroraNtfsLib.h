@@ -12,10 +12,36 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
-#ifndef AURORA_NTFS_READER_H_
-#define AURORA_NTFS_READER_H_
+#ifndef AURORA_NTFS_LIB_H_
+#define AURORA_NTFS_LIB_H_
 
-#include "AuroraBiosConfig.h"
+#ifdef AURORA_BIOS_HOST_TEST
+#ifndef AURORA_BIOS_HOST_TYPES_DEFINED
+#define AURORA_BIOS_HOST_TYPES_DEFINED
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+typedef uint8_t   UINT8;
+typedef uint16_t  UINT16;
+typedef uint32_t  UINT32;
+typedef uint64_t  UINT64;
+typedef int8_t    INT8;
+typedef int16_t   INT16;
+typedef int32_t   INT32;
+typedef int64_t   INT64;
+typedef size_t    UINTN;
+typedef bool      BOOLEAN;
+#define VOID      void
+#ifndef TRUE
+#define TRUE  true
+#endif
+#ifndef FALSE
+#define FALSE false
+#endif
+#endif  // AURORA_BIOS_HOST_TYPES_DEFINED
+#else
+#include <Uefi.h>
+#endif
 
 typedef BOOLEAN (*AURORA_NTFS_READ_FN) (
   VOID    *Context,
@@ -94,4 +120,4 @@ AuroraNtfsListExtInDir (
   UINT32               MaxEntries
   );
 
-#endif  // AURORA_NTFS_READER_H_
+#endif  // AURORA_NTFS_LIB_H_

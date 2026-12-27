@@ -46,6 +46,7 @@ FEATURES = {
     "j813-unified-display": ("BLD_*_NTASI_J813_UNIFIED_DISPLAY", "bool"),
     "j813-gpu-local-pool":  ("BLD_*_NTASI_J813_GPU_LOCAL_POOL", "bool"),
     "j813-audio":           ("BLD_*_NTASI_J813_AUDIO", "bool"),
+    "csm":                  ("BLD_*_AURORA_CSM_ENABLE", "bool"),
 }
 
 # Shorthand that expands to several features. "media" was the only one the

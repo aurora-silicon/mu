@@ -124,7 +124,6 @@ FvNameGuid         = 84c90f2e-22a5-4c84-a199-a17f7ea7cf6d
   DEFINE PLATFORM_ENABLE_TYPEC = TRUE
   DEFINE PLATFORM_ENABLE_MTP_HID = FALSE
   DEFINE PLATFORM_ENABLE_SERIAL_DXE = FALSE
-  DEFINE PLATFORM_ENABLE_COLORBARS = FALSE
   DEFINE PLATFORM_ENABLE_GENERIC_ACPI = TRUE
 
   !include AppleSiliconPkg/AppleSiliconFvMain.fdf.inc
@@ -202,7 +201,6 @@ FvNameGuid         = 84c90f2e-22a5-4c84-a199-a17f7ea7cf6d
   #
   # Bds
   #
-  #INF AppleSiliconPkg/Drivers/ColorbarsDxe/ColorbarsDxe.inf
 
   # DT
   #INF EmbeddedPkg/Drivers/DtPlatformDxe/DtPlatformDxe.inf

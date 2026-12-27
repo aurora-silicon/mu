@@ -14,7 +14,11 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
-#include "AuroraNtfsReader.h"
+#ifdef AURORA_BIOS_HOST_TEST
+#include "../../Include/Library/AuroraNtfsLib.h"
+#else
+#include <Library/AuroraNtfsLib.h>
+#endif
 
 #ifdef AURORA_BIOS_HOST_TEST
 #include <stdlib.h>

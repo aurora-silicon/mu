@@ -58,12 +58,16 @@
 #include <Protocol/SimpleTextInEx.h>
 #include <Protocol/UsbIo.h>
 
+#ifdef AURORA_CSM_ENABLE
 #include <AuroraCsmCtl.h>
+#endif
 #include "AuroraBiosConfig.h"
 #include "AuroraMtpInput.h"
 
 STATIC EFI_GUID  mAuroraBiosConfigGuid = AURORA_BIOS_CONFIG_GUID_INIT;
+#ifdef AURORA_CSM_ENABLE
 STATIC EFI_GUID  mAuroraCsmFileGuid    = AURORA_CSM_FILE_GUID_INIT;
+#endif
 STATIC EFI_GUID  mSimpleNetworkGuid    = EFI_SIMPLE_NETWORK_PROTOCOL_GUID;
 STATIC EFI_GUID  mPxeBaseCodeGuid      = EFI_PXE_BASE_CODE_PROTOCOL_GUID;
 
@@ -844,8 +848,10 @@ ClassifyBootDevicePath (
           if (CompareGuid (FvGuid, PcdGetPtr (PcdShellFile))) {
             IsShell = TRUE;
             Kind    = AURORA_MEDIA_SHELL;
-          } else if (CompareGuid (FvGuid, &mAuroraCsmFileGuid)) {
+#ifdef AURORA_CSM_ENABLE
+          } else if (PcdGetBool (PcdAuroraCsmEnable) && CompareGuid (FvGuid, &mAuroraCsmFileGuid)) {
             Kind = AURORA_MEDIA_CSM;
+#endif
           }
         }
       } else if (Type == MESSAGING_DEVICE_PATH) {
@@ -1439,32 +1445,36 @@ PopulateTelemetryAndBootOptions (
       Host->State.Info.VirtSupported = ((Call.Arg1 & AURORA_NV2_CTL_CAP_SUPPORTED) != 0);
       Host->State.Info.VirtArmed     = ((Call.Arg1 & AURORA_NV2_CTL_CAP_ARMED) != 0);
     }
-    ZeroMem (&Call, sizeof (Call));
-    Call.Arg0 = AURORA_CSM_CTL_MAGIC;
-    Call.Arg1 = AURORA_CSM_CTL_OP_QUERY;
-    ArmCallHvc (&Call);
-    if (Call.Arg0 == AURORA_CSM_CTL_ACK) {
-      Host->State.Info.CsmTsoSupported = ((Call.Arg1 & AURORA_CSM_CTL_CAP_TSO_SUP) != 0);
-      Host->State.Info.CsmTsoActive    = ((Call.Arg1 & AURORA_CSM_CTL_CAP_TSO_ACTIVE) != 0);
-      Host->State.Info.CsmMaxVcpus     = (Call.Arg2 > 4ULL) ? 4u : ((Call.Arg2 > 0ULL) ? (UINT32)Call.Arg2 : 1u);
-    }
+#ifdef AURORA_CSM_ENABLE
+    if (PcdGetBool (PcdAuroraCsmEnable)) {
+      ZeroMem (&Call, sizeof (Call));
+      Call.Arg0 = AURORA_CSM_CTL_MAGIC;
+      Call.Arg1 = AURORA_CSM_CTL_OP_QUERY;
+      ArmCallHvc (&Call);
+      if (Call.Arg0 == AURORA_CSM_CTL_ACK) {
+        Host->State.Info.CsmTsoSupported = ((Call.Arg1 & AURORA_CSM_CTL_CAP_TSO_SUP) != 0);
+        Host->State.Info.CsmTsoActive    = ((Call.Arg1 & AURORA_CSM_CTL_CAP_TSO_ACTIVE) != 0);
+        Host->State.Info.CsmMaxVcpus     = (Call.Arg2 > 4ULL) ? 4u : ((Call.Arg2 > 0ULL) ? (UINT32)Call.Arg2 : 1u);
+      }
 #if defined(__aarch64__) || defined(_M_ARM64)
-    {
-      UINT64  CurEl = 0;
-      UINT64  Mmfr0 = 0;
-      __asm__ volatile ("mrs %0, CurrentEL\n\tmrs %1, id_aa64mmfr0_el1" : "=r" (CurEl), "=r" (Mmfr0));
-      Host->State.Info.CsmHwMmuSupported = ((((CurEl >> 2) & 3ULL) == 1ULL) && (((Mmfr0 >> 28) & 0xFULL) != 0xFULL));
+      {
+        UINT64  CurEl = 0;
+        UINT64  Mmfr0 = 0;
+        __asm__ volatile ("mrs %0, CurrentEL\n\tmrs %1, id_aa64mmfr0_el1" : "=r" (CurEl), "=r" (Mmfr0));
+        Host->State.Info.CsmHwMmuSupported = ((((CurEl >> 2) & 3ULL) == 1ULL) && (((Mmfr0 >> 28) & 0xFULL) != 0xFULL));
+      }
+#endif
     }
 #endif
   }
 
   // Discover .iso files on mounted SimpleFileSystem roots (\ and \ISOs) for the Boot tab ISO picker
-  {
+  Host->State.CsmIsoCount = 0u;
+  if (PcdGetBool (PcdAuroraCsmEnable)) {
     EFI_HANDLE  *FsHandles = NULL;
     UINTN       FsCount    = 0;
     UINTN       FsIdx;
 
-    Host->State.CsmIsoCount = 0u;
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &FsCount, &FsHandles)) &&
         FsHandles != NULL) {
       STATIC CONST CHAR16  *Dirs[2] = { L"\\", L"\\ISOs" };
@@ -1556,7 +1566,7 @@ PopulateTelemetryAndBootOptions (
     FreePool (Handles);
 
     // Expose removable USB block disk alongside discovered .iso files in CSM Boot Media picker
-    if (HasRemovableUsbDisk && Host->State.CsmIsoCount < AURORA_BIOS_MAX_CSM_ISOS) {
+    if (PcdGetBool (PcdAuroraCsmEnable) && HasRemovableUsbDisk && Host->State.CsmIsoCount < AURORA_BIOS_MAX_CSM_ISOS) {
       BOOLEAN  Dup = FALSE;
       UINT32   K;
       for (K = 0; K < Host->State.CsmIsoCount; K++) {
@@ -2073,6 +2083,7 @@ ClearGopScreen (
          );
 }
 
+#ifdef AURORA_CSM_ENABLE
 STATIC
 VOID
 LaunchAuroraCsmApp (
@@ -2084,6 +2095,10 @@ LaunchAuroraCsmApp (
   MEDIA_FW_VOL_FILEPATH_DEVICE_PATH  FileNode;
   EFI_DEVICE_PATH_PROTOCOL           *CsmPath     = NULL;
   EFI_HANDLE                         CsmHandle    = NULL;
+
+  if (!PcdGetBool (PcdAuroraCsmEnable)) {
+    return;
+  }
 
   Status = gBS->HandleProtocol (ImageHandle, &gEfiLoadedImageProtocolGuid, (VOID **)&LoadedImage);
   if (EFI_ERROR (Status) || LoadedImage == NULL) {
@@ -2102,6 +2117,7 @@ LaunchAuroraCsmApp (
     gBS->StartImage (CsmHandle, NULL, NULL);
   }
 }
+#endif // AURORA_CSM_ENABLE
 
 STATIC
 VOID
@@ -3018,6 +3034,8 @@ AuroraBiosEntryPoint (
 
           if (Ent->MediaKind == AURORA_MEDIA_USB && Host->State.Config.ExternalUsbBoot == 0u) {
             AuroraBiosSetStatus (&Host->State, "External USB Boot is disabled in Settings", 0x00EF4444u);
+          } else if (Ent->MediaKind == AURORA_MEDIA_CSM && !PcdGetBool (PcdAuroraCsmEnable)) {
+            AuroraBiosSetStatus (&Host->State, "Aurora CSM is not enabled in this firmware build", 0x00EF4444u);
           } else if (Ent->MediaKind == AURORA_MEDIA_CSM && IsUefiSecureBootEnforced ()) {
             DEBUG ((DEBUG_ERROR, "[AURORA SETUP] Blocked CSM boot option while UEFI Secure Boot is Enforced\r\n"));
             AuroraBiosSetStatus (&Host->State, "CSM boot blocked while UEFI Secure Boot is Enforced", 0x00EF4444u);
@@ -3098,6 +3116,22 @@ AuroraBiosEntryPoint (
 
       case AURORA_ACTION_LAUNCH_CSM:
         Host->State.PendingAction = AURORA_ACTION_NONE;
+#ifndef AURORA_CSM_ENABLE
+        AuroraBiosSetStatus (
+          &Host->State,
+          "Aurora CSM is not enabled in this firmware build (rebuild with -D AURORA_CSM_ENABLE=TRUE)",
+          0x00EF4444u
+          );
+        break;
+#else
+        if (!PcdGetBool (PcdAuroraCsmEnable)) {
+          AuroraBiosSetStatus (
+            &Host->State,
+            "Aurora CSM is not enabled in this firmware build (rebuild with -D AURORA_CSM_ENABLE=TRUE)",
+            0x00EF4444u
+            );
+          break;
+        }
         if (IsUefiSecureBootEnforced ()) {
           DEBUG ((DEBUG_ERROR, "[AURORA SETUP] Blocked AuroraCsm launch while UEFI Secure Boot is Enforced\r\n"));
           AuroraBiosSetStatus (
@@ -3119,6 +3153,7 @@ AuroraBiosEntryPoint (
         Host->State.FullRedrawNeeded = TRUE;
         AuroraBiosSetStatus (&Host->State, "Aurora CSM session returned to Setup", 0x00F59E0Bu);
         break;
+#endif // AURORA_CSM_ENABLE
 
       case AURORA_ACTION_LAUNCH_SHELL:
         Host->State.PendingAction = AURORA_ACTION_NONE;

@@ -38,7 +38,7 @@
 #include <Protocol/SimpleTextIn.h>
 #include <Protocol/SimpleTextInEx.h>
 
-#include "../../Application/AuroraBios/AuroraNtfsReader.h"
+#include <Library/AuroraNtfsLib.h>
 #include "AppleMtpConInCore.h"
 
 STATIC_ASSERT (
@@ -1266,7 +1266,6 @@ MtpBoardRequiresSmcGpioReset (
     "/arm-io/mtp",
   };
   dt_node_t    *Root;
-  dt_node_t    *Chosen;
   UINTN        Idx;
   UINTN        Len;
   CONST UINT8  *Prop;
@@ -1278,23 +1277,6 @@ MtpBoardRequiresSmcGpioReset (
   Root = dt_get ("/");
   if (Root == NULL) {
     return FALSE;
-  }
-
-  // Optional live-ADT override so shared firmware images can gate SMC GPIO
-  // reset sequencing without hardcoded board-name string checks.
-  Chosen = dt_find (Root, "/chosen");
-  if (Chosen != NULL) {
-    Len  = 0u;
-    Prop = (CONST UINT8 *)dt_prop (Chosen, "aura,mtp-require-smc-gpio-reset", &Len);
-    if (Prop != NULL) {
-      if (Len != sizeof (UINT32)) {
-        return TRUE;
-      }
-
-      if (MtpRdLe32Local (Prop) != 0u) {
-        return TRUE;
-      }
-    }
   }
 
   // Boards declaring an IPD power-sequence GPIO under /arm-io/dockchannel-mtp
@@ -1454,23 +1436,6 @@ MtpControlBootstrapTrackpad (
     ));
 
   return Dev->Core.MultiTouch.Ready ? EFI_SUCCESS : EFI_DEVICE_ERROR;
-}
-
-STATIC
-BOOLEAN
-MtpHasCarrierInputMailbox (
-  VOID
-  )
-{
-  dt_node_t  *Chosen;
-  UINTN      Size = 0u;
-
-  Chosen = dt_get ("/chosen");
-  if (Chosen == NULL) {
-    return FALSE;
-  }
-
-  return (dt_node_prop (Chosen, "aura,windows-input-v1", &Size) != NULL);
 }
 
 STATIC
@@ -1697,16 +1662,7 @@ AppleMtpHidDxeInitialize (
   (VOID)SystemTable;
 
   //
-  // Gate 1: Skip DockChannel if Aura exposes an EL2 carrier input mailbox
-  // (/chosen/aura,windows-input-v1) instead of direct DockChannel access.
-  //
-  if (MtpHasCarrierInputMailbox ()) {
-    DEBUG ((DEBUG_INFO, "MTPHID: carrier input mailbox present; leaving DockChannel untouched\n"));
-    return EFI_SUCCESS;
-  }
-
-  //
-  // Gate 2: Respect Aura's explicit /chosen/aura,windows-mtp-disabled policy.
+  // Gate 1: Respect Aura's explicit /chosen/aura,windows-mtp-disabled policy.
   //
   if (MtpPolicyDisabledInAdt ()) {
     DEBUG ((DEBUG_INFO, "MTPHID: disabled by /chosen/%a\n", AURA_MTP_DISABLED_PROPERTY));

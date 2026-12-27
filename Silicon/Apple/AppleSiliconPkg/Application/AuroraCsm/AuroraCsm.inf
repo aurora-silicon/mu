@@ -50,6 +50,7 @@
   AppleDTLib
   ArmHvcLib
   AuroraKblHwLib
+  AuroraNtfsLib
   BaseLib
   BaseMemoryLib
   CacheMaintenanceLib

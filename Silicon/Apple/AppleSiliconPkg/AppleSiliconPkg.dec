@@ -169,6 +169,11 @@
   # before continuing to the OS. FALSE preserves instant unattended boot.
   gAppleSiliconPkgTokenSpaceGuid.PcdAuroraBootToBios|FALSE|BOOLEAN|0x00004735
 
+  # Opt-in build gate for Aurora CSM (x86/x86_64 Compatibility Support Module).
+  # FALSE (default) omits AuroraCsm.inf (~54.7k LOC) from the firmware volume
+  # and disables CSM POST/UI/launch paths; pass -D AURORA_CSM_ENABLE=TRUE to opt in.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAuroraCsmEnable|FALSE|BOOLEAN|0x00004798
+
   # Platform-specific reserved physical staging window for MTP preboot firmware
   # handoff (0 disables staging-area writes on platforms without a carveout).
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase|0x0|UINT64|0x00004736

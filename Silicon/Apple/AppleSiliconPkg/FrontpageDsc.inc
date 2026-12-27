@@ -1,5 +1,14 @@
 # Copyright (c) 2026 Aurora Silicon
 
+[Defines]
+!ifndef AURORA_CSM_ENABLE
+  DEFINE AURORA_CSM_ENABLE = FALSE
+!endif
+
+!if $(AURORA_CSM_ENABLE) == TRUE
+[BuildOptions.common]
+  *_*_*_CC_FLAGS = -DAURORA_CSM_ENABLE=1
+!endif
 
 [LibraryClasses.common]
   #
@@ -148,6 +157,7 @@
 !ifdef $(AURORA_BOOT_TO_BIOS)
   gAppleSiliconPkgTokenSpaceGuid.PcdAuroraBootToBios|$(AURORA_BOOT_TO_BIOS)
 !endif
+  gAppleSiliconPkgTokenSpaceGuid.PcdAuroraCsmEnable|$(AURORA_CSM_ENABLE)
 
 [Components.common]
 
@@ -155,7 +165,9 @@
   MdeModulePkg/Universal/BootManagerPolicyDxe/BootManagerPolicyDxe.inf
 
   AppleSiliconPkg/Application/AuroraBios/AuroraBios.inf
+!if $(AURORA_CSM_ENABLE) == TRUE
   AppleSiliconPkg/Application/AuroraCsm/AuroraCsm.inf
+!endif
 
   # Native ARM64 UEFI USB-Ethernet + IPv4 Real PXE Stack (also bridges to AuroraCsm e1000/PXE)
   MdeModulePkg/Bus/Usb/UsbNetwork/NetworkCommon/NetworkCommon.inf

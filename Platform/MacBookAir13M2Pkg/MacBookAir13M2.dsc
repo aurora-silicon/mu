@@ -209,7 +209,6 @@ GenericBoardPkg/AcpiTables/DeviceAcpiTables.inf
 # re-run FS0:\startup.nsh and recurse. HelloWorld prints one line and exits.
 #
 MdeModulePkg/Application/HelloWorld/HelloWorld.inf
-AppleSiliconPkg/Application/StorageProbe/StorageProbe.inf
 
 #
 #

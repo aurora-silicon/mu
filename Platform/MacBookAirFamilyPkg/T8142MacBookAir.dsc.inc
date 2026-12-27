@@ -49,7 +49,6 @@
 
   # Diagnostic/ramdisk test apps (built only; not placed in the FDF).
   MdeModulePkg/Application/HelloWorld/HelloWorld.inf
-  AppleSiliconPkg/Application/StorageProbe/StorageProbe.inf
 
 !if $(NTASI_AURA_WINDOWS) == TRUE
 [LibraryClasses.AARCH64]

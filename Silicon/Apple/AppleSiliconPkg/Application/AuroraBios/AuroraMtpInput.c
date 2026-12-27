@@ -7,7 +7,11 @@
 **/
 
 #include "AuroraMtpInput.h"
-#include "AuroraNtfsReader.h"
+#ifdef AURORA_BIOS_HOST_TEST
+#include "../../Include/Library/AuroraNtfsLib.h"
+#else
+#include <Library/AuroraNtfsLib.h>
+#endif
 
 #ifdef AURORA_BIOS_HOST_TEST
 #include <string.h>
