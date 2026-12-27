@@ -387,9 +387,11 @@ STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
     .MaxPorts             = 2U,
     .MaxSections          = 64U,
     .TypecOemTableId      = "J813TYPC",
-    .TypecHid             = "AURA8158",
+    .TypecHid             = "AURAUSBC",
+    .TypecCid             = "AURA8158",
     .Usb4OemTableId       = "J813USB4",
-    .Usb4Hid              = "AURA8159",
+    .Usb4Hid              = "AURAUSB4",
+    .Usb4Cid              = "AURA8159",
     .AtcPortBase          = 0x0000000400000000ULL,
     .AtcPortStride        = 0x0000000008000000ULL,
     .Axi2afAliasPort      = 0xFFU,
@@ -438,9 +440,11 @@ STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
     .MaxPorts             = 2U,
     .MaxSections          = 64U,
     .TypecOemTableId      = "J815TYPC",
-    .TypecHid             = "AURA8158",
+    .TypecHid             = "AURAUSBC",
+    .TypecCid             = "AURA8158",
     .Usb4OemTableId       = "J815USB4",
-    .Usb4Hid              = "AURA8159",
+    .Usb4Hid              = "AURAUSB4",
+    .Usb4Cid              = "AURA8159",
     .AtcPortBase          = 0x0000000400000000ULL,
     .AtcPortStride        = 0x0000000008000000ULL,
     .Axi2afAliasPort      = 0xFFU,
@@ -489,9 +493,11 @@ STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
     .MaxPorts             = 4U,
     .MaxSections          = 128U,
     .TypecOemTableId      = "J704TYPC",
-    .TypecHid             = "AURA8158",
+    .TypecHid             = "AURAUSBC",
+    .TypecCid             = "AURA8158",
     .Usb4OemTableId       = "J704USB4",
-    .Usb4Hid              = "AURA8159",
+    .Usb4Hid              = "AURAUSB4",
+    .Usb4Cid              = "AURA8159",
     .AtcPortBase          = 0x0000000400000000ULL,
     .AtcPortStride        = 0x0000000008000000ULL,
     .Axi2afAliasPort      = 0xFFU,
@@ -540,9 +546,11 @@ STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
     .MaxPorts             = 3U,                                               \
     .MaxSections          = 128U,                                             \
     .TypecOemTableId      = (TypecTid),                                       \
-    .TypecHid             = "AURA6038",                                       \
+    .TypecHid             = "AURAUSBC",                                       \
+    .TypecCid             = "AURA6038",                                       \
     .Usb4OemTableId       = (Usb4Tid),                                        \
-    .Usb4Hid              = "AURA6039",                                       \
+    .Usb4Hid              = "AURAUSB4",                                       \
+    .Usb4Cid              = "AURA6039",                                       \
     .AtcPortBase          = 0x0000000700000000ULL,                            \
     .AtcPortStride        = 0x0000000400000000ULL,                            \
     /* Stage-2 alias set up by Aura hv.c so Port 2 axi2af avoids vGIC GICD @ 0xF00000000. */ \
@@ -601,9 +609,11 @@ STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
     .MaxPorts             = 3U,                                               \
     .MaxSections          = 128U,                                             \
     .TypecOemTableId      = (TypecTid),                                       \
-    .TypecHid             = "AURA6038",                                       \
+    .TypecHid             = "AURAUSBC",                                       \
+    .TypecCid             = "AURA6038",                                       \
     .Usb4OemTableId       = (Usb4Tid),                                        \
-    .Usb4Hid              = "AURA6039",                                       \
+    .Usb4Hid              = "AURAUSB4",                                       \
+    .Usb4Cid              = "AURA6039",                                       \
     .AtcPortBase          = 0x0000000700000000ULL,                            \
     .AtcPortStride        = 0x0000000400000000ULL,                            \
     /* Stage-2 alias set up by Aura hv.c so Port 2 axi2af avoids vGIC GICD @ 0xF00000000. */ \
@@ -662,7 +672,8 @@ STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
     .TypecHid             = "AURAUSBC",
     .TypecCid             = "AURA6038",
     .Usb4OemTableId       = "J804USB4",
-    .Usb4Hid              = "AURA8159",
+    .Usb4Hid              = "AURAUSB4",
+    .Usb4Cid              = "AURA8159",
     .AtcPortBase          = 0x0000000400000000ULL,
     .AtcPortStride        = 0x0000000008000000ULL,
     /* Live J804 ADT: atc-phy0=0x400..., atc-phy1=0x408..., atc-phy3=0x410... */
@@ -1603,8 +1614,12 @@ InstallTypecSsdt (
   if (!EFI_ERROR (Status)) {
     DEBUG ((
       DEBUG_INIT | DEBUG_INFO,
-      "Aura USB-C ACPI (%a): %a (TYPC) published, guest_mask=0x%x, handoff=0x%lx\n",
-      Board->BoardName, Board->TypecHid, GuestPortMask, HandoffBase
+      "Aura USB-C ACPI (%a): %a/%a (TYPC) published, guest_mask=0x%x, handoff=0x%lx\n",
+      Board->BoardName,
+      Board->TypecHid,
+      (Board->TypecCid != NULL) ? Board->TypecCid : "-",
+      GuestPortMask,
+      HandoffBase
       ));
   }
 
@@ -1771,8 +1786,12 @@ InstallUsb4Ssdt (
     }
     DEBUG ((
       DEBUG_INIT | DEBUG_INFO,
-      "Aura USB4 ACPI (%a): %a (USB4) published, guest_mask=0x%x, handoff=0x%lx, iommu=%u, rebar=%u, mmio64[0]=0x%lx+%uMiB\n",
-      Board->BoardName, Board->Usb4Hid, GuestPortMask, HandoffBase,
+      "Aura USB4 ACPI (%a): %a/%a (USB4) published, guest_mask=0x%x, handoff=0x%lx, iommu=%u, rebar=%u, mmio64[0]=0x%lx+%uMiB\n",
+      Board->BoardName,
+      Board->Usb4Hid,
+      (Board->Usb4Cid != NULL) ? Board->Usb4Cid : "-",
+      GuestPortMask,
+      HandoffBase,
       (Policy != NULL) ? Policy->IommuMode : 0U,
       (Policy != NULL) ? Policy->ResizableBarEnable : 0U,
       (Policy != NULL) ? Policy->Ports[0].Mmio64Base : 0ULL,
@@ -2134,6 +2153,95 @@ ResolvePmgrSpan (
   return TRUE;
 }
 
+#define AURA_CD3217_MAX_I2C_BUSES  4U
+
+typedef struct {
+  UINT32  I2cBusIndex;
+  UINT64  I2cBase;
+  UINT64  I2cSize;
+  UINT32  I2cIrq;
+  UINT32  PortMask;
+  UINT8   HpmI2cAddr[AURA_USB_MAX_PORTS_CAP];
+} AURA_CD3217_DISCOVERY;
+
+/*
+ * Probe live ADT for M1/M2 (T8103/T8112/T600x/T602x) CD3217 Type-C port
+ * controllers wired behind /arm-io/i2cN/hpmBusManager/hpm{0..3}.
+ *
+ * Returns TRUE when an I2C-attached CD3217 controller and at least one hpmN
+ * child node are discovered, populating OutInfo with the I2C MMIO window,
+ * optional <1020 IRQ, port bitmask, and per-port I2C target addresses.
+ */
+STATIC
+BOOLEAN
+DiscoverCd3217HpmController (
+  OUT AURA_CD3217_DISCOVERY  *OutInfo
+  )
+{
+  UINT32  Bus;
+
+  if (OutInfo == NULL) {
+    return FALSE;
+  }
+
+  ZeroMem (OutInfo, sizeof (*OutInfo));
+  for (Bus = 0; Bus < AURA_CD3217_MAX_I2C_BUSES; Bus++) {
+    CHAR8      I2cPath[32];
+    CHAR8      MgrPath[48];
+    dt_node_t  *I2cNode;
+    dt_node_t  *MgrNode;
+    UINT64     Base = 0;
+    UINT64     Size = 0;
+    UINT32     Irq  = 0;
+    UINT32     PortMask = 0;
+    UINT32     p;
+
+    AsciiSPrint (MgrPath, sizeof (MgrPath), "/arm-io/i2c%u/hpmBusManager", Bus);
+    MgrNode = dt_get (MgrPath);
+    if (MgrNode == NULL) {
+      continue;
+    }
+
+    AsciiSPrint (I2cPath, sizeof (I2cPath), "/arm-io/i2c%u", Bus);
+    I2cNode = dt_get (I2cPath);
+    if ((I2cNode == NULL) || (dt_node_reg (I2cNode, 0, &Base, &Size) != 0) || (Size == 0)) {
+      continue;
+    }
+
+    (VOID)ReadNodeIrqAt (I2cNode, 0, &Irq);
+
+    for (p = 0; p < AURA_USB_MAX_PORTS_CAP; p++) {
+      CHAR8        HpmPath[64];
+      dt_node_t    *HpmNode;
+      CONST UINT8  *AddrProp;
+      UINTN        AddrLen = 0;
+
+      AsciiSPrint (HpmPath, sizeof (HpmPath), "/arm-io/i2c%u/hpmBusManager/hpm%u", Bus, p);
+      HpmNode = dt_get (HpmPath);
+      if (HpmNode == NULL) {
+        continue;
+      }
+
+      PortMask |= (1U << p);
+      AddrProp  = (CONST UINT8 *)dt_node_prop (HpmNode, "hpm-iic-addr", &AddrLen);
+      if ((AddrProp != NULL) && (AddrLen >= 1U)) {
+        OutInfo->HpmI2cAddr[p] = AddrProp[0];
+      }
+    }
+
+    if (PortMask != 0U) {
+      OutInfo->I2cBusIndex = Bus;
+      OutInfo->I2cBase     = Base;
+      OutInfo->I2cSize     = Size;
+      OutInfo->I2cIrq      = Irq;
+      OutInfo->PortMask    = PortMask;
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
 STATIC
 BOOLEAN
 BuildDynamicUsbBoardFromAdt (
@@ -2164,11 +2272,27 @@ BuildDynamicUsbBoardFromAdt (
   ZeroMem (OutBoard, sizeof (*OutBoard));
 
   /* Dynamic Ace3 SPMI USB-C requires /arm-io/nub-spmi-a0 (M3/M4/M5/M6 family).
-   * Older CD3217 I2C Macs (T8103/T8112/T600x/T602x) wire their HPMs behind
-   * /arm-io/i2cN/hpmBusManager rather than SPMI, and stay skipped here until
-   * AppleTypeC.sys implements an I2C transport for CD3217 port controllers. */
+   * Older M1/M2 CD3217 I2C Macs (T8103/T8112/T600x/T602x) wire their HPMs
+   * behind /arm-io/i2cN/hpmBusManager rather than SPMI. Discover and record
+   * the CD3217 bus cleanly here, but withhold AURAUSBC publication (fail
+   * closed) until AppleTypeC.sys implements an I2C transport for CD3217
+   * (currently AppleTypeC.sys maps _CRS mem[0] unconditionally as Ace3 SPMI). */
   SpmiA0 = dt_get ("/arm-io/nub-spmi-a0");
   if ((SpmiA0 == NULL) || (dt_node_reg (SpmiA0, 0, &Base, &Size) != 0) || (Size == 0)) {
+    AURA_CD3217_DISCOVERY  Cd3217;
+    if (DiscoverCd3217HpmController (&Cd3217)) {
+      DEBUG ((
+        DEBUG_INIT | DEBUG_INFO,
+        "Aura USB-C ADT (0x%04x/%02x): discovered M1/M2 CD3217 I2C HPM on i2c%u (0x%lx+0x%lx irq=%u ports=0x%x); withholding AURAUSBC until AppleTypeC I2C transport lands\n",
+        ChipId,
+        BoardId,
+        Cd3217.I2cBusIndex,
+        Cd3217.I2cBase,
+        Cd3217.I2cSize,
+        Cd3217.I2cIrq,
+        Cd3217.PortMask
+        ));
+    }
     return FALSE;
   }
   if (!ReadNodeIrqAt (SpmiA0, 1, &Irq0) && !ReadNodeIrqAt (SpmiA0, 0, &Irq0)) {

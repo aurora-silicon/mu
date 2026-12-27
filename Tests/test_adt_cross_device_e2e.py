@@ -471,7 +471,7 @@ int main (int argc, char **argv) {
             tdp = Path(td)
             amls = {}
             for key, asl in asl_tables.items():
-                subprocess.run(["iasl", "-p", str(tdp / key), str(asl)], check=True, capture_output=True)
+                subprocess.run(["iasl", "-vw", "6035", "-p", str(tdp / key), str(asl)], check=True, capture_output=True)
                 amls[key] = tdp / f"{key}.aml"
 
             def flatten_mu(name: str) -> str:

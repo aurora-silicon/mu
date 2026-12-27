@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// J313 (MacBookAir10,1, T8103, Apple M1 G13G) unified GPU + Display ACPI device (AURA8101).
+// J313 (MacBookAir10,1, T8103, Apple M1 G13G) unified GPU + Display ACPI device
+// (_HID "AURAAGX0", _CID "AURA8101", SSDT "AURA810F").
 // Published only when built with PcdAppleJ313UnifiedDisplay=TRUE and Aura sets
 // /chosen/aura,windows-unified-display-v1 = 1 (4-byte LE), exact T8103/J313
 // identity (chip 0x8103, board 0x26), /arm-io/dcp, /arm-io/disp0, /arm-io/sgx,
@@ -38,7 +39,8 @@ DefinitionBlock ("GPUF.aml", "SSDT", 2, "AURORA", "AURA810F", 1)
     {
         Device (GPU0)
         {
-            Name (_HID, "AURA8101")
+            Name (_HID, "AURAAGX0")
+            Name (_CID, "AURA8101")
             Name (_UID, Zero)
             Name (_CCA, One)
             Name (_STA, 0x0F)
