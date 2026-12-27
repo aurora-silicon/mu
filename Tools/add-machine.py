@@ -112,7 +112,10 @@ def retarget_soc(dst: Path, platform: str, old_pkg: str, new_pkg: str,
     text = text.replace(old_pkg, new_pkg)
     text = text.replace(f"{old_name}_SYSTEM_MEMORY_SIZE", f"{new_name}_SYSTEM_MEMORY_SIZE")
     define = f"  DEFINE {new_name}_SYSTEM_MEMORY_SIZE = {memory_size}\n"
-    if f"{new_name}_SYSTEM_MEMORY_SIZE =" not in text:
+    # Replace the template value even if its DEFINE uses padded columns.
+    size_line = rf"^([ \t]*DEFINE[ \t]+{re.escape(new_name)}_SYSTEM_MEMORY_SIZE[ \t]*=[ \t]*)\S+"
+    text, replaced = re.subn(size_line, lambda m: m[1] + memory_size, text, flags=re.M)
+    if not replaced:
         # Every generated family takes its size this way; a template that
         # hardcoded one leaves the DEFINE absent and the build unresolved.
         if "!include ApplePlatformDefaults.pre.dsc.inc\n" in text:
