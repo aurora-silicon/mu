@@ -137,17 +137,27 @@ def retarget_family(dst: Path, platform: str, new_pkg: str) -> None:
                   lambda m: m.group(1) + new_pkg, fdf.read_text(encoding="utf-8"))
     fdf.write_text(text, encoding="utf-8")
 
-    # The include's basename is not derivable from the package name:
-    # MacBookAirFamilyPkg spells its file MacBookAirFamily.dsc.inc while every
-    # other family repeats the full package name. Read what is actually there.
-    incs = sorted((REPO / "Platform" / new_pkg).glob("*.dsc.inc"))
-    if len(incs) != 1:
-        raise SystemExit(
-            f"{new_pkg} has {len(incs)} .dsc.inc files; expected exactly one")
+    # The include's basename is not always derivable from the package name:
+    # MacBookAirFamilyPkg spells its chassis include MacBookAirFamily.dsc.inc
+    # and also carries SoC-specific overlays (e.g. T8142MacBookAir.dsc.inc).
+    # Prefer the package-matching basename before falling back to a single
+    # glob match.
+    family_dir = REPO / "Platform" / new_pkg
+    preferred = [
+        family_dir / f"{new_pkg}.dsc.inc",
+        family_dir / f"{new_pkg.removesuffix('Pkg')}.dsc.inc",
+    ]
+    inc = next((p for p in preferred if p.is_file()), None)
+    if inc is None:
+        incs = sorted(family_dir.glob("*.dsc.inc"))
+        if len(incs) != 1:
+            raise SystemExit(
+                f"{new_pkg} has {len(incs)} .dsc.inc files; expected exactly one")
+        inc = incs[0]
 
     dsc = dst / f"{platform}.dsc"
-    text = re.sub(r"^!include\s+\w+FamilyPkg/\S+\.dsc\.inc",
-                  f"!include {new_pkg}/{incs[0].name}",
+    text = re.sub(r"^!include\s+(?!T[0-9A-Fa-fX]{4}FamilyPkg/)\w+FamilyPkg/\S+\.dsc\.inc",
+                  f"!include {new_pkg}/{inc.name}",
                   dsc.read_text(encoding="utf-8"), count=1, flags=re.M)
     dsc.write_text(text, encoding="utf-8")
 
@@ -324,11 +334,12 @@ def generate(device: str, dts: Path, template: str, platform: str,
 
     if not laptop:
         inf = dst / "AcpiTables" / "DeviceAcpiTables.inf"
-        text = inf.read_text(encoding="utf-8")
-        for table in LAPTOP_ONLY:
-            text = text.replace(f"  {table}\n", "")
-            (dst / "AcpiTables" / table).unlink(missing_ok=True)
-        inf.write_text(text)
+        if inf.is_file():
+            text = inf.read_text(encoding="utf-8")
+            for table in LAPTOP_ONLY:
+                text = text.replace(f"  {table}\n", "")
+                (dst / "AcpiTables" / table).unlink(missing_ok=True)
+            inf.write_text(text, encoding="utf-8")
 
     if soc_pkg:
         old = template_soc_pkg(REPO / "Platform" / f"{tspec['platform']}Pkg"

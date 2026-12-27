@@ -3,12 +3,22 @@
 
   SoC family packages include this file from Library/MemoryInitPeiLib/MemoryInitPeiLib.c
   after:
-    - including their <Library/<SoC>FamilyVirtualMemoryMapDefines.h>
+    - including their <Library/<SoC>FamilyVirtualMemoryMapDefines.h> (when used)
     - defining MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS
     - defining APPLE_MEMINIT_MAP_MMIO_RANGES() using MAP_DEVICE_RANGE(Base, Size)
-    - optionally defining APPLE_MEMINIT_SOC_NAME (string literal for diagnostics)
-    - optionally defining APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF to 1 when
-      NTASI_ENABLE_WIRELESS_DART_HANDOFF is enabled on a wireless-capable SoC
+    - optionally defining:
+        APPLE_MEMINIT_SOC_NAME
+        APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF
+        APPLE_MEMINIT_WIRELESS_DART_BASE
+        APPLE_MEMINIT_ENABLE_AGBP / APPLE_MEMINIT_AGBP_GENERATION /
+          APPLE_MEMINIT_AGBP_ALLOW_LOWER_GUEST_BASE
+        APPLE_MEMINIT_FD_ALLOC_TYPE
+        APPLE_MEMINIT_MTP_BASE_EXPR
+        APPLE_MEMINIT_MTP_REQUIRE_ADT_NODE
+        APPLE_MEMINIT_MTP_SIZE
+        APPLE_MEMINIT_POST_MTP_HOOK(SystemMemoryTop, FdTop, UefiMemoryBase, UefiMemorySize)
+        APPLE_MEMINIT_EXTRA_VMAP_HOOK(VirtualMemoryTable, IndexPtr, CacheAttributes)
+        APPLE_MEMINIT_CUSTOM_APPENDED_RAMDISK_HOOK(FdTop, SystemMemoryTop, ResourceAttributes)
 
   Copyright (c) amarioguy (Arminder Singh) 2022.
   Copyright (c) 2026 Aurora Silicon.
@@ -30,6 +40,10 @@
 #include <AppendedRamdisk.h>
 #include <IndustryStandard/AuraMtpHandoff.h>
 
+#if defined (APPLE_MEMINIT_ENABLE_AGBP) && APPLE_MEMINIT_ENABLE_AGBP
+#include <IndustryStandard/GpuBackingPool.h>
+#endif
+
 #if defined (APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF) && APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF
 #include <Library/NtasiWirelessReservationLib.h>
 #include <IndustryStandard/WirelessHandoff.h>
@@ -39,19 +53,140 @@
 #define APPLE_MEMINIT_SOC_NAME  "Apple"
 #endif
 
-#ifndef EFI_NOT_FOUND
-#define EFI_NOT_FOUND  ((EFI_STATUS)(0x8000000000000000ULL | 14ULL))
+#ifndef APPLE_MEMINIT_FD_ALLOC_TYPE
+#define APPLE_MEMINIT_FD_ALLOC_TYPE  EfiBootServicesData
 #endif
 
-#ifndef EFI_ABORTED
-#define EFI_ABORTED    ((EFI_STATUS)(0x8000000000000000ULL | 21ULL))
+#ifndef APPLE_MEMINIT_MTP_BASE_EXPR
+#define APPLE_MEMINIT_MTP_BASE_EXPR  FixedPcdGet64 (PcdAppleMtpStagingBase)
+#endif
+
+#ifndef APPLE_MEMINIT_MTP_REQUIRE_ADT_NODE
+#define APPLE_MEMINIT_MTP_REQUIRE_ADT_NODE  1
+#endif
+
+#ifndef APPLE_MEMINIT_MTP_SIZE
+#define APPLE_MEMINIT_MTP_SIZE  AURA_J813_MTP_RESERVED_SIZE
+#endif
+
+#ifndef APPLE_MEMINIT_AGBP_ALLOW_LOWER_GUEST_BASE
+#define APPLE_MEMINIT_AGBP_ALLOW_LOWER_GUEST_BASE  0
 #endif
 
 #define DDR_ATTRIBUTES_CACHED    ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK
 #define DDR_ATTRIBUTES_UNCACHED  ARM_MEMORY_REGION_ATTRIBUTE_UNCACHED_UNBUFFERED
 
+#ifndef APPLE_MEMINIT_CUSTOM_APPENDED_RAMDISK_HOOK
 STATIC CONST EFI_GUID  mNtasiAppendedRamdiskLocationHobGuid =
   NTASI_APPENDED_RAMDISK_LOCATION_HOB_GUID;
+#endif
+
+#if defined (APPLE_MEMINIT_ENABLE_AGBP) && APPLE_MEMINIT_ENABLE_AGBP
+STATIC BOOLEAN                    mGpuBackingPoolValid;
+STATIC NTASI_GPU_BACKING_POOL_V1  mGpuBackingPool;
+
+STATIC CONST EFI_GUID  mNtasiGpuBackingPoolHobGuid =
+  NTASI_GPU_BACKING_POOL_HOB_GUID;
+
+//
+// Validate and copy the 128-byte AGBP v1 header at SystemMemoryTop while the
+// pre-MMU physical identity view is still available. The 1..4 GiB data extent
+// is intentionally not added to the generic virtual-memory map. A missing or
+// malformed header leaves the pool withheld and NTAS0024 unpublished; boot
+// continues.
+//
+STATIC VOID
+NtasiValidateEarlyGpuBackingPool (
+  IN EFI_PHYSICAL_ADDRESS  SystemMemoryBase,
+  IN EFI_PHYSICAL_ADDRESS  SystemMemoryTop
+  )
+{
+  CONST struct boot_args           *BootArgs;
+  CONST NTASI_GPU_BACKING_POOL_V1  *Header;
+  UINT64                           MemSizeActual;
+  UINT64                           PhysicalTop;
+  UINT64                           GuestBase;
+  UINT32                           ChipId;
+  UINT8                            Variant;
+
+  mGpuBackingPoolValid = FALSE;
+  BootArgs             = (CONST struct boot_args *)(UINTN)FixedPcdGet64 (PcdBootArgsPointer);
+  if (BootArgs == NULL) {
+    return;
+  }
+
+  switch (BootArgs->revision) {
+    case 1: MemSizeActual = BootArgs->rv1.mem_size_actual; break;
+    case 2: MemSizeActual = BootArgs->rv2.mem_size_actual; break;
+    case 3: MemSizeActual = BootArgs->rv3.mem_size_actual; break;
+    default: return;
+  }
+
+  PhysicalTop = (SystemMemoryBase & ~(SIZE_4GB - 1)) + MemSizeActual;
+  if ((SystemMemoryTop > PhysicalTop) ||
+      (NTASI_GPU_BACKING_POOL_V1_RESERVATION_SIZE > PhysicalTop - SystemMemoryTop))
+  {
+    return;
+  }
+
+  Header    = (CONST VOID *)(UINTN)SystemMemoryTop;
+  ChipId    = FixedPcdGet32 (PcdAppleSocIdentifier);
+  Variant   = ((ChipId & 0xFU) == 1U) ? (UINT8)'C' :
+              (((ChipId & 0xFU) == 2U) ? (UINT8)'D' : (UINT8)'S');
+  GuestBase = SystemMemoryBase;
+#if APPLE_MEMINIT_AGBP_ALLOW_LOWER_GUEST_BASE
+  if ((Header->GuestMemoryBase <= SystemMemoryBase) &&
+      ((Header->GuestMemoryBase & ~(SIZE_4GB - 1)) == (SystemMemoryBase & ~(SIZE_4GB - 1))))
+  {
+    GuestBase = Header->GuestMemoryBase;
+  }
+#endif
+
+  if (!NtasiValidateGpuBackingPoolV1 (
+         Header,
+         SystemMemoryTop,
+         GuestBase,
+         PhysicalTop,
+         ChipId,
+         (UINT16)(APPLE_MEMINIT_AGBP_GENERATION),
+         Variant
+         ))
+  {
+    DEBUG ((
+      DEBUG_ERROR,
+      "MemoryInitPeiLib: AGBP v1 header invalid; pool withheld (sig 0x%x base 0x%lx guest 0x%lx/0x%lx top 0x%lx/0x%lx orig 0x%lx)\n",
+      Header->Signature,
+      Header->ReservationBase,
+      Header->GuestMemoryBase,
+      SystemMemoryBase,
+      Header->PhysicalMemoryTop,
+      PhysicalTop,
+      Header->OriginalGuestTop
+      ));
+    return;
+  }
+
+  if (((Header->GpuInitdataSize != 0) &&
+       ((Header->GpuInitdataBase < Header->ReservationBase + Header->ReservationSize) &&
+        (Header->ReservationBase < Header->GpuInitdataBase + Header->GpuInitdataSize))) ||
+      ((Header->WirelessSize != 0) &&
+       ((Header->WirelessBase < Header->ReservationBase + Header->ReservationSize) &&
+        (Header->ReservationBase < Header->WirelessBase + Header->WirelessSize))))
+  {
+    DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: AGBP overlaps a fixed handoff; pool withheld\n"));
+    return;
+  }
+
+  mGpuBackingPool      = *Header;
+  mGpuBackingPoolValid = TRUE;
+  DEBUG ((
+    DEBUG_INFO,
+    "MemoryInitPeiLib: authenticated AGBP v1 at 0x%lx/+0x%lx\n",
+    mGpuBackingPool.ReservationBase,
+    mGpuBackingPool.ReservationSize
+    ));
+}
+#endif
 
 #if defined (APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF) && APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF
 STATIC CONST EFI_GUID  mNtasiWirelessDartReservationHobGuid =
@@ -92,14 +227,13 @@ InitMmu (
 //
 // Carve [ReservedRegionBase, +ReservedRegionSize) out of the system memory HOB
 // that covers it and describe it as reserved.
-//   EFI_SUCCESS   - carved and reserved cleanly
-//   EFI_ABORTED   - system memory overlaps only in part (cannot safely reserve)
-//   EFI_NOT_FOUND - no system memory HOB overlaps the range
+//   TRUE  - carved and reserved cleanly
+//   FALSE - invalid range, outside system memory, or only partially covered
 //
-STATIC EFI_STATUS
+STATIC BOOLEAN
 ReserveMemoryRegion (
   IN EFI_PHYSICAL_ADDRESS  ReservedRegionBase,
-  IN UINT32                ReservedRegionSize
+  IN UINT64                ReservedRegionSize
   )
 {
   EFI_RESOURCE_ATTRIBUTE_TYPE  ResourceAttributes;
@@ -107,6 +241,10 @@ ReserveMemoryRegion (
   EFI_PHYSICAL_ADDRESS         ResourceTop;
   EFI_PEI_HOB_POINTERS         NextHob;
   UINT64                       ResourceLength;
+
+  if ((ReservedRegionSize == 0) || (ReservedRegionBase > MAX_UINT64 - ReservedRegionSize)) {
+    return FALSE;
+  }
 
   ReservedRegionTop = ReservedRegionBase + ReservedRegionSize;
 
@@ -148,7 +286,7 @@ ReserveMemoryRegion (
         ReservedRegionBase,
         ReservedRegionSize
         );
-      return EFI_SUCCESS;
+      return TRUE;
     }
 
     NextHob.Raw = GET_NEXT_HOB (NextHob);
@@ -171,7 +309,7 @@ ReserveMemoryRegion (
         NextHob.ResourceDescriptor->PhysicalStart,
         NextHob.ResourceDescriptor->PhysicalStart + NextHob.ResourceDescriptor->ResourceLength
         ));
-      return EFI_ABORTED;
+      return FALSE;
     }
 
     NextHob.Raw = GET_NEXT_HOB (NextHob);
@@ -183,7 +321,7 @@ ReserveMemoryRegion (
     ReservedRegionBase,
     ReservedRegionTop
     ));
-  return EFI_NOT_FOUND;
+  return FALSE;
 }
 
 //
@@ -230,7 +368,7 @@ ReserveBootHandoff (
       ((Base < FdTop) && (PcdGet64 (PcdFdBaseAddress) < Top)) ||
       (UefiMemorySize > MAX_UINT64 - UefiMemoryBase) ||
       ((Base < UefiMemoryBase + UefiMemorySize) && (UefiMemoryBase < Top)) ||
-      EFI_ERROR (ReserveMemoryRegion (Base, (UINT32)Size)))
+      !ReserveMemoryRegion (Base, Size))
   {
     DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: copied boot handoff conflicts with reserved memory\n"));
     return EFI_COMPROMISED_DATA;
@@ -241,10 +379,10 @@ ReserveBootHandoff (
 }
 
 //
-// Reserve the 2 MiB MTP carveout ([1 MiB firmware staging | 1 MiB RTKit grant
-// pool]) at FixedPcdGet64 (PcdAppleMtpStagingBase) when configured, not
-// disabled by Aura (/chosen/aura,windows-mtp-disabled), and /arm-io/mtp exists
-// in the live ADT.
+// Reserve the MTP carveout at APPLE_MEMINIT_MTP_BASE_EXPR (size
+// APPLE_MEMINIT_MTP_SIZE) when configured, not disabled by Aura
+// (/chosen/aura,windows-mtp-disabled), and (unless disabled by
+// APPLE_MEMINIT_MTP_REQUIRE_ADT_NODE == 0) /arm-io/mtp exists in the live ADT.
 //
 STATIC EFI_STATUS
 ReserveMtpHandoff (
@@ -262,7 +400,7 @@ ReserveMtpHandoff (
   UINT64       Top;
   UINT64       SystemMemoryBase;
 
-  Base = FixedPcdGet64 (PcdAppleMtpStagingBase);
+  Base = (UINT64)(APPLE_MEMINIT_MTP_BASE_EXPR);
   if (Base == 0) {
     return EFI_SUCCESS;
   }
@@ -292,15 +430,17 @@ ReserveMtpHandoff (
     }
   }
 
+#if APPLE_MEMINIT_MTP_REQUIRE_ADT_NODE
   if (dt_get ("/arm-io/mtp") == NULL) {
     return EFI_SUCCESS;
   }
+#endif
 
-  if (Base > MAX_UINT64 - AURA_J813_MTP_RESERVED_SIZE) {
+  if (Base > MAX_UINT64 - (UINT64)(APPLE_MEMINIT_MTP_SIZE)) {
     return EFI_COMPROMISED_DATA;
   }
 
-  Top              = Base + AURA_J813_MTP_RESERVED_SIZE;
+  Top              = Base + (UINT64)(APPLE_MEMINIT_MTP_SIZE);
   SystemMemoryBase = PcdGet64 (PcdSystemMemoryBase);
   if (SystemMemoryTop < SystemMemoryBase) {
     return EFI_COMPROMISED_DATA;
@@ -315,7 +455,7 @@ ReserveMtpHandoff (
       ((Base < FdTop) && (PcdGet64 (PcdFdBaseAddress) < Top)) ||
       (UefiMemorySize > MAX_UINT64 - UefiMemoryBase) ||
       ((Base < UefiMemoryBase + UefiMemorySize) && (UefiMemoryBase < Top)) ||
-      EFI_ERROR (ReserveMemoryRegion (Base, (UINT32)AURA_J813_MTP_RESERVED_SIZE)))
+      !ReserveMemoryRegion (Base, (UINT64)(APPLE_MEMINIT_MTP_SIZE)))
   {
     DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: active MTP conflicts with guest memory\n"));
     return EFI_COMPROMISED_DATA;
@@ -340,11 +480,20 @@ MemoryPeim (
   EFI_PHYSICAL_ADDRESS                 SystemMemoryTop;
   EFI_PHYSICAL_ADDRESS                 ResourceTop;
   BOOLEAN                              Found;
+#ifndef APPLE_MEMINIT_CUSTOM_APPENDED_RAMDISK_HOOK
   CONST NTASI_APPENDED_RAMDISK_HEADER  *AppendedHeader;
   UINT64                               AppendedReservationSize;
   EFI_PHYSICAL_ADDRESS                 AppendedTop;
   NTASI_APPENDED_RAMDISK_LOCATION      AppendedLocation;
+#endif
   EFI_STATUS                           Status;
+
+#if defined (APPLE_MEMINIT_ENABLE_AGBP) && APPLE_MEMINIT_ENABLE_AGBP
+  NtasiValidateEarlyGpuBackingPool (
+    PcdGet64 (PcdSystemMemoryBase),
+    PcdGet64 (PcdSystemMemoryBase) + PcdGet64 (PcdSystemMemorySize)
+    );
+#endif
 
 #if defined (APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF) && APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF
   {
@@ -403,6 +552,31 @@ MemoryPeim (
       );
   }
 
+#if defined (APPLE_MEMINIT_ENABLE_AGBP) && APPLE_MEMINIT_ENABLE_AGBP
+  if (mGpuBackingPoolValid) {
+    BuildResourceDescriptorHob (
+      EFI_RESOURCE_SYSTEM_MEMORY,
+      ResourceAttributes,
+      mGpuBackingPool.ReservationBase,
+      mGpuBackingPool.ReservationSize
+      );
+    BuildMemoryAllocationHob (
+      mGpuBackingPool.ReservationBase,
+      mGpuBackingPool.ReservationSize,
+      EfiReservedMemoryType
+      );
+    if (BuildGuidDataHob (
+          &mNtasiGpuBackingPoolHobGuid,
+          &mGpuBackingPool,
+          sizeof (mGpuBackingPool)
+          ) == NULL)
+    {
+      DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: AGBP HOB allocation failed; NTAS0024 pool withheld\n"));
+      mGpuBackingPoolValid = FALSE;
+    }
+  }
+#endif
+
   SystemMemoryTop = (EFI_PHYSICAL_ADDRESS)PcdGet64 (PcdSystemMemoryBase) +
                     (EFI_PHYSICAL_ADDRESS)PcdGet64 (PcdSystemMemorySize);
   FdTop           = (EFI_PHYSICAL_ADDRESS)PcdGet64 (PcdFdBaseAddress) +
@@ -453,7 +627,7 @@ MemoryPeim (
         BuildMemoryAllocationHob (
           PcdGet64 (PcdFdBaseAddress),
           PcdGet32 (PcdFdSize),
-          EfiBootServicesData
+          APPLE_MEMINIT_FD_ALLOC_TYPE
           );
         Found = TRUE;
         break;
@@ -469,6 +643,12 @@ MemoryPeim (
   // Reserve an appended NTASI ramdisk placed immediately after the FD and
   // publish its physical location to BootRamdiskHelperDxe.
   //
+#ifdef APPLE_MEMINIT_CUSTOM_APPENDED_RAMDISK_HOOK
+  Status = APPLE_MEMINIT_CUSTOM_APPENDED_RAMDISK_HOOK (FdTop, SystemMemoryTop, ResourceAttributes);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+#else
   AppendedReservationSize = 0;
   AppendedHeader          = (CONST NTASI_APPENDED_RAMDISK_HEADER *)(UINTN)FdTop;
   if (AppendedHeader->Signature == NTASI_APPENDED_RAMDISK_SIGNATURE) {
@@ -495,7 +675,7 @@ MemoryPeim (
       return EFI_COMPROMISED_DATA;
     }
 
-    if (EFI_ERROR (ReserveMemoryRegion (FdTop, (UINT32)AppendedReservationSize))) {
+    if (!ReserveMemoryRegion (FdTop, AppendedReservationSize)) {
       DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: appended ramdisk conflicts with reserved memory\n"));
       return EFI_COMPROMISED_DATA;
     }
@@ -524,6 +704,7 @@ MemoryPeim (
   } else {
     DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: no appended ramdisk header at FdTop 0x%lx\n", FdTop));
   }
+#endif
 
 #if defined (APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF) && APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF
   {
@@ -533,11 +714,20 @@ MemoryPeim (
     WirelessDartBase = PcdGet64 (PcdAppleWirelessDartPageTableBase);
     WirelessDartSize = PcdGet32 (PcdAppleWirelessDartPageTableSize);
     if (WirelessDartBase != 0) {
+#ifdef APPLE_MEMINIT_WIRELESS_DART_BASE
+      if (!NtasiValidateWirelessHandoffV2ForDart (
+             WirelessDartBase,
+             WirelessDartSize,
+             SystemMemoryTop,
+             APPLE_MEMINIT_WIRELESS_DART_BASE
+             ))
+#else
       if (!NtasiValidateWirelessHandoffV2 (
              WirelessDartBase,
              WirelessDartSize,
              SystemMemoryTop
              ))
+#endif
       {
         DEBUG ((
           DEBUG_ERROR,
@@ -619,7 +809,7 @@ MemoryPeim (
 
     ReserveMemoryRegion (
       ((UINT64)Carveout[1] << 32) | Carveout[0],
-      (UINT32)(((UINT64)Carveout[3] << 32) | Carveout[2])
+      ((UINT64)Carveout[3] << 32) | Carveout[2]
       );
   }
 
@@ -632,6 +822,10 @@ MemoryPeim (
   if (EFI_ERROR (Status)) {
     return Status;
   }
+
+#ifdef APPLE_MEMINIT_POST_MTP_HOOK
+  APPLE_MEMINIT_POST_MTP_HOOK (SystemMemoryTop, FdTop, UefiMemoryBase, UefiMemorySize);
+#endif
 
   InitMmu (MemoryTable);
 
@@ -681,6 +875,10 @@ BuildVirtualMemoryMap (
   APPLE_MEMINIT_MAP_MMIO_RANGES ();
 
 #undef MAP_DEVICE_RANGE
+
+#ifdef APPLE_MEMINIT_EXTRA_VMAP_HOOK
+  APPLE_MEMINIT_EXTRA_VMAP_HOOK (VirtualMemoryTable, &Index, CacheAttributes);
+#endif
 
 #if defined (APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF) && APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF
   {

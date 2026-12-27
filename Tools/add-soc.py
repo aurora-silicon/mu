@@ -314,7 +314,7 @@ def gen_dsc_inc(name, facts, socs):
 
 [LibraryClasses.common]
   MemoryInitPeiLib|{pkg}/Library/MemoryInitPeiLib/MemoryInitPeiLib.inf
-  MsPlatformDevicesLib  |{pkg}/Library/MsPlatformDevicesLib/MsPlatformDevicesLib.inf
+  MsPlatformDevicesLib  |AppleSiliconPkg/Library/MsPlatformDevicesLib/MsPlatformDevicesLib.inf
 
 [Components.common]
 
@@ -1077,9 +1077,9 @@ what the device tree states.
 2. **Which core boots.** Assumed UID 0.
 3. **Boot-args and ADT pointers.** Placed at the offset both proven families
    use; must be confirmed against m1n1 on this silicon.
-4. **The bin.** The core count above is the die. `AcpiPlatformDxe` trims the
-   MADT to what the live ADT reports, so a smaller machine is handled, but the
-   PPTT is not trimmed.
+4. **The bin.** The core count above is the die. `AcpiPlatformDxe` trims both
+   the MADT and PPTT to what the live ADT reports, so a smaller machine is
+   handled automatically.
 
 ## What needs nothing
 
@@ -1099,40 +1099,103 @@ the controller.
 # Files copied from a proven family, with the family's identity substituted
 # --------------------------------------------------------------------------
 
-def copy_from_template(name, template, facts, socs):
-    """MemoryInitPeiLib, MsPlatformDevicesLib and GTDT.
+def gen_gtdt() -> str:
+    return """/** @file
+  Generic Timer Description Table (GTDT) — uses shared AppleGtdtTable.h defaults.
 
-    These carry no SoC-specific data of their own -- the memory-init library
-    reads its window list from the generated header, the device library only
-    describes the console, and the GTDT is entirely PCD-driven. Copying keeps
-    one implementation rather than a generated near-duplicate per family.
-    """
-    src = SILICON / f"{template}FamilyPkg"
-    dst = SILICON / f"{name}FamilyPkg"
+  Copyright (c) 2026 Aurora Silicon.
+  SPDX-License-Identifier: BSD-2-Clause-Patent OR MIT
+**/
+
+#include <Acpi/AppleGtdtTable.h>
+"""
+
+
+def gen_memory_init_inf(name: str) -> str:
     pkg = f"{name}FamilyPkg"
-    tpkg = f"{template}FamilyPkg"
+    return f"""# Memory initialization PEI Library INF description file.
+#
+# Copyright (c) 2011-2014, ARM Ltd. All rights reserved.<BR>
+# Copyright (c) 2026 Aurora Silicon
+# SPDX-License-Identifier: BSD-2-Clause-Patent
 
-    for rel in ("Library/MemoryInitPeiLib", "Library/MsPlatformDevicesLib"):
-        shutil.copytree(src / rel, dst / rel)
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = ArmMemoryInitPeiLib
+  FILE_GUID                      = {guid(pkg, 'MemoryInitPeiLib')}
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = MemoryInitPeiLib|SEC PEIM
 
-    shutil.copy(src / "AcpiTables/GTDT.aslc", dst / "AcpiTables/GTDT.aslc")
+[Sources]
+  MemoryInitPeiLib.c
 
-    for path in list(dst.rglob("*.c")) + list(dst.rglob("*.inf")) + list(dst.rglob("*.aslc")):
-        text = path.read_text(encoding="utf-8")
-        text = (text.replace(tpkg, pkg)
-                    .replace(f"{template}Family", f"{name}Family")
-                    .replace(template, name.upper() if template.isupper() else name))
-        if path.suffix == ".inf":
-            # FILE_GUID must be unique per module or the build silently keeps
-            # only one of the two.
-            import re
-            text = re.sub(r"(FILE_GUID\s*=\s*)[0-9a-fA-F-]{36}",
-                          lambda m: m.group(1) + guid(pkg, path.parent.name),
-                          text)
-        path.write_text(text, encoding="utf-8")
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  ArmPkg/ArmPkg.dec
+  ArmPlatformPkg/ArmPlatformPkg.dec
+  {pkg}/{pkg}.dec
+  AppleSiliconPkg/AppleSiliconPkg.dec
 
-    # Generate the thin MemoryInitPeiLib.c wrapper around AppleMemoryInitPeiCommon.c.inc
-    # instead of duplicating the shared PEI memory-init implementation per family.
+[LibraryClasses]
+  DebugLib
+  HobLib
+  ArmMmuLib
+  AppleDTLib
+  PrintLib
+
+[Guids]
+  gEfiMemoryTypeInformationGuid
+
+[FeaturePcd]
+  gEmbeddedTokenSpaceGuid.PcdPrePiProduceMemoryTypeInformationHob
+
+[FixedPcd]
+  gArmTokenSpaceGuid.PcdFdSize
+  gAppleSiliconPkgTokenSpaceGuid.PcdSystemMemoryUefiRegionSize
+  gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer
+  gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase
+
+  gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiACPIReclaimMemory
+  gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiACPIMemoryNVS
+  gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiReservedMemoryType
+  gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiRuntimeServicesData
+  gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiRuntimeServicesCode
+  gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiBootServicesCode
+  gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiBootServicesData
+  gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiLoaderCode
+  gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiLoaderData
+
+[Pcd]
+  gArmTokenSpaceGuid.PcdFdBaseAddress
+  gArmTokenSpaceGuid.PcdSystemMemorySize
+  gArmTokenSpaceGuid.PcdSystemMemoryBase
+  gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferAddress
+  gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferSize
+  gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount
+
+[Depex]
+  TRUE
+"""
+
+
+def emit_shared_wrappers(name, facts):
+    """Emit thin MemoryInitPeiLib and GTDT wrappers without copying a template.
+
+    MsPlatformDevicesLib is shared directly from AppleSiliconPkg, GTDT uses the
+    shared AppleGtdtTable.h header defaults (no J813 EL2-28 leak), and
+    MemoryInitPeiLib wraps AppleMemoryInitPeiCommon.c.inc with a clean INF
+    (no J813 GPU-pool PCD leak).
+    """
+    dst = SILICON / f"{name}FamilyPkg"
+    mem_dir = dst / "Library/MemoryInitPeiLib"
+    mem_dir.mkdir(parents=True, exist_ok=True)
+
+    (dst / "AcpiTables/GTDT.aslc").write_text(gen_gtdt(), encoding="utf-8")
+
     n_core = len(facts["mmio"])
     n_pcie = len(pcie_windows(facts))
     needed = n_core + n_pcie + 3          # + DRAM + framebuffer + terminator
@@ -1144,8 +1207,7 @@ def copy_from_template(name, template, facts, socs):
         for i in range(1, n_pcie + 1)
     ]
     map_body = "\n".join(map_lines)
-    mem = dst / "Library/MemoryInitPeiLib/MemoryInitPeiLib.c"
-    mem.write_text(
+    (mem_dir / "MemoryInitPeiLib.c").write_text(
         f"/** @file\n"
         f"  {name} PEI memory initialization wrapper.\n\n"
         f"  Copyright (c) 2026 Aurora Silicon.\n"
@@ -1161,23 +1223,10 @@ def copy_from_template(name, template, facts, socs):
         f"#include <Library/AppleMemoryInitPeiCommon.c.inc>\n",
         encoding="utf-8",
     )
-
-    # Ensure generated MemoryInitPeiLib.inf declares the FixedPcds required by
-    # AppleMemoryInitPeiCommon.c.inc.
-    mem_inf = dst / "Library/MemoryInitPeiLib/MemoryInitPeiLib.inf"
-    inf_txt = mem_inf.read_text(encoding="utf-8")
-    for pcd in (
-        "gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer",
-        "gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer",
-        "gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase",
-    ):
-        if pcd not in inf_txt:
-            inf_txt = inf_txt.replace(
-                "gAppleSiliconPkgTokenSpaceGuid.PcdSystemMemoryUefiRegionSize\n",
-                f"gAppleSiliconPkgTokenSpaceGuid.PcdSystemMemoryUefiRegionSize\n  {pcd}\n",
-                1,
-            )
-    mem_inf.write_text(inf_txt, encoding="utf-8")
+    (mem_dir / "MemoryInitPeiLib.inf").write_text(
+        gen_memory_init_inf(name),
+        encoding="utf-8",
+    )
 
 
 def generate(name, dtb, socs, template, machines, cpu_ssdt=True, boot_uid=0,
@@ -1205,7 +1254,7 @@ def generate(name, dtb, socs, template, machines, cpu_ssdt=True, boot_uid=0,
         gen_cpu_acpi_inf(name, facts, socs, cpu_ssdt))
     (dst / "Readme.md").write_text(gen_readme(name, facts, socs, machines, caveats))
 
-    copy_from_template(name, template, facts, socs)
+    emit_shared_wrappers(name, facts)
     return dst, facts
 
 
