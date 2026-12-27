@@ -26,6 +26,7 @@
 #include <Library/PcdLib.h>
 #include <Library/PrintLib.h>
 
+#define AURA_ACPI_PATCH_HELPERS_AML  1
 #include "AuraAcpiPatchHelpers.h"
 #include "AuraGenericGpuDevice.h"
 
@@ -142,10 +143,7 @@ STATIC CONST AURA_STATIC_GPU_BOARD  mStaticGpuBoards[] = {
   }
 };
 
-STATIC CONST EFI_GUID  mGenericGpuDsdGuid = {
-  0xdaffd814, 0x6eba, 0x4d8c,
-  { 0x8a, 0x91, 0xbc, 0x9b, 0xbf, 0x4a, 0xa3, 0x01 }
-};
+STATIC CONST EFI_GUID  mGenericGpuDsdGuid = AURA_ACPI_DSD_PROPERTIES_GUID_INIT;
 
 #pragma pack(push, 1)
 typedef struct {
@@ -486,36 +484,6 @@ AuraBoardGpuTableAdmitted (
   return TRUE;
 }
 
-STATIC
-EFI_STATUS
-AddGenericGpuMmio (
-  IN AML_OBJECT_NODE_HANDLE  CrsNode,
-  IN UINT64                  Base,
-  IN UINT64                  Length,
-  IN BOOLEAN                 Cacheable
-  )
-{
-  return AmlCodeGenRdQWordMemory (
-           TRUE,
-           TRUE,
-           TRUE,
-           TRUE,
-           Cacheable ? AmlMemoryCacheable : AmlMemoryNonCacheable,
-           TRUE,
-           0,
-           Base,
-           Base + Length - 1ULL,
-           0,
-           Length,
-           0,
-           NULL,
-           AmlAddressRangeMemory,
-           TRUE,
-           CrsNode,
-           NULL
-           );
-}
-
 EFI_STATUS
 AuraInstallGenericGpuTable (
   IN EFI_ACPI_TABLE_PROTOCOL  *AcpiTable
@@ -771,7 +739,7 @@ AuraInstallGenericGpuTable (
   if (EFI_ERROR (Status)) { goto Done; }
 
   for (i = 0; i < AURA_GEN_GPU_TOTAL_WINDOWS; i++) {
-    Status = AddGenericGpuMmio (Crs, Win[i].Base, Win[i].Size, Win[i].Cacheable);
+    Status = AuraAmlAddQWordMemory (Crs, Win[i].Base, Win[i].Size, Win[i].Cacheable, TRUE);
     if (EFI_ERROR (Status)) { goto Done; }
   }
   for (i = 0; i < IrqCount; i++) {

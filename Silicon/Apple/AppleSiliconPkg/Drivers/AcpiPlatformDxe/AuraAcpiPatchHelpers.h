@@ -26,11 +26,96 @@
 #define AURA_QWORD_MAX_OFFSET     22
 #define AURA_QWORD_LEN_OFFSET     38
 
+/* ACPI 6.4 s6.2.5 Device Properties _DSD UUID: daffd814-6eba-4d8c-8a91-bc9bbf4aa301 */
+#define AURA_ACPI_DSD_PROPERTIES_GUID_INIT \
+  { 0xdaffd814, 0x6eba, 0x4d8c, { 0x8a, 0x91, 0xbc, 0x9b, 0xbf, 0x4a, 0xa3, 0x01 } }
+
+#define AURA_ACPI_DSD_PROPERTIES_UUID_BYTES_INIT \
+  { 0x14, 0xD8, 0xFF, 0xDA, 0xBA, 0x6E, 0x8C, 0x4D, \
+    0x8A, 0x91, 0xBC, 0x9B, 0xBF, 0x4A, 0xA3, 0x01 }
+
 #if defined (__GNUC__) || defined (__clang__)
 #define AURA_ACPI_HELPER_FN  static inline __attribute__ ((unused))
 #else
 #define AURA_ACPI_HELPER_FN  static inline
 #endif
+
+/* Silent (dt_prop, no missing-prop log) exact-width readers for an ADT node. */
+AURA_ACPI_HELPER_FN BOOLEAN
+AuraDtNodeReadU32 (
+  IN  dt_node_t    *Node,
+  IN  CONST CHAR8  *Name,
+  OUT UINT32       *Value
+  )
+{
+  CONST VOID  *Property;
+  UINTN       Length;
+
+  if ((Node == NULL) || (Name == NULL) || (Value == NULL)) {
+    return FALSE;
+  }
+
+  Length   = 0;
+  Property = dt_prop (Node, Name, &Length);
+  if ((Property == NULL) || (Length != sizeof (*Value))) {
+    return FALSE;
+  }
+
+  CopyMem (Value, Property, sizeof (*Value));
+  return TRUE;
+}
+
+AURA_ACPI_HELPER_FN BOOLEAN
+AuraDtNodeReadU64 (
+  IN  dt_node_t    *Node,
+  IN  CONST CHAR8  *Name,
+  OUT UINT64       *Value
+  )
+{
+  CONST VOID  *Property;
+  UINTN       Length;
+
+  if ((Node == NULL) || (Name == NULL) || (Value == NULL)) {
+    return FALSE;
+  }
+
+  Length   = 0;
+  Property = dt_prop (Node, Name, &Length);
+  if ((Property == NULL) || (Length != sizeof (*Value))) {
+    return FALSE;
+  }
+
+  CopyMem (Value, Property, sizeof (*Value));
+  return TRUE;
+}
+
+AURA_ACPI_HELPER_FN BOOLEAN
+AuraDtReadChosenU32 (
+  IN  CONST CHAR8  *Name,
+  OUT UINT32       *Value
+  )
+{
+  return AuraDtNodeReadU32 (dt_get ("/chosen"), Name, Value);
+}
+
+AURA_ACPI_HELPER_FN BOOLEAN
+AuraDtChosenFlag (
+  IN dt_node_t    *Chosen,
+  IN CONST CHAR8  *Name
+  )
+{
+  UINT32  Value;
+
+  return (BOOLEAN)(AuraDtNodeReadU32 (Chosen, Name, &Value) && (Value == 1U));
+}
+
+AURA_ACPI_HELPER_FN BOOLEAN
+AuraDtReadChosenChipId (
+  OUT UINT32  *ChipId
+  )
+{
+  return AuraDtReadChosenU32 ("chip-id", ChipId);
+}
 
 /* Read /chosen/aura,windows-unified-display-v1 without logging a missing-prop
  * warning on default boots (uses dt_prop, not dt_get_prop). Returns TRUE only
@@ -40,21 +125,7 @@ AuraDtReadUnifiedMarker (
   VOID
   )
 {
-  dt_node_t   *Chosen;
-  CONST VOID  *Property;
-  UINTN       Length;
-  UINT32      Value;
-
-  Chosen   = dt_get ("/chosen");
-  Length   = 0;
-  Property = (Chosen != NULL) ?
-             dt_prop (Chosen, AURA_GPU_UNIFIED_DISPLAY_MARKER, &Length) : NULL;
-  if ((Property == NULL) || (Length != sizeof (Value))) {
-    return FALSE;
-  }
-
-  CopyMem (&Value, Property, sizeof (Value));
-  return (BOOLEAN)(Value == 1U);
+  return AuraDtChosenFlag (dt_get ("/chosen"), AURA_GPU_UNIFIED_DISPLAY_MARKER);
 }
 
 AURA_ACPI_HELPER_FN BOOLEAN
@@ -275,5 +346,42 @@ AuraGpuValidateAndPatchCarveouts (
 
   return TRUE;
 }
+
+#if defined (AML_LIB_H_) || defined (AURA_ACPI_PATCH_HELPERS_AML)
+/* Emit a fixed ResourceConsumer QWordMemory descriptor into CrsNode. */
+AURA_ACPI_HELPER_FN EFI_STATUS
+AuraAmlAddQWordMemory (
+  IN AML_OBJECT_NODE_HANDLE  CrsNode,
+  IN UINT64                  Base,
+  IN UINT64                  Length,
+  IN BOOLEAN                 Cacheable,
+  IN BOOLEAN                 IsWritable
+  )
+{
+  if ((Length == 0ULL) || (Base > MAX_UINT64 - (Length - 1ULL))) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  return AmlCodeGenRdQWordMemory (
+           TRUE,
+           TRUE,
+           TRUE,
+           TRUE,
+           Cacheable ? AmlMemoryCacheable : AmlMemoryNonCacheable,
+           IsWritable,
+           0,
+           Base,
+           Base + Length - 1ULL,
+           0,
+           Length,
+           0,
+           NULL,
+           AmlAddressRangeMemory,
+           TRUE,
+           CrsNode,
+           NULL
+           );
+}
+#endif
 
 #endif /* AURA_ACPI_PATCH_HELPERS_H_ */

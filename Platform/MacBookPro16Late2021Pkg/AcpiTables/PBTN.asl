@@ -1,16 +1,5 @@
-DefinitionBlock ("PBTN.aml", "SSDT", 0x02, "Apple", "J316PBTN", 0x00000001)
-{
-    Scope (\_SB)
-    {
-        Device (PBTN)
-        {
-            Name (_HID, "NTAS0054")
-            Name (_UID, Zero)
-            Name (_CRS, ResourceTemplate () { })
-            Method (_STA)
-            {
-                Return (0x0F)
-            }
-        }
-    }
-}
+// J316s (T6000) SMC power button & lid switch devnode (NTAS0054).
+// Copyright (c) 2026 Aurora Silicon
+// SPDX-License-Identifier: MIT
+#define APPLE_PBTN_OEM_TABLE_ID  "J316PBTN"
+#include <Acpi/ApplePbtnSsdt.asi>

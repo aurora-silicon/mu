@@ -23,31 +23,12 @@
 #include <IndustryStandard/GpuBackingPool.h>
 
 #include "AcpiPlatformInternal.h"
+#define AURA_ACPI_PATCH_HELPERS_AML  1
 #include "AuraAcpiPatchHelpers.h"
 
 #if NTASI_GPU_ACPI_HID == 24
 STATIC CONST EFI_GUID  mNtasiGpuBackingPoolHobGuid =
   NTASI_GPU_BACKING_POOL_HOB_GUID;
-#endif
-
-#if NTASI_GPU_ACPI_HID == 24
-STATIC
-EFI_STATUS
-NtasiAddCacheableMemoryResource (
-  IN AML_OBJECT_NODE_HANDLE  CrsNode,
-  IN UINT64                  Base,
-  IN UINT64                  Length
-  )
-{
-  if ((Length == 0) || (Base > MAX_UINT64 - (Length - 1))) {
-    return EFI_INVALID_PARAMETER;
-  }
-  return AmlCodeGenRdQWordMemory (
-           TRUE, TRUE, TRUE, TRUE, AmlMemoryCacheable, TRUE, 0,
-           Base, Base + Length - 1, 0, Length, 0, NULL,
-           AmlAddressRangeMemory, TRUE, CrsNode, NULL
-           );
-}
 #endif
 
 #if NTASI_ENABLE_DISPLAY_ACPI_PUBLICATION || NTASI_GPU_RESOURCE_PROFILE
@@ -495,17 +476,12 @@ NtasiGpuChipId (
   VOID
   )
 {
-  dt_node_t  *Chosen;
-  VOID       *Raw;
-  UINTN      Length;
+  UINT32  ChipId;
 
-  Chosen = dt_get ("/chosen");
-  if (Chosen != NULL) {
-    Raw = dt_node_prop (Chosen, "chip-id", &Length);
-    if ((Raw != NULL) && (Length >= sizeof (UINT32))) {
-      return *(UINT32 *)Raw;
-    }
+  if (AuraDtReadChosenChipId (&ChipId)) {
+    return ChipId;
   }
+
   return FixedPcdGet32 (PcdAppleSocIdentifier);
 }
 
@@ -1947,10 +1923,12 @@ NtasiInstallGpuTable (
   }
   // Resource 15: hidden, cacheable native-16K backing pool. The first 15
   // memory descriptors retain their established ABI positions.
-  Status = NtasiAddCacheableMemoryResource (
+  Status = AuraAmlAddQWordMemory (
              CrsNode,
              Handoff->BackingPool.ReservationBase,
-             Handoff->BackingPool.ReservationSize
+             Handoff->BackingPool.ReservationSize,
+             TRUE,
+             TRUE
              );
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "AppleAgxWddm: AGBP _CRS resource refused: %r; NTAS0024 withheld\n", Status));

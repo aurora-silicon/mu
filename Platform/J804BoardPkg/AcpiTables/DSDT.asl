@@ -29,66 +29,7 @@ DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", "J804", 0x8152)
         Name (X3EN, One)
 
         // Per-processor low power states (PSCI 1.1 FFixedHW).
-        Name (PLPI, Package ()
-        {
-            0, // Version
-            0, // Level Index
-            2, // Count
-            Package () // Architectural WFI
-            {
-                1, // Min residency (uS)
-                1, // Wake latency (uS)
-                1, // Flags (Enabled)
-                0, // Arch Context Flags (retention)
-                0, // Residency Counter Frequency
-                0, // No parent state
-                ResourceTemplate ()
-                {
-                    Register (FFixedHW,
-                        32,                  // Bit Width
-                        0,                   // Bit Offset
-                        0x00000000FFFFFFFF,  // Architectural WFI
-                        4                    // Access Size (QWord)
-                        )
-                },
-                ResourceTemplate ()
-                {
-                    Register (SystemMemory, 0, 0, 0, 0)
-                },
-                ResourceTemplate ()
-                {
-                    Register (SystemMemory, 0, 0, 0, 0)
-                },
-                "WFI"
-            },
-            Package () // PSCI 1.1 CPU_SUSPEND CorePowerDown
-            {
-                100, // Min residency (uS)
-                30,  // Wake latency (uS)
-                1,   // Flags (Enabled)
-                0,   // Arch Context Flags (retention)
-                0,   // Residency Counter Frequency
-                0,   // No parent state
-                ResourceTemplate ()
-                {
-                    Register (FFixedHW,
-                        32,                  // Bit Width
-                        0,                   // Bit Offset
-                        0x0000000000010000,  // PSCI CPU_SUSPEND power_state
-                        4                    // Access Size (QWord)
-                        )
-                },
-                ResourceTemplate ()
-                {
-                    Register (SystemMemory, 0, 0, 0, 0)
-                },
-                ResourceTemplate ()
-                {
-                    Register (SystemMemory, 0, 0, 0, 0)
-                },
-                "CorePowerDown"
-            }
-        })
+#include <Acpi/AppleLpiStates.asi>
 
         // Cluster 0: 6 E-cores (ADT cpu0..cpu5, MPIDR 0x00000..0x00005).
         Device (CLU0)

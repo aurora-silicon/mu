@@ -1,0 +1,33 @@
+/** @file
+  Shared Apple Silicon SMC Power / Touch ID Button SSDT template (NTAS0054).
+
+  Include from a board package's AcpiTables/PBTN.asl after defining:
+    #define APPLE_PBTN_OEM_TABLE_ID  "<8-char OEM table ID, e.g. J414PBTN>"
+
+  Empty _CRS by contract: AppleSmcButtons (ACPI\NTAS0054) reaches the SMC
+  exclusively through AppleSmcGpio's GUID_DEVINTERFACE_APPLE_SMC interface.
+
+  Copyright (c) 2026 Aurora Silicon
+  SPDX-License-Identifier: MIT
+**/
+
+#ifndef APPLE_PBTN_OEM_TABLE_ID
+#error "Define APPLE_PBTN_OEM_TABLE_ID before including Acpi/ApplePbtnSsdt.asi"
+#endif
+
+DefinitionBlock ("PBTN.aml", "SSDT", 0x02, "Apple", APPLE_PBTN_OEM_TABLE_ID, 0x00000001)
+{
+    Scope (\_SB)
+    {
+        Device (PBTN)
+        {
+            Name (_HID, "NTAS0054")
+            Name (_UID, Zero)
+            Name (_CRS, ResourceTemplate () { })
+            Method (_STA, 0, NotSerialized)
+            {
+                Return (0x0F)
+            }
+        }
+    }
+}

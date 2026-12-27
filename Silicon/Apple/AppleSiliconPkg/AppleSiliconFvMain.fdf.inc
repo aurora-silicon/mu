@@ -110,9 +110,6 @@
   INF MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
   INF AppleSiliconPkg/Drivers/AcpiPlatformDxe/AcpiPlatformDxe.inf
   INF MdeModulePkg/Universal/Acpi/BootGraphicsResourceTableDxe/BootGraphicsResourceTableDxe.inf
-!if $(PLATFORM_ENABLE_GENERIC_ACPI) == TRUE
-  INF RuleOverride=ACPITABLE AppleSiliconPkg/AcpiTables/GenericAcpiTables.inf
-!endif
   #
   # ACPI tables, one tier at a time: the board's, the chassis family's, the
   # SoC's.

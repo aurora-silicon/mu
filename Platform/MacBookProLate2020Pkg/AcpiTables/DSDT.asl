@@ -23,82 +23,9 @@
         // Cluster low power states. On T8101/T8103, there are only 2 clusters, the P and E core clusters,
         // so should be easier to track
         //
-        Name (CLPI, Package() {
-            0, // Version
-            0, // Level Index
-            1, // Count
-            Package() { // Power Gating state for Cluster
-            1, // Min residency (uS)
-            1, // Wake latency (uS)
-            1, // Flags
-            1, // Arch Context Flags
-            0, //Residency Counter Frequency
-            0, // No Parent State
-            0x00000000, // Integer Entry method (currently NULL, TODO actually add an entry method)
-            ResourceTemplate() { // Null Residency Counter
-                Register (SystemMemory, 0, 0, 0, 0)
-            },
-            ResourceTemplate() { // Null Usage Counter
-                Register (SystemMemory, 0, 0, 0, 0)
-            },
-            "ClusterRetention"
-            },
-        })
-
-        //
-        // Per processor low power states.
-        //
-        Name (PLPI, Package () {
-            0, // Version
-            0, // Level Index
-            2, // Count
-            Package () { // Architectural WFI
-                1, // Min residency (uS)
-                1, // Wake latency (uS)
-                1, // Flags (Enabled)
-                0, // Arch Context Flags (retention)
-                0, // Residency Counter Frequency
-                0, // No parent state
-                ResourceTemplate () {
-                    Register (FFixedHW,
-                        32,                  // Bit Width
-                        0,                   // Bit Offset
-                        0x00000000FFFFFFFF,  // Architectural WFI
-                        4                    // Access Size (QWord)
-                    )
-                },
-                ResourceTemplate () { // Null Residency Counter
-                    Register (SystemMemory, 0, 0, 0, 0)
-                },
-                ResourceTemplate () { // Null Usage Counter
-                    Register (SystemMemory, 0, 0, 0, 0)
-                },
-                "WFI"
-            },
-            Package () { // PSCI 1.1 CPU_SUSPEND CorePowerDown
-                100, // Min residency (uS)
-                30,  // Wake latency (uS)
-                1,   // Flags (Enabled)
-                0,   // Arch Context Flags (retention)
-                0,   // Residency Counter Frequency
-                0,   // No parent state
-                ResourceTemplate () {
-                    Register (FFixedHW,
-                        32,                  // Bit Width
-                        0,                   // Bit Offset
-                        0x0000000000010000,  // PSCI CPU_SUSPEND power_state
-                        4                    // Access Size (QWord)
-                    )
-                },
-                ResourceTemplate () { // Null Residency Counter
-                    Register (SystemMemory, 0, 0, 0, 0)
-                },
-                ResourceTemplate () { // Null Usage Counter
-                    Register (SystemMemory, 0, 0, 0, 0)
-                },
-                "CorePowerDown"
-            }
-        })
+#define APPLE_LPI_INCLUDE_CLPI_LEGACY  1
+#include <Acpi/AppleLpiStates.asi>
+#undef APPLE_LPI_INCLUDE_CLPI_LEGACY
 
         /*
         Device (XHC0) {
