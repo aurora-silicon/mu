@@ -14,4 +14,3 @@ VOID AuroraBiosHandleMouseDelta (AURORA_BIOS_STATE *State, INT32 Dx, INT32 Dy, B
 VOID AuroraBiosHandleMouseMove (AURORA_BIOS_STATE *State, INT32 NewX, INT32 NewY, BOOLEAN LeftDown) { (void)State; (void)NewX; (void)NewY; (void)LeftDown; }
 
 #include "../AuroraBios/AuroraMtpInput.c"
-#include "../AuroraBios/AuroraNtfsReader.c"

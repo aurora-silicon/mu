@@ -14,6 +14,8 @@
 #define AURORA_BIOS_CONFIG_H_
 
 #ifdef AURORA_BIOS_HOST_TEST
+#ifndef AURORA_BIOS_HOST_TYPES_DEFINED
+#define AURORA_BIOS_HOST_TYPES_DEFINED
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -28,13 +30,14 @@ typedef int64_t   INT64;
 typedef size_t    UINTN;
 typedef bool      BOOLEAN;
 #define VOID      void
-#define AURORA_OFFSET_OF(T, F)  offsetof (T, F)
 #ifndef TRUE
 #define TRUE  true
 #endif
 #ifndef FALSE
 #define FALSE false
 #endif
+#endif  // AURORA_BIOS_HOST_TYPES_DEFINED
+#define AURORA_OFFSET_OF(T, F)  offsetof (T, F)
 #else
 #include <Uefi.h>
 #define AURORA_OFFSET_OF(T, F)  OFFSET_OF (T, F)
@@ -364,6 +367,7 @@ typedef struct {
   BOOLEAN VirtSupported;
   BOOLEAN VirtArmed;
   // Aura CSM / Hardware TSO / EL1 HW MMU / SMP status
+  BOOLEAN CsmAvailable;         // TRUE when firmware was built with AURORA_CSM_ENABLE=TRUE
   BOOLEAN CsmTsoSupported;
   BOOLEAN CsmTsoActive;
   BOOLEAN CsmHwMmuSupported;

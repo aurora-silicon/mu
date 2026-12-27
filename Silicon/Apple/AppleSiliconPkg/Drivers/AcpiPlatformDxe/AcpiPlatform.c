@@ -1327,7 +1327,6 @@ AppleN1TableAdmitted (
 #define J804_MEDIA_CAPS_CALL  0x4A384D4544434150ULL /* "J8MEDCAP" */
 #define J804_MEDIA_CAPS_ACK   0x4A384D45444F4BULL   /* "J8MEDOK\0" */
 #define J804_MEDIA_CAP_AUDIO  (1ULL << 0)
-#define J804_MEDIA_CAP_ISP    (1ULL << 1)
 
 STATIC
 BOOLEAN
@@ -1345,10 +1344,15 @@ AppleJ804MediaTableAdmitted (
     return TRUE;
   }
 
+  if (CompareMem (&Table->OemTableId, "J804ISP0", 8) == 0) {
+    // Legacy J804 ISP.asl references retired 0xF7000C000/0xF70010000 carrier
+    // windows and Aura does not implement J8MEDCAP bit 1; withhold safely.
+    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura J804 media: withholding legacy J804ISP0\n"));
+    return FALSE;
+  }
+
   if (CompareMem (&Table->OemTableId, "J804AUD0", 8) == 0) {
     RequiredCap = J804_MEDIA_CAP_AUDIO;
-  } else if (CompareMem (&Table->OemTableId, "J804ISP0", 8) == 0) {
-    RequiredCap = J804_MEDIA_CAP_ISP;
   } else {
     return TRUE;
   }

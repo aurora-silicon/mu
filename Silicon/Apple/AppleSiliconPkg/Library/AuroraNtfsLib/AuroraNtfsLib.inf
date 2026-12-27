@@ -1,5 +1,5 @@
 ## @file
-#  Shared read-only NTFS file reader library (wraps AuroraBios/AuroraNtfsReader.c).
+#  Shared read-only NTFS file reader library for AppleSiliconPkg drivers and applications.
 #
 #  Copyright (c) 2026 Aurora Silicon
 #  SPDX-License-Identifier: BSD-2-Clause-Patent
@@ -14,7 +14,7 @@
   LIBRARY_CLASS                  = AuroraNtfsLib|DXE_DRIVER UEFI_DRIVER UEFI_APPLICATION
 
 [Sources]
-  AuroraNtfsLib.c
+  AuroraNtfsReader.c
 
 [Packages]
   MdePkg/MdePkg.dec
@@ -22,4 +22,5 @@
 
 [LibraryClasses]
   BaseMemoryLib
+  DebugLib
   MemoryAllocationLib

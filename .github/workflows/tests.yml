@@ -72,7 +72,6 @@ jobs:
             AppleMtpConIn \
             AppleRtcCore \
             AppleUsbBoot \
-            CarrierAhciHandshake \
             GraphicsConsoleScale; do
             echo "== Tools/HostTests/$suite"
             make -C "Tools/HostTests/$suite" clean
@@ -92,9 +91,10 @@ jobs:
           clang -std=c11 -O1 -g -Wall -Wextra -Werror \
             -DAURORA_BIOS_HOST_TEST -fsanitize=address,undefined \
             -ISilicon/Apple/AppleSiliconPkg/Application/AuroraBios \
+            -ISilicon/Apple/AppleSiliconPkg/Include \
             Silicon/Apple/AppleSiliconPkg/Application/AuroraBios/AuroraBiosCore.c \
             Silicon/Apple/AppleSiliconPkg/Application/AuroraBios/AuroraMtpInput.c \
-            Silicon/Apple/AppleSiliconPkg/Application/AuroraBios/AuroraNtfsReader.c \
+            Silicon/Apple/AppleSiliconPkg/Library/AuroraNtfsLib/AuroraNtfsReader.c \
             Silicon/Apple/AppleSiliconPkg/Application/AuroraBios/tests/test_aurora_bios.c \
             -o "$out/test_aurora_bios"
           "$out/test_aurora_bios"

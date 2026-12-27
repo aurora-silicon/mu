@@ -35,7 +35,9 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Protocol/SimpleNetwork.h>
 #include <Protocol/TpmPpProtocol.h>
 #include <Protocol/AuroraUsb4Policy.h>
+#ifdef AURORA_CSM_ENABLE
 #include <AuroraCsmPostScreen.h>
+#endif
 #include "../../Application/AuroraBios/AuroraBiosConfig.h"
 
 #include <Library/AppleDTLib.h>
@@ -79,7 +81,9 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 static EFI_EVENT  mPreReadyToBootEvent;
 static EFI_EVENT  mPostReadyToBootEvent;
 STATIC EFI_GUID   mAuroraBiosConfigGuid = AURORA_BIOS_CONFIG_GUID_INIT;
+#ifdef AURORA_CSM_ENABLE
 STATIC EFI_GUID   mAuroraCsmFileGuid    = AURORA_CSM_FILE_GUID_INIT;
+#endif
 STATIC BOOLEAN    mAuroraCsmRequested   = FALSE;
 STATIC BOOLEAN    mAuroraShellRequested = FALSE;
 STATIC EFI_PHYSICAL_ADDRESS  mDynamicJ813GpuPoolBase = 0;
@@ -2590,6 +2594,7 @@ AuroraDrawBootCornerBanner (
   FreePool (Buf);
 }
 
+#ifdef AURORA_CSM_ENABLE
 STATIC
 VOID
 AuroraDrawCsmPostScreen (
@@ -2753,6 +2758,7 @@ AuroraDrawCsmPostScreen (
 
   FreePool (Buf);
 }
+#endif // AURORA_CSM_ENABLE
 
 STATIC
 VOID
@@ -2810,7 +2816,7 @@ AuroraCheckBiosBootRequest (
 
   // Load persistent ESP/NVRAM config first so hotkey behavior respects CsmEnable & BootTimeoutSec.
   HaveCfg = (AuroraLoadEspBiosConfig (&Cfg) || AuroraLoadNvramBiosConfig (&Cfg));
-  if (HaveCfg) {
+  if (HaveCfg && PcdGetBool (PcdAuroraCsmEnable)) {
     CsmEnabled = (Cfg.CsmEnable != 0u);
     if (CsmEnabled && AuroraIsSecureBootEnforced ()) {
       DEBUG ((
@@ -2875,11 +2881,15 @@ AuroraCheckBiosBootRequest (
             TimeoutMs, FastMode ? ", FastBoot" : "", CsmEnabled ? ", C=CSM" : ""));
     if (!FastMode) {
       if (ShowSplash) {
+#ifdef AURORA_CSM_ENABLE
         if (CsmEnabled) {
           AuroraDrawCsmPostScreen (HaveCfg ? &Cfg : NULL, &Banner);
         } else {
           AuroraDrawBootCornerBanner (FALSE, HaveCfg ? Cfg.UiTheme : AURORA_THEME_AURORA, &Banner);
         }
+#else
+        AuroraDrawBootCornerBanner (FALSE, HaveCfg ? Cfg.UiTheme : AURORA_THEME_AURORA, &Banner);
+#endif
       } else if (gST->ConOut != NULL) {
         gST->ConOut->OutputString (
                        gST->ConOut,
@@ -3001,10 +3011,18 @@ AuroraBuildCsmBootOption (
   OUT EFI_BOOT_MANAGER_LOAD_OPTION  *BootOption
   )
 {
+#ifndef AURORA_CSM_ENABLE
+  (VOID)BootOption;
+  return EFI_UNSUPPORTED;
+#else
   EFI_HANDLE                         *FvHandles = NULL;
   UINTN                              FvCount    = 0;
   UINTN                              I;
   EFI_STATUS                         Status     = EFI_NOT_FOUND;
+
+  if (!PcdGetBool (PcdAuroraCsmEnable)) {
+    return EFI_UNSUPPORTED;
+  }
 
   if (AuroraIsSecureBootEnforced ()) {
     DEBUG ((DEBUG_ERROR, "[Bds] Refusing to build Aurora CSM boot option while UEFI Secure Boot is Enforced\n"));
@@ -3056,6 +3074,7 @@ AuroraBuildCsmBootOption (
 
   FreePool (FvHandles);
   return EFI_NOT_FOUND;
+#endif // AURORA_CSM_ENABLE
 }
 
 STATIC
@@ -3424,12 +3443,41 @@ DeviceBootManagerPriorityBoot (
 
   mAuroraCsmRequested   = FALSE;
   mAuroraShellRequested = FALSE;
+
+  //
+  // Honor UEFI BootNext (e.g. BootRamdiskHelperDxe's Boot00FE appended RAM
+  // WinPE recovery/installer, or an OS-set BootNext) before running any hotkey
+  // stall loop, CSM check, or AuroraTryPreferredArmBoot(). Returning
+  // EFI_NOT_FOUND preserves *BootNext in PlatformBootManagerPriorityBoot() so
+  // BdsEntry() transfers control to BootNext directly.
+  //
+  if (gRT != NULL) {
+    UINT16  BootNextVal  = 0;
+    UINTN   BootNextSize = sizeof (BootNextVal);
+    if (!EFI_ERROR (gRT->GetVariable (
+                           EFI_BOOT_NEXT_VARIABLE_NAME,
+                           &gEfiGlobalVariableGuid,
+                           NULL,
+                           &BootNextSize,
+                           &BootNextVal
+                           )) &&
+        (BootNextSize == sizeof (BootNextVal)))
+    {
+      DEBUG ((
+        DEBUG_INFO,
+        "[Bds] BootNext=Boot%04x is set -> yielding priority boot to UEFI BootNext\n",
+        BootNextVal
+        ));
+      return EFI_NOT_FOUND;
+    }
+  }
+
   FrontPageBoot = MsBootPolicyLibIsSettingsBoot () || AuroraCheckBiosBootRequest ();
   UFPBoot = FALSE;
   AltDeviceBoot = MsBootPolicyLibIsAltBoot ();
   MsBootPolicyLibClearBootRequests ();
 
-  if (mAuroraCsmRequested) {
+  if (PcdGetBool (PcdAuroraCsmEnable) && mAuroraCsmRequested) {
     mAuroraCsmRequested = FALSE;
     DEBUG ((DEBUG_ERROR, "[Bds] Building Aurora CSM FV priority boot option\n"));
     Status = AuroraBuildCsmBootOption (BootOption);

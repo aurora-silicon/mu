@@ -14,7 +14,7 @@
 
 #include "../AuroraBiosConfig.h"
 #include "../AuroraMtpInput.h"
-#include "../AuroraNtfsReader.h"
+#include "../../../Include/Library/AuroraNtfsLib.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -1138,6 +1138,36 @@ TestJ804PanelLayout (
   AuroraBiosRender (&S, Fb);
   DynCount = AuroraBiosRenderDynamicOnly (&S, Fb, Dyn);
   assert (DynCount == 2u);
+
+  // Verify CsmAvailable == FALSE (default AURORA_CSM_ENABLE=FALSE build):
+  // CSM controls are hidden, DefaultBootTarget skips CSM, and zero overlaps occur.
+  S.Info.CsmAvailable = FALSE;
+  S.Mode = AURORA_MODE_EASY;
+  AuroraBiosBuildLayout (&S);
+  AssertNoControlOverlap (&S);
+  AuroraBiosRender (&S, Fb);
+
+  S.Mode = AURORA_MODE_ADVANCED;
+  S.ActiveTab = AURORA_TAB_SETTINGS;
+  AuroraBiosBuildLayout (&S);
+  AssertNoControlOverlap (&S);
+  AuroraBiosRender (&S, Fb);
+
+  S.ActiveTab = AURORA_TAB_BOOT;
+  AuroraBiosBuildLayout (&S);
+  AssertNoControlOverlap (&S);
+  S.Config.DefaultBootTarget = AURORA_BOOT_TARGET_OS;
+  S.FocusedCtrlIdx = 14; // CTRL_SET_DEFAULT_TARGET
+  AuroraBiosHandleKey (&S, AURORA_KEY_LEFT);
+  assert (S.Config.DefaultBootTarget == AURORA_BOOT_TARGET_BIOS);
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Config.DefaultBootTarget == AURORA_BOOT_TARGET_OS);
+  AuroraBiosRender (&S, Fb);
+
+  S.ActiveTab = AURORA_TAB_SYSINFO;
+  AuroraBiosBuildLayout (&S);
+  AssertNoControlOverlap (&S);
+  AuroraBiosRender (&S, Fb);
   free (Fb);
 
   printf ("  [PASS] J804 3024x1964 (74px notch, 1512x945) UI layout\n");

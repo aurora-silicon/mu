@@ -5,7 +5,7 @@
   Boot-time hardware access ONLY:
     - LibRtcInitialize() probes /chosen/aura,boot-epoch, then (when the SPMI
       controller's MMIO window is mapped as Device memory in the AArch64 Stage-1
-      MMU and not disabled by /chosen/aura,rtc-disabled) reads the primary Apple
+      MMU) reads the primary Apple
       SPMI PMU 65536 Hz RTC counter and clock offset once during DXE boot
       services, latching (mBaseEpochSeconds, mBaseCounter, mCounterFreq) in
       runtime data.
@@ -432,31 +432,6 @@ TryReadChosenBootEpoch (
 
 STATIC
 BOOLEAN
-IsHardwareRtcDisabledByChosen (
-  VOID
-  )
-{
-  dt_node_t     *Chosen;
-  CONST UINT32  *Prop;
-  UINTN         Len;
-  UINT32        Disabled;
-
-  Chosen = dt_get ("/chosen");
-  if (Chosen == NULL) {
-    return FALSE;
-  }
-
-  Prop = (CONST UINT32 *)dt_prop (Chosen, "aura,rtc-disabled", &Len);
-  if ((Prop == NULL) || (Len < sizeof (UINT32))) {
-    return FALSE;
-  }
-
-  CopyMem (&Disabled, Prop, sizeof (Disabled));
-  return (Disabled != 0u);
-}
-
-STATIC
-BOOLEAN
 IsAuraRtcHvcAdvertisedByChosen (
   VOID
   )
@@ -550,10 +525,6 @@ TryInitSpmiPmuRtc (
   UINT64                  MmioSize;
   APPLE_SPMI_MMIO_CTX     MmioCtx;
   UINT64                  Epoch;
-
-  if (IsHardwareRtcDisabledByChosen ()) {
-    return FALSE;
-  }
 
   ArmIo = dt_get ("/arm-io");
   if (ArmIo == NULL) {

@@ -50,7 +50,7 @@
 #include <AuroraCsmPostScreen.h>
 #include "../AuroraBios/AuroraBiosConfig.h"
 #include "../AuroraBios/AuroraMtpInput.h"
-#include "../AuroraBios/AuroraNtfsReader.h"
+#include <Library/AuroraNtfsLib.h>
 #include "AuroraCsmMachine.h"
 
 STATIC EFI_GUID  mAuroraBiosCfgGuid = AURORA_BIOS_CONFIG_GUID_INIT;

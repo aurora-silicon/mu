@@ -24,7 +24,6 @@
   # Platform/Features.py (Tools/mu-build j815) enables the Windows feature set
   # (storage, battery, t8142-windows) while keeping NTASI_J813_DISPLAY_DEVICE=FALSE.
   DEFINE NTASI_ENABLE_ANS             = FALSE
-  DEFINE NTASI_ENABLE_CARRIER_AHCI    = FALSE
   DEFINE NTASI_ANS_DXE_BRINGUP        = FALSE
   DEFINE NTASI_ANS_PUBLISH_BLOCK_IO   = FALSE
   DEFINE NTASI_ANS_PRESERVE_FOR_OS    = FALSE
@@ -62,14 +61,6 @@
   # Deliberately after the !includes so machine console scaling wins over family defaults.
   gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor|2
 
-!if $(NTASI_ENABLE_CARRIER_AHCI) == TRUE
-[Components.common]
-  AppleSiliconPkg/Drivers/CarrierAhciDxe/CarrierAhciDxe.inf
-  MdeModulePkg/Bus/Pci/SataControllerDxe/SataControllerDxe.inf
-  MdeModulePkg/Bus/Ata/AtaAtapiPassThru/AtaAtapiPassThru.inf
-  MdeModulePkg/Bus/Ata/AtaBusDxe/AtaBusDxe.inf
-!endif
-
 [BuildOptions.common]
   #
   # J815 ASL feature switches reach the ASL preprocessor through this one ASLPP_FLAGS line;
@@ -80,8 +71,4 @@
 !if $(NTASI_J813_AUDIO) == TRUE
   DEFINE J815_ASL_AUDIO = -DNTASI_J813_AUDIO=1
 !endif
-  DEFINE J815_ASL_AHCI = -DNTASI_J815_ASL=1
-!if $(NTASI_ENABLE_CARRIER_AHCI) == TRUE
-  DEFINE J815_ASL_AHCI = -DNTASI_J815_CARRIER_AHCI=1
-!endif
-  GCC:*_*_AARCH64_ASLPP_FLAGS = $(J815_ASL_BASE) $(J815_ASL_AUDIO) $(J815_ASL_AHCI)
+  GCC:*_*_AARCH64_ASLPP_FLAGS = $(J815_ASL_BASE) $(J815_ASL_AUDIO)

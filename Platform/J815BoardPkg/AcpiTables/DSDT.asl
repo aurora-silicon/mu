@@ -459,23 +459,5 @@
                 }
             }
         }
-#ifdef NTASI_J815_CARRIER_AHCI
-        // Carrier-emulated AHCI 1.3.1 HBA backed by EL2-fenced internal NVMe
-        // partition (/chosen/aura,windows-ahci-v1). _CLS 01/06/01 binds Windows
-        // inbox storahci.sys with zero raw ANS exposure.
-        Device (AHC0) {
-            Name (_HID, "NTAS2010")
-            Name (_UID, Zero)
-            Name (_CLS, Package (0x03) { 0x01, 0x06, 0x01 })
-            Name (_CCA, One)
-            Name (_STA, 0x0F)
-            Name (_CRS, ResourceTemplate () {
-                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    0xF40000000, 0xF40003FFF, 0, 0x4000)
-                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) {972}
-            })
-        }
-#endif
     }
  }

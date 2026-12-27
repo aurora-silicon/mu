@@ -1,9 +1,15 @@
 # Continuation of [FV.FvMain]
+!ifndef AURORA_CSM_ENABLE
+  DEFINE AURORA_CSM_ENABLE = FALSE
+!endif
+
   INF AppleSiliconPkg/Override/PcBdsPkg/MsBootPolicy/MsBootPolicy.inf
   INF MdeModulePkg/Universal/BootManagerPolicyDxe/BootManagerPolicyDxe.inf
 
   INF AppleSiliconPkg/Application/AuroraBios/AuroraBios.inf
+!if $(AURORA_CSM_ENABLE) == TRUE
   INF AppleSiliconPkg/Application/AuroraCsm/AuroraCsm.inf
+!endif
 
   # Native ARM64 UEFI USB-Ethernet + IPv4 Real PXE Stack
   INF MdeModulePkg/Bus/Usb/UsbNetwork/NetworkCommon/NetworkCommon.inf
