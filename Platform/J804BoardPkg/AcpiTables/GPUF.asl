@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // J804 (MacBook Pro 14-inch, T8152 / Apple M6, G18G) unified GPU + panel
-// ACPI device (_HID "AURA8151", SSDT "AURA815F").
+// ACPI device (_HID "AURAAGX0", _CID "AURA8151", SSDT "AURA815F").
 //
 // Published when Aura injected /chosen/aura,windows-unified-display-v1 = 1,
 // chip-id == 0x8152, dcp/disp0 and sgx/gfx-asc/gfx1-asc exist, and all six
@@ -25,7 +25,8 @@ DefinitionBlock ("GPUF.aml", "SSDT", 2, "AURORA", "AURA815F", 1)
     {
         Device (GPU0)
         {
-            Name (_HID, "AURA8151")
+            Name (_HID, "AURAAGX0")
+            Name (_CID, "AURA8151")
             Name (_UID, Zero)
             Name (_CCA, One)
             Name (_STA, 0x0F)

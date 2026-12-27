@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// J514s (Mac15,6, T6030, M3 Pro) unified GPU + Display ACPI device (AURA6030).
+// J514s (Mac15,6, T6030, M3 Pro) unified GPU + Display ACPI device
+// (_HID "AURAAGX0", _CID "AURA6030", SSDT "AURA603F").
 // Published only when built with PcdAppleJ516cUnifiedDisplay=TRUE and Aura sets
 // /chosen/aura,windows-unified-display-v1 = 1 (4-byte LE), exact T6030/J514s
 // identity, /arm-io/dcp and /arm-io/disp0 present, and all seven iBoot GPU DRAM
@@ -30,7 +31,8 @@ DefinitionBlock ("GPUF.aml", "SSDT", 2, "AURORA", "AURA603F", 1)
     {
         Device (GPU0)
         {
-            Name (_HID, "AURA6030")
+            Name (_HID, "AURAAGX0")
+            Name (_CID, "AURA6030")
             Name (_UID, Zero)
             Name (_CCA, One)
             Name (_STA, 0x0F)

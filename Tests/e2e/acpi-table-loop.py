@@ -105,7 +105,7 @@ def compile_asl(out):
         names.insert(names.index('GPUF') + 1, 'GPUP')
     for name in names:
         src = ROOT / ASL / f'{name}.asl'
-        result = subprocess.run(['iasl', '-p', str(out / name), str(src)], text=True, capture_output=True)
+        result = subprocess.run(['iasl', '-vw', '6035', '-p', str(out / name), str(src)], text=True, capture_output=True)
         (out / f'{name}.iasl.log').write_text(result.stdout + result.stderr)
         assert result.returncode == 0, f'iasl failed for {src}'
         aml[name] = (out / f'{name}.aml').read_bytes()
