@@ -25,8 +25,8 @@ DefinitionBlock ("ISP.aml", "SSDT", 2, "AURORA", "J813ISP0", 0x00000001)
     {
         Device (ISP0)
         {
-            Name (_HID, "AURA8190")
-            Name (_CID, "NTAS0090")
+            Name (_HID, "AURAISP0")
+            Name (_CID, Package () { "AURA8190", "NTAS0090" })
             Name (_UID, Zero)
             Name (_CCA, One)
 
