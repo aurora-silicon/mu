@@ -1131,69 +1131,53 @@ def copy_from_template(name, template, facts, socs):
                           text)
         path.write_text(text, encoding="utf-8")
 
-    # The window list is the one part of the memory-init library that is data.
-    mem = dst / "Library/MemoryInitPeiLib/MemoryInitPeiLib.c"
-    text = mem.read_text(encoding="utf-8")
-    core = "\n".join(
-        f"  MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_{i}_BASE,  "
-        f"APPLE_CORE_SYSTEM_MMIO_RANGE_{i}_SIZE);"
-        for i in range(1, len(facts["mmio"]) + 1))
-    n_pcie = len(pcie_windows(facts))
-    pcie = "\n".join(
-        f"  MAP_DEVICE_RANGE (APPLE_PCIE_MMIO_RANGE_{i}_BASE, APPLE_PCIE_MMIO_RANGE_{i}_SIZE);"
-        for i in range(1, n_pcie + 1))
-    if not pcie:
-        pcie = ("  //\n"
-                "  // No PCIe root complex is described for this family; see the\n"
-                "  // memory map header.\n"
-                "  //")
-
-    import re
-    text, n = re.subn(
-        r"(#undef MAP_DEVICE_RANGE)",
-        lambda m: m.group(1),
-        text)
-    # Replace everything between the macro definition and its #undef.
-    begin = text.index("} while (FALSE)") + len("} while (FALSE)")
-    end = text.index("#undef MAP_DEVICE_RANGE")
-    text = text[:begin] + f"""
-
-  //
-  // Core system MMIO, generated from the device tree. See the memory map
-  // header for how the windows were chosen.
-  //
-{core}
-
-  //
-  // PCIe: config space, then the BAR windows decoded from `ranges`. Without
-  // these, enumerating the bus and placing a BAR would fault.
-  //
-{pcie}
-
-""" + text[end:]
-    #
-    # The descriptor array is a fixed allocation and the template's bound was
-    # written for the template's window count. It has to move with the list
-    # generated above, or a family with more windows writes past the end of it.
-    #
+    # Generate the thin MemoryInitPeiLib.c wrapper around AppleMemoryInitPeiCommon.c.inc
+    # instead of duplicating the shared PEI memory-init implementation per family.
     n_core = len(facts["mmio"])
+    n_pcie = len(pcie_windows(facts))
     needed = n_core + n_pcie + 3          # + DRAM + framebuffer + terminator
-    text, subs = re.subn(
-        r"//\n// \w+ uses \d+ core MMIO ranges.*?\n//\n"
-        r"#define MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS \d+",
-        "//\n"
-        f"// {socs[0].upper()} uses {n_core} core MMIO range(s) + {n_pcie} PCIe range(s) + DRAM +\n"
-        f"// framebuffer + terminator = {needed} descriptors, plus headroom.\n"
-        "// Generated alongside the window list above -- keep the two in step.\n"
-        "//\n"
-        f"#define MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS {needed + 4}",
-        text, count=1, flags=re.S)
-    if subs != 1:
-        raise SystemExit(
-            "add-soc: could not retarget MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS in "
-            f"{template}FamilyPkg's memory-init library. Refusing to emit one "
-            "whose descriptor bound was sized for a different SoC.")
-    mem.write_text(text, encoding="utf-8")
+    map_lines = [
+        f"    MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_{i}_BASE, APPLE_CORE_SYSTEM_MMIO_RANGE_{i}_SIZE); \\"
+        for i in range(1, n_core + 1)
+    ] + [
+        f"    MAP_DEVICE_RANGE (APPLE_PCIE_MMIO_RANGE_{i}_BASE, APPLE_PCIE_MMIO_RANGE_{i}_SIZE); \\"
+        for i in range(1, n_pcie + 1)
+    ]
+    map_body = "\n".join(map_lines)
+    mem = dst / "Library/MemoryInitPeiLib/MemoryInitPeiLib.c"
+    mem.write_text(
+        f"/** @file\n"
+        f"  {name} PEI memory initialization wrapper.\n\n"
+        f"  Copyright (c) 2026 Aurora Silicon.\n"
+        f"  SPDX-License-Identifier: BSD-2-Clause-Patent\n"
+        f"**/\n\n"
+        f"#include <Library/{name}FamilyVirtualMemoryMapDefines.h>\n\n"
+        f"#define MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS  {needed + 4}\n"
+        f'#define APPLE_MEMINIT_SOC_NAME              "{name}"\n\n'
+        f"#define APPLE_MEMINIT_MAP_MMIO_RANGES() \\\n"
+        f"  do {{ \\\n"
+        f"{map_body}\n"
+        f"  }} while (FALSE)\n\n"
+        f"#include <Library/AppleMemoryInitPeiCommon.c.inc>\n",
+        encoding="utf-8",
+    )
+
+    # Ensure generated MemoryInitPeiLib.inf declares the FixedPcds required by
+    # AppleMemoryInitPeiCommon.c.inc.
+    mem_inf = dst / "Library/MemoryInitPeiLib/MemoryInitPeiLib.inf"
+    inf_txt = mem_inf.read_text(encoding="utf-8")
+    for pcd in (
+        "gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer",
+        "gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer",
+        "gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase",
+    ):
+        if pcd not in inf_txt:
+            inf_txt = inf_txt.replace(
+                "gAppleSiliconPkgTokenSpaceGuid.PcdSystemMemoryUefiRegionSize\n",
+                f"gAppleSiliconPkgTokenSpaceGuid.PcdSystemMemoryUefiRegionSize\n  {pcd}\n",
+                1,
+            )
+    mem_inf.write_text(inf_txt, encoding="utf-8")
 
 
 def generate(name, dtb, socs, template, machines, cpu_ssdt=True, boot_uid=0,
