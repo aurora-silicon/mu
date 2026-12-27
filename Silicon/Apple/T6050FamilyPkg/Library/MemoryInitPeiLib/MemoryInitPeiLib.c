@@ -9,6 +9,8 @@
 
 #define MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS  32
 #define APPLE_MEMINIT_SOC_NAME              "T6050"
+// Legacy Aura handoffs can be active without an /arm-io/mtp node.
+#define APPLE_MEMINIT_MTP_REQUIRE_ADT_NODE  0
 
 #define APPLE_MEMINIT_MAP_MMIO_RANGES() \
   do { \
