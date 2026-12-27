@@ -17,7 +17,11 @@
   SPDX-License-Identifier: MIT
 **/
 
-DefinitionBlock ("ANE.aml", "SSDT", 2, "AURORA", "J813ANE0", 0x00000001)
+#ifndef J81X_ANE_OEM_TABLE_ID
+#define J81X_ANE_OEM_TABLE_ID  "J813ANE0"
+#endif
+
+DefinitionBlock ("ANE.aml", "SSDT", 2, "AURORA", J81X_ANE_OEM_TABLE_ID, 0x00000001)
 {
     Scope (\_SB)
     {

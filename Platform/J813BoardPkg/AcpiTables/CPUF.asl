@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 // J813-v1 manual DVFS only. AcpiPlatform requires explicit Aura ownership.
 // Addresses: public Linux t8142 cluster-cpufreq resources. No PEP/CPPC claim.
-DefinitionBlock ("CPUF.aml", "SSDT", 2, "AURORA", "J813CPUF", 1)
+#ifndef J81X_CPUF_OEM_TABLE_ID
+#define J81X_CPUF_OEM_TABLE_ID  "J813CPUF"
+#endif
+
+DefinitionBlock ("CPUF.aml", "SSDT", 2, "AURORA", J81X_CPUF_OEM_TABLE_ID, 1)
 {
     Scope (\_SB)
     {

@@ -208,7 +208,10 @@ def generate(device: str, dts: Path, template: str, platform: str,
 
     if dst.exists():
         shutil.rmtree(dst)
-    shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "RegulatoryLogos.png"))
+    res_dir = dst / "Resources"
+    if res_dir.is_dir() and not any(res_dir.iterdir()):
+        res_dir.rmdir()
 
     tfacts = dt_facts_for_template(template)
     subs = [
@@ -252,12 +255,22 @@ def generate(device: str, dts: Path, template: str, platform: str,
     text = dsc.read_text(encoding="utf-8")
     soc = facts["soc"]  # e.g. "t6021"
     if soc and re.fullmatch(r"t[0-9a-f]{4}", soc):
-        text = re.sub(
-            r"(\[PcdsFixedAtBuild[^\]]*\]\n)",
-            r"\1  # This machine's SoC, from its device tree compatible. The family\n"
-            r"  # package pins the base part of the family; a Max or Ultra is not it.\n"
-            f"  gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier|0x{soc[1:]}\n",
-            text, count=1)
+        soc_line = f"  gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier|0x{soc[1:]}"
+        if re.search(r"^\s*gAppleSiliconPkgTokenSpaceGuid\.PcdAppleSocIdentifier\|", text, re.M):
+            text = re.sub(
+                r"^\s*gAppleSiliconPkgTokenSpaceGuid\.PcdAppleSocIdentifier\|\S+",
+                soc_line,
+                text,
+                count=1,
+                flags=re.M,
+            )
+        else:
+            text = re.sub(
+                r"(\[PcdsFixedAtBuild[^\]]*\]\n)",
+                r"\1" + soc_line + "\n",
+                text,
+                count=1,
+            )
     # Build-time silicon identity. AppleNANDStorageDxe keys its register map off
     # SILICON_PLATFORM, so inheriting the template's would give an M2 machine the
     # M5 NVMe layout.
@@ -271,6 +284,7 @@ def generate(device: str, dts: Path, template: str, platform: str,
     # renamed form -- carrying it over would claim an assist that only exists
     # for the template.
     text = re.sub(rf"\s*-D\s*NTASI_{device.upper()}_\w+(=\S+)?", "", text)
+    text = re.sub(r"\s*-D\s*NTASI_T6020_\w+_HOMOGENEOUS_EFFICIENCY(=\S+)?", "", text)
 
     model = facts["model"].replace("Apple ", "")
     text = re.sub(r'(PcdSmbiosSystemModel\|)"[^"]*"', lambda m: f'{m.group(1)}"{model}"', text)
@@ -349,7 +363,19 @@ def generate(device: str, dts: Path, template: str, platform: str,
               "# booted. Its ANS, display and input paths are inherited from the\n"
               f"# template ({template}) and have not been checked on this machine.\n#\n")
     build = dst / "PlatformBuild.py"
-    build.write_text(banner + build.read_text(encoding="utf-8"))
+    build.write_text(
+        banner
+        + "# SPDX-License-Identifier: BSD-2-Clause-Patent\n"
+        + "import os, sys\n\n"
+        + "sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))\n"
+        + "from PlatformBuildCommon import make_platform, stuart_main\n\n"
+        + f'PLATFORM = "{platform}"\n'
+        + f'DEVICE = "{device}"\n'
+        + "SettingsManager, PlatformBuilder = make_platform(PLATFORM, DEVICE)\n\n"
+        + 'if __name__ == "__main__":\n'
+        + "    stuart_main(__file__)\n",
+        encoding="utf-8",
+    )
     return dst
 
 

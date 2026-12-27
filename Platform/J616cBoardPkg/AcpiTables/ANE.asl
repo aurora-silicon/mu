@@ -5,6 +5,10 @@
   SPDX-License-Identifier: MIT
 **/
 
+#ifndef J616X_ANE_SOC_ID
+#define J616X_ANE_SOC_ID  0x6041
+#endif
+
 DefinitionBlock ("ANE.aml", "SSDT", 2, "AURORA", "J616ANE0", 0x00000001)
 {
   Scope (\_SB)
@@ -41,7 +45,7 @@ DefinitionBlock ("ANE.aml", "SSDT", 2, "AURORA", "J616ANE0", 0x00000001)
         ToUUID ("daffd814-6eba-4d8c-8a91-bc9bbf4aa301"),
         Package ()
         {
-          Package () { "ntasp,ane-soc-id", 0x6041 },
+          Package () { "ntasp,ane-soc-id", J616X_ANE_SOC_ID },
           Package () { "ntasp,ane-pmgr-base", 0x502280000 },
           Package () { "ntasp,ane-dart-fault-gsiv", 977 }
         }

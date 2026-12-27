@@ -27,7 +27,11 @@
   SPDX-License-Identifier: MIT
 **/
 
-DefinitionBlock ("SENS.aml", "SSDT", 2, "AURORA", "J813SENS", 0x00000001)
+#ifndef J81X_SENS_OEM_TABLE_ID
+#define J81X_SENS_OEM_TABLE_ID  "J813SENS"
+#endif
+
+DefinitionBlock ("SENS.aml", "SSDT", 2, "AURORA", J81X_SENS_OEM_TABLE_ID, 0x00000001)
 {
     Scope (\_SB)
     {
