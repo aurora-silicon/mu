@@ -901,6 +901,16 @@ int main (void) {
     assert (g_installed == 1 && strcmp (g_last_hid, "NTAS0024") == 0 && g_mem_cnt == 16 && g_irq_cnt == 2);
     assert (g_mem_bases[8] == 0x38A000000ULL && g_irqs[0] == 46 && g_irqs[1] == 845);
 
+    /* J475d and J180d use the combined WDDM node. A matching live
+     * display layout is required even when the chip comes from the PCD. */
+    setup_t6020 (false); ST.chip_id = 0x6022U;
+    assert (NtasiPublishGpuIfEnabled (&Acpi) == EFI_SUCCESS);
+    assert (g_installed == 1 && strcmp (g_last_hid, "NTAS0024") == 0 && g_mem_cnt == 16);
+    assert (g_mem_bases[8] == 0x388000000ULL && g_irq_cnt == 6);
+    setup_t6020 (false); ST.has_chip = false;
+    assert (NtasiPublishGpuIfEnabled (&Acpi) == EFI_SUCCESS);
+    assert (g_installed == 1 && strcmp (g_last_hid, "NTAS0024") == 0);
+
     /* 4. P1-F6: T6022 (no disp0/dcp) or absent AGBP -> NTAS0024 withheld with 0 placeholder allocs */
     setup_t6020 (false); ST.chip_id = 0x6022U; ST.has_disp0 = false; ST.has_dcp0 = false;
     assert (NtasiPublishGpuIfEnabled (&Acpi) == EFI_NOT_FOUND);

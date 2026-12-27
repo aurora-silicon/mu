@@ -136,10 +136,14 @@ AuraGpuIsT600xChip (
 
 AURA_ACPI_HELPER_FN BOOLEAN
 AuraGpuIsLegacyDisplayChip (
-  IN UINT32  ChipId
+  IN UINT32   ChipId,
+  IN BOOLEAN  CombinedWddm
   )
 {
-  return (BOOLEAN)(AuraGpuIsT600xChip (ChipId) || (ChipId == 0x6020U) || (ChipId == 0x6021U));
+  // J475d and J180d use NTAS0024. Keep NTAS0070 limited to the standalone
+  // display families. Both paths still validate the live display windows.
+  return (BOOLEAN)(AuraGpuIsT600xChip (ChipId) || (ChipId == 0x6020U) ||
+                   (ChipId == 0x6021U) || (CombinedWddm && (ChipId == 0x6022U)));
 }
 
 /* Resolve the internal DCP ADT node across Apple Silicon generations: most

@@ -154,8 +154,8 @@ NtasiDisplayWindowsForChip (
 //
 // Authoritative legacy DCP display window selector shared by NTAS0070
 // (NtasiInstallDisplayTable) and unified WDDM NTAS0024 (NtasiPublishGpu).
-// Enforces the unified-vs-legacy marker policy, live T600x/T6020/T6021 chip
-// identity, /arm-io/disp0 + DCP node presence, and /arm-io/disp0 reg[0] base
+// Use the publisher's chip identity. Require legacy mode, a matching
+// display family, /arm-io/disp0 + DCP nodes, and /arm-io/disp0 reg[0] base
 // parity so unsupported or unified-mode Macs fail closed without claiming
 // phantom MMIO windows.
 //
@@ -164,12 +164,11 @@ EFI_STATUS
 NtasiSelectLegacyDisplayWindows (
   IN  CONST CHAR8                 *LogPrefix,
   IN  CONST CHAR8                 *HidString,
-  OUT UINT32                      *ChipIdOut,
+  IN  UINT32                      ChipId,
   OUT CONST NTASI_DISPLAY_WINDOW  **WindowsOut,
   OUT UINTN                       *CountOut
   )
 {
-  UINT32                      ChipId;
   dt_node_t                   *Disp0Node;
   dt_node_t                   *DcpNode;
   UINT64                      Disp0Base;
@@ -182,20 +181,16 @@ NtasiSelectLegacyDisplayWindows (
 
   *WindowsOut = NULL;
   *CountOut   = 0;
-  if (ChipIdOut != NULL) {
-    *ChipIdOut = 0;
-  }
 
   if (!AuraGpuDisplayLegacyModeAllowed ()) {
     DEBUG ((DEBUG_INFO, "%a: unified display marker active; legacy %a withheld\n", LogPrefix, HidString));
     return EFI_NOT_FOUND;
   }
 
-  ChipId = 0;
-  if (!AuraDtReadChosenChipId (&ChipId) || !AuraGpuIsLegacyDisplayChip (ChipId)) {
+  if (!AuraGpuIsLegacyDisplayChip (ChipId, NTASI_GPU_ACPI_HID == 24)) {
     DEBUG ((
       DEBUG_INFO,
-      "%a: chip-id 0x%x is not T600x/T6020/T6021; legacy %a withheld\n",
+      "%a: unsupported display chip 0x%x, legacy %a withheld\n",
       LogPrefix,
       ChipId,
       HidString
@@ -227,9 +222,6 @@ NtasiSelectLegacyDisplayWindows (
     return EFI_NOT_FOUND;
   }
 
-  if (ChipIdOut != NULL) {
-    *ChipIdOut = ChipId;
-  }
 
   *WindowsOut = DisplayWindows;
   *CountOut   = DisplayCount;
@@ -342,10 +334,14 @@ NtasiInstallDisplayTable (
     return EFI_INVALID_PARAMETER;
   }
 
+  if (!AuraDtReadChosenChipId (&ChipId)) {
+    return EFI_NOT_FOUND;
+  }
+
   Status = NtasiSelectLegacyDisplayWindows (
              "AppleDisplay ACPI",
              "NTAS0070",
-             &ChipId,
+             ChipId,
              &DisplayWindows,
              &DisplayCount
              );
@@ -2142,7 +2138,6 @@ NtasiPublishGpu (
 #if NTASI_GPU_ACPI_HID == 24
   CONST NTASI_DISPLAY_WINDOW  *DisplayWindows;
   UINTN                       DisplayCount;
-  UINT32                      DisplayChipId;
   UINT64                      FramebufferBase;
   UINT64                      FramebufferLength;
 #endif
@@ -2183,7 +2178,7 @@ NtasiPublishGpu (
   Status = NtasiSelectLegacyDisplayWindows (
              "AppleAgxWddm",
              NTASI_GPU_ACPI_HID_STRING,
-             &DisplayChipId,
+             Handoff->ChipId,
              &DisplayWindows,
              &DisplayCount
              );
@@ -2201,7 +2196,6 @@ NtasiPublishGpu (
     return Status;
   }
 
-  Handoff->ChipId = DisplayChipId;
 #endif
 
   if (!Handoff->PrebootHandoffPresent) {
