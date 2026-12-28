@@ -148,10 +148,15 @@ typedef struct {
   INT16   TapStartY;
   BOOLEAN TapClickPulse;
   BOOLEAN TapReleasePending;
+  BOOLEAN Multi;
+  BOOLEAN TwoTap;
+  BOOLEAN Secondary;
+  UINT32  TwoStart;
+  INT32   CenterX, CenterY, Span, ScrollY;
 } AURORA_MTP_TP_STATE;
 
 typedef struct {
-  BOOLEAN LegacyKeyboard;  // Preserve make/break transitions for the guest i8042
+  BOOLEAN LegacyInput;  // Preserve make/break transitions for the guest i8042
   BOOLEAN HasKeyReport;
   UINT8   Modifiers;
   UINT8   Keys[8];        // Decoded AURORA_BIOS_KEY values
@@ -160,6 +165,10 @@ typedef struct {
   INT32   DeltaX;
   INT32   DeltaY;
   BOOLEAN LeftDown;
+  BOOLEAN RightDown;
+  BOOLEAN RightTap;
+  BOOLEAN ButtonEdge;
+  INT32   Wheel;
   BOOLEAN TapPulse;       // Synthetic click press+release
 } AURORA_MTP_INPUT_EVENTS;
 
@@ -358,7 +367,7 @@ BOOLEAN
 AuroraMtpHwPollRaw (
   IN OUT AURORA_MTP_CONTEXT       *Ctx,
   IN     UINT32                   NowMs,
-  IN     BOOLEAN                  LegacyKeyboard,
+  IN     BOOLEAN                  LegacyInput,
   OUT    AURORA_MTP_INPUT_EVENTS  *Events
   );
 

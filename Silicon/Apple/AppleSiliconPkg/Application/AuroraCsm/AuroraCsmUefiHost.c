@@ -172,6 +172,8 @@ typedef struct {
   // Input
   AURORA_MTP_CONTEXT                 Mtp;
   BOOLEAN                            MtpReady;
+  BOOLEAN                            TapHeld;
+  UINT32                             TapAtMs;
   EFI_SIMPLE_POINTER_PROTOCOL        *Ptrs[8];
   UINTN                              PtrCount;
   EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL  *Keys[8];
@@ -1917,6 +1919,35 @@ STATIC UINT16 AsciiToPs2Set1 (CHAR16 Ch) {
   }
 }
 
+// Stock Windows 95 uses three-byte PS/2 packets. Never append wheel
+// bytes unless the guest negotiated IntelliMouse. A small Win32 helper
+// consumes this read-only counter when the standard driver has no wheel.
+STATIC VOID
+CsmMtpScroll (
+  CSM_MACHINE  *M,
+  INT32        Lines
+  )
+{
+  UINT8    *Block;
+  BOOLEAN  Enabled;
+
+  if (M == NULL || M->ActiveBootMode != CSM_BOOT_LEGACY_BIOS || M->BiosRom == NULL) {
+    return;
+  }
+  Block   = M->BiosRom + 0xD040u;
+  Enabled = M->Ps2.MouseId != 3u && M->Ps2.MouseReporting && M->Ps2.MouseEnabled;
+  if (CsmReadLe32 (Block) != 0x50543947u) {
+    CsmWriteLe32 (Block + 4, 0x1001u);
+    CsmWriteLe32 (Block + 8, 0u);
+    CsmWriteLe32 (Block + 12, 0u);
+    CsmWriteLe32 (Block, 0x50543947u);  // G9TP
+  }
+  CsmWriteLe16 (Block + 6, Enabled ? 1u : 0u);
+  if (Enabled && Lines != 0) {
+    CsmWriteLe32 (Block + 8, CsmReadLe32 (Block + 8) + (UINT32)Lines);
+  }
+}
+
 STATIC CSM_U32 UefiPollInput (void *Ctx, CSM_INPUT_EVENT *Events, CSM_U32 MaxEvents) {
   UEFI_CSM_HOST_CTX  *H = (UEFI_CSM_HOST_CTX *)Ctx;
   CSM_U32            Count = 0;
@@ -1960,22 +1991,41 @@ STATIC CSM_U32 UefiPollInput (void *Ctx, CSM_INPUT_EVENT *Events, CSM_U32 MaxEve
     UINT32                   NowMs = (UINT32)(NowNs / 1000000ULL);
     BOOLEAN                  Legacy = H->Machine != NULL &&
                                       H->Machine->ActiveBootMode == CSM_BOOT_LEGACY_BIOS;
+    if (Legacy) {
+      CsmMtpScroll (H->Machine, 0);
+      // Win95 can coalesce a press and release in one PS/2 poll. End
+      // a synthetic click even when no further touch reports arrive.
+      if (H->TapHeld && NowMs - H->TapAtMs >= 65u && Count < MaxEvents) {
+        Events[Count++] = (CSM_INPUT_EVENT){ CSM_INPUT_MOUSE_MOVE, 0, 0, 0, 0 };
+        H->TapHeld = FALSE;
+      }
+    }
     // At most 20 keyboard events plus pointer motion and a tap pair.
     if ((!Legacy || MaxEvents >= 23u) && AuroraMtpHwPollRaw (&H->Mtp, NowMs, Legacy, &Ev)) {
       if (Ev.HasKeyReport) {
-        Count += CsmMtpKeyEvents (H, Ev.Modifiers, Events);
+        Count += CsmMtpKeyEvents (H, Ev.Modifiers, Events + Count);
       }
       if (Ev.HasPointerEvent && Count < MaxEvents) {
-        Events[Count].Kind   = CSM_INPUT_MOUSE_MOVE;
-        Events[Count].Param1 = Ev.DeltaX;
-        Events[Count].Param2 = Ev.DeltaY;
-        Events[Count].Param3 = (Ev.LeftDown ? 1 : 0);
-        Events[Count].Param4 = 0;
-        Count++;
+        if (Legacy && H->TapHeld && (Ev.ButtonEdge || Ev.TapPulse || Ev.RightTap)) {
+          Events[Count++] = (CSM_INPUT_EVENT){ CSM_INPUT_MOUSE_MOVE, 0, 0, 0, 0 };
+          H->TapHeld = FALSE;
+        }
+        if (!H->TapHeld && Count < MaxEvents) {
+          INT32 Buttons = (Ev.LeftDown ? 1 : 0) | (Ev.RightDown ? 2 : 0);
+          if (Legacy && (Ev.TapPulse || Ev.RightTap)) {
+            Buttons = Ev.RightTap ? 2 : 1;
+            H->TapAtMs = NowMs;
+            H->TapHeld = TRUE;
+          }
+          Events[Count++] = (CSM_INPUT_EVENT){ CSM_INPUT_MOUSE_MOVE, Ev.DeltaX, Ev.DeltaY, Buttons, Ev.Wheel };
+        }
+        if (Ev.Wheel != 0) {
+          CsmMtpScroll (H->Machine, Ev.Wheel);
+        }
       }
-      if (Ev.TapPulse && Count + 1u < MaxEvents) {
-        Events[Count].Kind = CSM_INPUT_MOUSE_MOVE; Events[Count].Param1 = 0; Events[Count].Param2 = 0; Events[Count].Param3 = 1; Events[Count].Param4 = 0; Count++;
-        Events[Count].Kind = CSM_INPUT_MOUSE_MOVE; Events[Count].Param1 = 0; Events[Count].Param2 = 0; Events[Count].Param3 = 0; Events[Count].Param4 = 0; Count++;
+      if (!Legacy && Ev.TapPulse && Count + 1u < MaxEvents) {
+        Events[Count++] = (CSM_INPUT_EVENT){ CSM_INPUT_MOUSE_MOVE, 0, 0, 1, 0 };
+        Events[Count++] = (CSM_INPUT_EVENT){ CSM_INPUT_MOUSE_MOVE, 0, 0, 0, 0 };
       }
       for (UINT32 K = 0; K < Ev.KeyCount && Count + 1u < MaxEvents; K++) {
         UINT16  Sc  = 0;
