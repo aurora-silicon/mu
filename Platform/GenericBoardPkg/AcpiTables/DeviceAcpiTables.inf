@@ -5,6 +5,10 @@
 #  Asahi's device tree, plus the processor tree that package generates. See
 #  DSDT.asl for what is deliberately absent and why.
 #
+#  The FILE_GUID is gAppleSiliconPkgTokenSpaceGuid.PcdDeviceAcpiTableStorageFile,
+#  the file AcpiPlatformDxe reads the board tier from. With any other GUID the
+#  driver finds no device tables and stops before installing any.
+#
 #  Copyright (c) 2026 Aurora Silicon
 #  SPDX-License-Identifier: BSD-2-Clause-Patent
 ##
@@ -12,7 +16,7 @@
 [Defines]
   INF_VERSION                    = 0x00010005
   BASE_NAME                      = DeviceAcpiTables
-  FILE_GUID                      = 6d2f5c8a-1b47-5c93-9f2e-3a71c4d80e15
+  FILE_GUID                      = 3ff4732c-9411-4e10-a10c-8b39df282e83
   MODULE_TYPE                    = USER_DEFINED
   VERSION_STRING                 = 1.0
 
