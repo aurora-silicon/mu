@@ -170,12 +170,29 @@ BiosProcessScancode(CSM_MACHINE *M, CSM_U8 Sc)
   CSM_U8 Shift = CsmPhysRead8(M, CSM_GPA_BDA_BASE + 0x17u);
   CSM_U8 Ext   = CsmPhysRead8(M, CSM_GPA_BDA_BASE + 0x18u);
 
-  if (Sc == 0xE0u || Sc == 0xE1u) {
+  // BDA 0x0496 bit 1 remembers an E0 prefix until the next byte.
+  CSM_U8 Kb3 = CsmPhysRead8(M, CSM_GPA_BDA_BASE + 0x96u);
+  CSM_BOOL E0 = (Kb3 & 0x02u) != 0u;
+
+  if (Sc == 0xE0u) {
+    CsmPhysWrite8(M, CSM_GPA_BDA_BASE + 0x96u, (CSM_U8)(Kb3 | 0x02u));
     return;
+  }
+  if (Sc == 0xE1u) {
+    return;
+  }
+  if (E0) {
+    CsmPhysWrite8(M, CSM_GPA_BDA_BASE + 0x96u, (CSM_U8)(Kb3 & (CSM_U8)~0x02u));
   }
 
   CSM_BOOL Break = (Sc & 0x80u) != 0u;
   CSM_U8 Code = (CSM_U8)(Sc & 0x7Fu);
+
+  // E0 2A and E0 36 are the fake shifts a keyboard sends around the navigation
+  // keys. They are not Shift.
+  if (E0 && (Code == 0x2Au || Code == 0x36u)) {
+    return;
+  }
 
   // Track modifier keys in BDA 0x0417 / 0x0418
   switch (Code) {
@@ -226,6 +243,12 @@ BiosProcessScancode(CSM_MACHINE *M, CSM_U8 Sc)
     Ascii = (CSM_U8)(Ascii & 0x1Fu);
   }
   if ((Shift & 0x08u) != 0u) {
+    Ascii = 0x00u;
+  }
+  // The arrows, Home, End, PgUp, PgDn, Ins and Del share scan codes 0x47..0x53
+  // with the numeric keypad. With the E0 prefix they are not digits: INT 16h
+  // AH=00h returns AL=0 for them, which the NTLDR and F8 menus require.
+  if (E0 && Code >= 0x47u && Code <= 0x53u) {
     Ascii = 0x00u;
   }
 
