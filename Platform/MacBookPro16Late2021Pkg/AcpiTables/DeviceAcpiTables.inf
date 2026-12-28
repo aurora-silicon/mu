@@ -3,8 +3,7 @@
 #
 #  The FILE_GUID is gAppleSiliconPkgTokenSpaceGuid.PcdDeviceAcpiTableStorageFile
 #  (3ff4732c-9411-4e10-a10c-8b39df282e83). AcpiPlatformDxe looks the board tier
-#  up by that GUID; the generic package's 6d2f5c8a guid is not one of its four
-#  storage-file PCDs, so its DSDT/DBG2/MCFG were built and never installed.
+#  up by that GUID.
 #
 #  Copyright (c) 2026 Aurora Silicon
 #  SPDX-License-Identifier: BSD-2-Clause-Patent
