@@ -64,6 +64,7 @@
 #include "AuraRtcPublisher.h"
 #include "AuraMesaPublisher.h"
 #include "AuraMediaPublisher.h"
+#include "AuraTpmCrbPublisher.h"
 
 #include <AuroraNv2Ctl.h>
 
@@ -1885,6 +1886,14 @@ AcpiPlatformEntryPoint (
   EFI_STATUS  Lps0AcpiStatus = AuraInstallLps0Table (AcpiTable);
   if (EFI_ERROR (Lps0AcpiStatus) && (Lps0AcpiStatus != EFI_NOT_FOUND)) {
     DEBUG ((DEBUG_ERROR, "Aura LPS0 ACPI: SSDT installation failed: %r\n", Lps0AcpiStatus));
+  }
+
+  // Publish the TPM 2.0 CRB (TPM2 table + \_SB.TPM0, _HID "MSFT0101") only
+  // when the host announced /chosen/aura,tpm-base for an attached CRB.
+  // Non-fatal by construction: a boot without a TPM is unchanged.
+  EFI_STATUS  TpmAcpiStatus = AuraInstallTpmTables (AcpiTable);
+  if (EFI_ERROR (TpmAcpiStatus) && (TpmAcpiStatus != EFI_NOT_FOUND)) {
+    DEBUG ((DEBUG_ERROR, "Aura TPM ACPI: TPM2/MSFT0101 installation failed: %r\n", TpmAcpiStatus));
   }
 
   // Publish universal ACPI Time and Alarm Device (\_SB.AWAC, _HID ACPI000E)
