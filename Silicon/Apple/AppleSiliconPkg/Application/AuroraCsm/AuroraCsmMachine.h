@@ -15,6 +15,9 @@
 
 #include "AuroraCsmTypes.h"
 #include "AuroraCsmNetPxe.h"
+#ifdef AURORA_CSM_ENABLE_PCNET
+#include "AuroraCsmPcnet.h"
+#endif
 #include "AuroraCsmAudioUsb.h"
 
 // ---------------------------------------------------------------------------
@@ -30,6 +33,8 @@
 #define CSM_GPA_VGAROM_SIZE    0x00008000ULL
 #define CSM_GPA_RSDP_BASE      0x000E0000ULL  // ACPI RSDP + SMBIOS anchor
 #define CSM_GPA_BIOS_BASE      0x000F0000ULL  // 64 KiB Legacy BIOS ROM
+#define CSM_BIOS_APM_ENTRY     0xD100u       // 16/32-bit FAR entry at F000:D100
+#define CSM_BIOS_POWER_OFFSET  0xD000u       // 32-byte G9SM v1 at FD000, guest read-only
 #define CSM_GPA_BIOS_SIZE      0x00010000ULL
 #define CSM_GPA_EXT_RAM_BASE   0x00100000ULL  // 1 MiB
 #define CSM_GPA_PCI_HOLE_BASE  0xC0000000ULL  // 3 GiB PCI MMIO hole
@@ -375,6 +380,9 @@ typedef struct {
   CSM_U8             DisablePxe;       // 0=PXE Option ROM & boot enabled (default), 1=disabled
   CSM_U8             DisableAudio;     // 0=ICH6 HDA + SB16/OPL2 enabled (default), 1=disabled
   CSM_U8             DisableUsb;       // 0=xHCI + UHCI enabled (default), 1=disabled
+#ifdef AURORA_CSM_ENABLE_PCNET
+  CSM_U8             UsePcnet;         // 0=default (e1000 unless AURORA_CSM_PCNET_DEFAULT), 1=PCnet, 2=e1000
+#endif
 } CSM_HOST_OPS;
 
 #define CSM_MAX_VCPUS 4u
@@ -603,6 +611,7 @@ typedef struct {
   CSM_U64  PioStreamDiskOff;
   CSM_U32  PioStreamRem;
   CSM_U32  PioChunkRem;
+  CSM_U8   ChsHeads, ChsSpt;  // zero selects the default IDE geometry
   CSM_BOOL AtapiPacketPhase;
   CSM_U8   AtapiCmd[12];
   CSM_U32  AtapiCmdPos;
@@ -626,6 +635,10 @@ typedef struct {
   CSM_U32  ElToritoEfiSectors; // 512-byte sector count of efisys.bin
   CSM_U64  CdSizeBytes;
   CSM_U64  HddSizeBytes;
+  CSM_U8   ApmConnection;
+  CSM_U16  ApmVersion;
+  CSM_U16  ApmMinutes;
+  CSM_BOOL ApmPowerChanged;
   // BIOS keyboard ring buffer mirror (for INT 16h)
   CSM_U16  KeyQueue[64];
   CSM_U32  KeyHead, KeyTail, KeyCount;
@@ -776,6 +789,9 @@ typedef struct CSM_MACHINE {
   CSM_AHCI_STATE   Ahci;
   CSM_IDE_STATE    Ide;
   CSM_E1000_STATE  E1000;
+#ifdef AURORA_CSM_ENABLE_PCNET
+  CSM_PCNET_STATE  Pcnet;
+#endif
   CSM_PXE_STATE    Pxe;
   CSM_HDA_STATE    Hda;
   CSM_SB16_STATE   Sb16;
@@ -787,6 +803,10 @@ typedef struct CSM_MACHINE {
   // Dynamic PCI BAR caches & wired-OR shared IRQ source bitmasks (8 sources per IRQ)
   CSM_U64          E1000MmioBase;
   CSM_U16          E1000IoBase;
+#ifdef AURORA_CSM_ENABLE_PCNET
+  CSM_U64          PcnetMmioBase;
+  CSM_U16          PcnetIoBase;
+#endif
   CSM_U16          UhciIoBase;
   CSM_U64          HdaMmioBase;
   CSM_U64          XhciMmioBase;
@@ -1084,6 +1104,29 @@ void     CsmIrqSet(CSM_MACHINE *M, CSM_U8 Irq, CSM_BOOL Level);
 void     CsmIrqSetSource(CSM_MACHINE *M, CSM_U8 Irq, CSM_U8 SrcId, CSM_BOOL Level);
 void     CsmIrqPulse(CSM_MACHINE *M, CSM_U8 Irq);
 void     CsmMakeNetBusOps(CSM_MACHINE *M, CSM_NET_BUS_OPS *Out);
+#ifdef AURORA_CSM_ENABLE_PCNET
+static inline CSM_BOOL CsmPcnetIsActive(const CSM_MACHINE *M) {
+  if (!M || M->Host.DisableNic) {
+    return CSM_FALSE;
+  }
+  if (M->Host.UsePcnet == 1u) {
+    return CSM_TRUE;
+  }
+  if (M->Host.UsePcnet == 2u) {
+    return CSM_FALSE;
+  }
+  return (AURORA_CSM_PCNET_DEFAULT != 0) ? CSM_TRUE : CSM_FALSE;
+}
+void     CsmMakePcnetBusOps(CSM_MACHINE *M, CSM_NET_BUS_OPS *Out);
+#endif
+static inline const CSM_U8 *CsmActiveNicMac(const CSM_MACHINE *M) {
+#ifdef AURORA_CSM_ENABLE_PCNET
+  if (CsmPcnetIsActive(M)) {
+    return M->Pcnet.Mac;
+  }
+#endif
+  return M->E1000.Mac;
+}
 void     CsmMakeAuBusOps(CSM_MACHINE *M, CSM_U8 IrqSrcId, CSM_AU_BUS_OPS *Out);
 CSM_S32  CsmInterruptPoll(CSM_MACHINE *M);
 CSM_U32  CsmIoRead(CSM_MACHINE *M, CSM_U16 Port, CSM_U32 Size);

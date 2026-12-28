@@ -544,6 +544,35 @@ static CSM_U32 CsmE1000WriteBytes(CSM_MACHINE *M, CSM_U32 Off, CSM_U32 Rem, cons
   return Chunk;
 }
 
+#ifdef AURORA_CSM_ENABLE_PCNET
+static CSM_U32 CsmPcnetReadBytes(CSM_MACHINE *M, CSM_U32 Off, CSM_U32 Rem, CSM_U8 *Dst) {
+  CSM_U32 Chunk = (Rem >= 4u && (Off & 3u) == 0u) ? 4u
+                  : ((Rem >= 2u && (Off & 1u) == 0u) ? 2u : 1u);
+  CSM_NET_BUS_OPS PcnetBus;
+  CsmDevLock(M);
+  CsmMakePcnetBusOps(M, &PcnetBus);
+  CSM_U32 Val = CsmPcnetMmioRead(&M->Pcnet, &M->Host.Net, &PcnetBus, Off, Chunk);
+  CsmDevUnlock(M);
+  if (Chunk == 4u)      CsmWriteLe32(Dst, Val);
+  else if (Chunk == 2u) CsmWriteLe16(Dst, (CSM_U16)Val);
+  else                  Dst[0] = (CSM_U8)Val;
+  return Chunk;
+}
+
+static CSM_U32 CsmPcnetWriteBytes(CSM_MACHINE *M, CSM_U32 Off, CSM_U32 Rem, const CSM_U8 *Src) {
+  CSM_U32 Chunk = (Rem >= 4u && (Off & 3u) == 0u) ? 4u
+                  : ((Rem >= 2u && (Off & 1u) == 0u) ? 2u : 1u);
+  CSM_U32 Val = (Chunk == 4u) ? CsmReadLe32(Src)
+                : ((Chunk == 2u) ? (CSM_U32)CsmReadLe16(Src) : (CSM_U32)Src[0]);
+  CSM_NET_BUS_OPS PcnetBus;
+  CsmDevLock(M);
+  CsmMakePcnetBusOps(M, &PcnetBus);
+  CsmPcnetMmioWrite(&M->Pcnet, &M->Host.Net, &PcnetBus, Off, Chunk, Val);
+  CsmDevUnlock(M);
+  return Chunk;
+}
+#endif
+
 static CSM_U32 CsmHdaReadBytes(CSM_MACHINE *M, CSM_U32 Off, CSM_U32 Rem, CSM_U8 *Dst) {
   CSM_U32 Chunk = (Rem >= 4u && (Off & 3u) == 0u) ? 4u
                   : ((Rem >= 2u && (Off & 1u) == 0u) ? 2u : 1u);
@@ -787,8 +816,19 @@ CSM_BOOL CsmPhysRead(CSM_MACHINE *M, CSM_U64 PhysAddr, CSM_U32 Size, void *Out) 
              Addr < (CSM_GPA_AHCI_ABAR + CSM_GPA_AHCI_SIZE)) {
       Chunk = CsmMmioReadBytes32(M, 1u, (CSM_U32)(Addr - CSM_GPA_AHCI_ABAR), Rem, Dst);
     }
+#ifdef AURORA_CSM_ENABLE_PCNET
+    // 8b-pcnet. AMD PCnet-PCI NIC MMIO
+    else if (CsmPcnetIsActive(M) && M->PcnetMmioBase != 0ULL &&
+             Addr >= M->PcnetMmioBase &&
+             Addr < (M->PcnetMmioBase + CSM_GPA_PCNET_MMIO_SIZE)) {
+      Chunk = CsmPcnetReadBytes(M, (CSM_U32)(Addr - M->PcnetMmioBase), Rem, Dst);
+    }
+#endif
     // 8b. Intel 82540EM e1000 NIC MMIO
     else if (!M->Host.DisableNic && M->E1000MmioBase != 0ULL &&
+#ifdef AURORA_CSM_ENABLE_PCNET
+             !CsmPcnetIsActive(M) &&
+#endif
              Addr >= M->E1000MmioBase &&
              Addr < (M->E1000MmioBase + CSM_GPA_E1000_MMIO_SIZE)) {
       Chunk = CsmE1000ReadBytes(M, (CSM_U32)(Addr - M->E1000MmioBase), Rem, Dst);
@@ -938,8 +978,19 @@ CSM_BOOL CsmPhysWrite(CSM_MACHINE *M, CSM_U64 PhysAddr, CSM_U32 Size, const void
              Addr < (CSM_GPA_AHCI_ABAR + CSM_GPA_AHCI_SIZE)) {
       Chunk = CsmMmioWriteBytes32(M, 1u, (CSM_U32)(Addr - CSM_GPA_AHCI_ABAR), Rem, Src);
     }
+#ifdef AURORA_CSM_ENABLE_PCNET
+    // 8b-pcnet. AMD PCnet-PCI NIC MMIO
+    else if (CsmPcnetIsActive(M) && M->PcnetMmioBase != 0ULL &&
+             Addr >= M->PcnetMmioBase &&
+             Addr < (M->PcnetMmioBase + CSM_GPA_PCNET_MMIO_SIZE)) {
+      Chunk = CsmPcnetWriteBytes(M, (CSM_U32)(Addr - M->PcnetMmioBase), Rem, Src);
+    }
+#endif
     // 8b. Intel 82540EM e1000 NIC MMIO
     else if (!M->Host.DisableNic && M->E1000MmioBase != 0ULL &&
+#ifdef AURORA_CSM_ENABLE_PCNET
+             !CsmPcnetIsActive(M) &&
+#endif
              Addr >= M->E1000MmioBase &&
              Addr < (M->E1000MmioBase + CSM_GPA_E1000_MMIO_SIZE)) {
       Chunk = CsmE1000WriteBytes(M, (CSM_U32)(Addr - M->E1000MmioBase), Rem, Src);

@@ -13,6 +13,9 @@
 #include "AuroraCsmMachine.h"
 #include "AuroraCsmVgaRom.h"
 #include "AuroraCsmBiosRom.h"
+#if CSM_BIOS_POWER_OFFSET + 32u > CSM_BIOS_APM_ENTRY || CSM_BIOS_APM_ENTRY + 3u > CSM_BIOSROM_LOAD_OFFSET
+#error Legacy power record overlaps the BIOS image
+#endif
 
 // ---------------------------------------------------------------------------
 // Internal Real-Mode Stack / Register Helpers
@@ -506,6 +509,10 @@ CsmBiosInit(CSM_MACHINE *M)
 
   CsmZeroMem(M->BiosRom, CSM_GPA_BIOS_SIZE);
   CsmCopyMem(M->BiosRom + CSM_BIOSROM_LOAD_OFFSET, gAuroraCsmBiosRom, CSM_BIOSROM_IMAGE_SIZE);
+  // OUT E9,AX/EAX then RETF uses the caller's default operand size.
+  M->BiosRom[CSM_BIOS_APM_ENTRY] = 0xE7u;
+  M->BiosRom[CSM_BIOS_APM_ENTRY + 1u] = CSM_HYPERCALL_PORT_BIOS;
+  M->BiosRom[CSM_BIOS_APM_ENTRY + 2u] = 0xCBu;
 
   CsmZeroMem(&M->Bios, sizeof(M->Bios));
   if (M->Host.GetDiskSize) {
@@ -517,7 +524,11 @@ CsmBiosInit(CSM_MACHINE *M)
   BiosParseElTorito(M);
 
   // Build Legacy PXE 2.1 Option ROM (0xC8000..0xC9FFF, PCIR + $PnP + PXENV+ + !PXE)
-  if (!M->Host.DisablePxe && !M->Host.DisableNic) {
+  if (!M->Host.DisablePxe && !M->Host.DisableNic
+#ifdef AURORA_CSM_ENABLE_PCNET
+      && !CsmPcnetIsActive(M)
+#endif
+      ) {
     CsmPxeInit(&M->Pxe, &M->Host.Net, CSM_PXE_ARCH_BIOS_X86);
     CsmPxeBuildOptionRom(&M->Pxe, M->Ram + CSM_GPA_PXEROM_BASE,
                          (CSM_U32)CSM_GPA_PXEROM_SIZE,
@@ -1201,6 +1212,122 @@ BiosBuildE820Map(const CSM_MACHINE *M, BIOS_E820_ENTRY *Entries, CSM_U32 Cap)
   return N;
 }
 
+// APM calls from INT 15h use a saved AX and IRET flags. The protected-mode
+// entry is a FAR CALL, so return AX and carry in the live registers instead.
+// Exchange only the cached battery fields, never do SMC I/O from guest code.
+static void
+ApmSetWord(CSM_CPU_STATE *Cpu, CSM_U32 Reg, CSM_U16 Value)
+{
+  Cpu->Regs[Reg] = (Cpu->Regs[Reg] & ~0xFFFFULL) | Value;
+}
+
+static CSM_U8
+BiosApm(CSM_MACHINE *M, CSM_U16 *Ax, CSM_BOOL Protected)
+{
+  CSM_CPU_STATE *Cpu = CsmCurCpu(M);
+  CSM_U8 Fn = (CSM_U8)*Ax;
+  CSM_U16 Device = (CSM_U16)Cpu->Regs[X86_RBX];
+  CSM_U16 Arg = (CSM_U16)Cpu->Regs[X86_RCX];
+  const CSM_U8 *Power = M->BiosRom + CSM_BIOS_POWER_OFFSET;
+  CSM_U16 Valid = CsmReadLe16(Power + 6);
+  *Ax = Fn;
+
+  if (Protected && (Fn <= 3u || M->Bios.ApmConnection < 2u)) {
+    return 0x03u;
+  }
+  if (Fn <= 4u && Device != 0u) {
+    return 0x09u;
+  }
+
+  switch (Fn) {
+    case 0x00u: // Installation check
+      *Ax = 0x0102u;
+      ApmSetWord(Cpu, X86_RBX, 0x504Du);
+      ApmSetWord(Cpu, X86_RCX, 3u);
+      break;
+    case 0x01u: case 0x02u: case 0x03u: // Real, 16-bit and 32-bit connect
+      if (M->Bios.ApmConnection != 0u) {
+        return M->Bios.ApmConnection == 1u ? 0x02u : (M->Bios.ApmConnection == 2u ? 0x05u : 0x07u);
+      }
+      M->Bios.ApmConnection = Fn;
+      M->Bios.ApmVersion = 0x0100u;
+      if (Fn == 1u) {
+        break;
+      }
+      *Ax = 0xF000u;
+      if (Fn == 3u) {
+        Cpu->Regs[X86_RBX] = CSM_BIOS_APM_ENTRY;
+        ApmSetWord(Cpu, X86_RCX, 0xF000u);
+        ApmSetWord(Cpu, X86_RDX, 0xFD00u);
+        Cpu->Regs[X86_RSI] = 0xFFFFFFFFu; // both code segment lengths
+      } else {
+        ApmSetWord(Cpu, X86_RBX, CSM_BIOS_APM_ENTRY);
+        ApmSetWord(Cpu, X86_RCX, 0xFD00u);
+        ApmSetWord(Cpu, X86_RSI, 0xFFFFu);
+      }
+      ApmSetWord(Cpu, X86_RDI, 32u);
+      break;
+    case 0x04u:
+      if (!M->Bios.ApmConnection) return 0x03u;
+      M->Bios.ApmConnection = 0;
+      break;
+    case 0x05u: case 0x06u: // Idle / busy, no firmware clock changes
+      break;
+    case 0x07u:
+      if (Device == 1u && Arg == 3u) {
+        M->Running = CSM_FALSE;
+        M->ExitReason = CSM_EXIT_SHUTDOWN;
+      } else if (Arg != 0u) {
+        return 0x60u; // No suspend or standby implementation
+      }
+      break;
+    case 0x08u: case 0x0Fu: // Enable / engage
+      if (Arg > 1u) return 0x0Au;
+      break;
+    case 0x0Au: // Power status
+    {
+      if (Device != 1u && Device != 0x8001u) return 0x09u;
+      CSM_U8 Ac = (Valid & 2u) && Power[13] <= 1u ? Power[13] : 0xFFu;
+      CSM_U8 Pct = (Valid & 1u) && Power[12] <= 100u ? Power[12] : 0xFFu;
+      CSM_U8 State = (Pct == 0xFFu) ? 0xFFu : (Pct <= 5u ? 2u : (Pct <= 15u ? 1u : 0u));
+      CSM_U8 Flags = State == 0xFFu ? 0xFFu : (CSM_U8)(1u << State);
+      if ((Valid & 4u) && Power[14] == 1u && Ac != 0u) {
+        State = 3u;
+        Flags = Flags == 0xFFu ? 8u : (CSM_U8)(Flags | 8u);
+      }
+      ApmSetWord(Cpu, X86_RBX, (CSM_U16)((Ac << 8) | State));
+      ApmSetWord(Cpu, X86_RCX, (CSM_U16)((Flags << 8) | Pct));
+      CSM_U16 Minutes = M->Bios.ApmMinutes;
+      ApmSetWord(Cpu, X86_RDX, Ac == 0u && Minutes && Minutes < 0x7FFFu
+                 ? (CSM_U16)(0x8000u | Minutes) : 0xFFFFu);
+      if (Device == 0x8001u) ApmSetWord(Cpu, X86_RSI, 1u);
+      break;
+    }
+    case 0x0Bu: // Get PM event
+      if (!M->Bios.ApmPowerChanged) return 0x80u;
+      M->Bios.ApmPowerChanged = CSM_FALSE;
+      ApmSetWord(Cpu, X86_RBX, 6u); // power status change
+      ApmSetWord(Cpu, X86_RCX, 0u);
+      break;
+    case 0x0Cu: // Get power state
+      ApmSetWord(Cpu, X86_RCX, 0u);
+      break;
+    case 0x0Eu: // Driver version
+      if (Device != 0u || Arg < 0x0100u) return 0x09u;
+      M->Bios.ApmVersion = Arg < 0x0102u ? Arg : 0x0102u;
+      *Ax = M->Bios.ApmVersion;
+      break;
+    case 0x10u: // Capabilities. One battery, no wake/standby/suspend.
+      if (Device != 0u) return 0x09u;
+      ApmSetWord(Cpu, X86_RBX, 1u);
+      ApmSetWord(Cpu, X86_RCX, 0u);
+      break;
+    default:
+      return 0x0Cu;
+  }
+  return 0;
+}
+
 static void
 BiosHandleInt15(CSM_MACHINE *M)
 {
@@ -1291,6 +1418,12 @@ BiosHandleInt15(CSM_MACHINE *M)
 
   // 53xxh: APM BIOS
   if (Ah == 0x53u) {
+    if (CsmReadLe32(M->BiosRom + CSM_BIOS_POWER_OFFSET) == 0x4D533947u) {
+      CSM_U8 Error = BiosApm(M, &Ax, CSM_FALSE);
+      BiosSetAx(M, Error ? (CSM_U16)((Error << 8) | Al) : Ax);
+      BiosSetIretFlag(M, X86_FLAG_CF, Error != 0);
+      return;
+    }
     switch (Al) {
       case 0x00u:  // APM Installation Check
         BiosSetAx(M, 0x0102u);  // APM 1.2
@@ -1626,6 +1759,17 @@ void
 CsmBiosHypercall(CSM_MACHINE *M, CSM_U32 ServiceId)
 {
   if (!M) {
+    return;
+  }
+
+  CSM_CPU_STATE *Cpu = CsmCurCpu(M);
+  if ((ServiceId & 0xFF00u) == 0x5300u && Cpu->Cpl == 0u &&
+      Cpu->Rip == CSM_BIOS_APM_ENTRY + 2u && M->BiosRom != NULL &&
+      CsmReadLe32(M->BiosRom + CSM_BIOS_POWER_OFFSET) == 0x4D533947u) {
+    CSM_U16 Ax = (CSM_U16)ServiceId;
+    CSM_U8 Error = BiosApm(M, &Ax, CSM_TRUE);
+    ApmSetWord(Cpu, X86_RAX, Error ? (CSM_U16)((Error << 8) | (ServiceId & 0xFFu)) : Ax);
+    Cpu->Rflags = (Cpu->Rflags & ~X86_FLAG_CF) | (Error ? X86_FLAG_CF : 0u);
     return;
   }
 

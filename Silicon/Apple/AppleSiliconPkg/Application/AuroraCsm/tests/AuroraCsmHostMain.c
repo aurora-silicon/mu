@@ -440,6 +440,9 @@ int main(int argc, char **argv) {
   CSM_BOOL EnableJit = CSM_TRUE;
   CSM_BOOL EnableTso = CSM_TRUE;
   CSM_BOOL NoPeriph  = CSM_FALSE;
+#ifdef AURORA_CSM_ENABLE_PCNET
+  CSM_BOOL UsePcnet  = CSM_FALSE;
+#endif
   CSM_U64  FbIntervalMs = 0;
 
   for (int i = 1; i < argc; i++) {
@@ -478,6 +481,9 @@ int main(int argc, char **argv) {
     else if (strcmp(argv[i], "--no-jit") == 0) EnableJit = CSM_FALSE;
     else if (strcmp(argv[i], "--no-tso") == 0) EnableTso = CSM_FALSE;
     else if (strcmp(argv[i], "--no-periph") == 0) NoPeriph = CSM_TRUE;
+#ifdef AURORA_CSM_ENABLE_PCNET
+    else if (strcmp(argv[i], "--pcnet") == 0) UsePcnet = CSM_TRUE;
+#endif
     else {
       fprintf(stderr, "Usage: %s [--iso <path>] [--hdd|--hdd-cow <path>] [--hdd-mib N] [--cpus 1..4] [--mode auto|bios|uefi64|uefi32] [--ram MiB] [--max-steps N] [--max-secs N] [--key-enter-at S] [--fb out.ppm] [--serial out.log] [--no-jit]\n", argv[0]);
       return 2;
@@ -573,6 +579,11 @@ int main(int argc, char **argv) {
   Ops.JitWriteProtect = HostJitWriteProtect;
   Ops.NumVcpus = NumCpus;
   Ops.BootDeviceOrder = BootDeviceOrder;
+#ifdef AURORA_CSM_ENABLE_PCNET
+  if (UsePcnet) {
+    Ops.UsePcnet = 1u;
+  }
+#endif
   if (NoPeriph) {
     Ops.DisableNic   = 1u;
     Ops.DisablePxe   = 1u;
@@ -835,6 +846,18 @@ int main(int argc, char **argv) {
             H.PxeSrv->TftpAckCount, H.PxeSrv->TxFrames, H.PxeSrv->RxFrames,
             M->Pxe.DownloadedBytes, M->Pxe.BootFile);
   }
+#ifdef AURORA_CSM_ENABLE_PCNET
+  if (CsmPcnetIsActive(M)) {
+    fprintf(stderr,
+            "  [PERIPHERALS] pcnet(CSR0=0x%04x MODE=0x%04x IO=0x%x IRQ=%u INIT=%u TX=%u RX=%u DROP=%u/%u DMAERR=%u IRQS=%u) HDA(GCTL=0x%x PCM=%llu) xHCI(CMD=0x%x STS=0x%x) UHCI(CMD=0x%x)\n",
+            M->Pcnet.Csr[0], M->Pcnet.Mode, M->PcnetIoBase, M->Pcnet.Irq,
+            M->Pcnet.StatInits, M->Pcnet.StatTxPackets, M->Pcnet.StatRxPackets,
+            M->Pcnet.StatTxDrops, M->Pcnet.StatRxDrops, M->Pcnet.StatDmaErrors,
+            M->Pcnet.StatIrqsRaised,
+            M->Hda.Gctl, (unsigned long long)M->Hda.TotalPcmFramesOut,
+            M->Xhci.UsbCmd, M->Xhci.UsbSts, M->Uhci.UsbCmd);
+  } else
+#endif
   fprintf(stderr,
           "  [PERIPHERALS] e1000(RCTL=0x%x TCTL=0x%x TX=%u RX=%u) HDA(GCTL=0x%x PCM=%llu) xHCI(CMD=0x%x STS=0x%x) UHCI(CMD=0x%x)\n",
           M->E1000.Rctl, M->E1000.Tctl, M->E1000.StatTpt, M->E1000.StatTpr,
