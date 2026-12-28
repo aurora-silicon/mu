@@ -1553,7 +1553,8 @@ int main(void) {
   assert((u3_ctl() & DWC3_GUSB3PIPECTL_SUSPHY) != 0);
   assert((u2_cfg() & DWC3_GUSB2PHYCFG_SUSPHY) != 0);
 
-  /* U2c: t6032 & t6051 combo-PHY (PowerOffUsb2=FALSE) keeps U3 SUSPHY set, clears U2 SUSPHY+ENBLSLPM */
+  /* U2c: t6032 combo-PHY (PowerOffUsb2=FALSE) keeps U3 SUSPHY set, clears U2 SUSPHY+ENBLSLPM;
+   * t6050/t6051 uses AppleAtcSusphyT8142 (dis_u3_susphy_quirk) so U3 SUSPHY is cleared. */
   prepare_hw("atc-phy,t6032", 14, "usb-drd,t6032", 14, "dart,t8110", 0x02, FALSE);
   assert(AppleUsbTypeCBringupDxeInitializeUsbController(0, BASE_DWC3) == EFI_SUCCESS);
   assert((u3_ctl() & DWC3_GUSB3PIPECTL_SUSPHY) != 0);
@@ -1561,7 +1562,7 @@ int main(void) {
 
   prepare_hw("atc-phy,t6051", 14, "usb-drd,t6051", 14, "dart,t8110", 0x42, FALSE);
   assert(AppleUsbTypeCBringupDxeInitializeUsbController(0, BASE_DWC3) == EFI_SUCCESS);
-  assert((u3_ctl() & DWC3_GUSB3PIPECTL_SUSPHY) != 0);
+  assert((u3_ctl() & DWC3_GUSB3PIPECTL_SUSPHY) == 0);
   assert((u2_cfg() & (DWC3_GUSB2PHYCFG_SUSPHY | DWC3_GUSB2PHYCFG_ENBLSLPM)) == 0);
   assert((gctl() & 0xFFF80000U) == 0x00680000U); /* PWRDNSCALE=0xD */
 
