@@ -151,6 +151,9 @@ typedef struct {
 } AURORA_MTP_TP_STATE;
 
 typedef struct {
+  BOOLEAN LegacyKeyboard;  // Preserve make/break transitions for the guest i8042
+  BOOLEAN HasKeyReport;
+  UINT8   Modifiers;
   UINT8   Keys[8];        // Decoded AURORA_BIOS_KEY values
   UINT32  KeyCount;
   BOOLEAN HasPointerEvent;
@@ -355,6 +358,7 @@ BOOLEAN
 AuroraMtpHwPollRaw (
   IN OUT AURORA_MTP_CONTEXT       *Ctx,
   IN     UINT32                   NowMs,
+  IN     BOOLEAN                  LegacyKeyboard,
   OUT    AURORA_MTP_INPUT_EVENTS  *Events
   );
 

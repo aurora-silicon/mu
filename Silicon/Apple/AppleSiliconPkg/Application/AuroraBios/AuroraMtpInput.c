@@ -560,6 +560,20 @@ AuroraMtpDecodeKeyboardReport (
   ShiftHeld = ((Modifiers & 0x22u) != 0u);  // Left Shift (0x02) or Right Shift (0x20)
   Keys      = Payload + 2u;
 
+  // A menu key is a one-shot action. A legacy guest needs the actual
+  // press and release reports, including an all-zero release.
+  if (Events->LegacyKeyboard) {
+    for (I = 0; I < 6u; I++) {
+      if (Keys[I] >= 1u && Keys[I] <= 3u) {
+        return;  // HID rollover / POST failure / invalid report
+      }
+    }
+    Events->HasKeyReport = TRUE;
+    Events->Modifiers    = Modifiers;
+    MTP_COPY (Kb->PrevKeys, Keys, 6u);
+    return;
+  }
+
   // Reject rollover error (all 0x01)
   if (Keys[0] == 0x01u && Keys[1] == 0x01u) {
     return;
@@ -1375,17 +1389,6 @@ HandleDecodedPacket (
   if (Pkt->ReportType == 0u && Pkt->RequestType == 0u && Pkt->PayloadLength > 0u) {
     if (Ctx->Keyboard.Present && Pkt->Interface == Ctx->Keyboard.Interface) {
       Ctx->KbReports++;
-      if (Ctx->KbReports <= 2u) {
-        DEBUG ((
-          DEBUG_ERROR,
-          "[AURORA MTP] KB report #%u len=%u b0=0x%02x b1=0x%02x b3=0x%02x\r\n",
-          Ctx->KbReports,
-          Pkt->PayloadLength,
-          Pkt->Payload[0],
-          Pkt->PayloadLength > 1u ? Pkt->Payload[1] : 0u,
-          Pkt->PayloadLength > 3u ? Pkt->Payload[3] : 0u
-          ));
-      }
       if (Events != NULL) {
         AuroraMtpDecodeKeyboardReport (
           &Ctx->KbState,
@@ -1472,6 +1475,11 @@ MtpDrainRx (
           AuroraMtpStreamConsume (&Ctx->Stream);
         }
       }
+      // Finish the whole FIFO word before yielding. Do not merge a
+      // quick press and release into a single empty keyboard report.
+      if (Events != NULL && Events->HasKeyReport) {
+        return;
+      }
       Budget -= 4u;
     }
     while (Budget > 0u) {
@@ -1485,6 +1493,9 @@ MtpDrainRx (
       } else if (Ready) {
         HandleDecodedPacket (Ctx, &Pkt, NowMs, Events);
         AuroraMtpStreamConsume (&Ctx->Stream);
+      }
+      if (Events != NULL && Events->HasKeyReport) {
+        return;
       }
       Budget--;
     }
@@ -2143,6 +2154,7 @@ BOOLEAN
 AuroraMtpHwPollRaw (
   IN OUT AURORA_MTP_CONTEXT       *Ctx,
   IN     UINT32                   NowMs,
+  IN     BOOLEAN                  LegacyKeyboard,
   OUT    AURORA_MTP_INPUT_EVENTS  *Events
   )
 {
@@ -2150,7 +2162,11 @@ AuroraMtpHwPollRaw (
     return FALSE;
   }
   ZeroMem (Events, sizeof (*Events));
+  Events->LegacyKeyboard = LegacyKeyboard;
   MtpDrainRx (Ctx, NowMs, Events);
+  if (LegacyKeyboard) {
+    return Events->HasKeyReport || Events->HasPointerEvent || Events->TapPulse;
+  }
   AuroraMtpTickKeyboardRepeat (&Ctx->KbState, NowMs, Events);
   return (Events->KeyCount > 0u || Events->HasPointerEvent || Events->TapPulse);
 }
