@@ -15,6 +15,9 @@
 
 #include "AuroraCsmTypes.h"
 #include "AuroraCsmNetPxe.h"
+#ifdef AURORA_CSM_ENABLE_PCNET
+#include "AuroraCsmPcnet.h"
+#endif
 #include "AuroraCsmAudioUsb.h"
 
 // ---------------------------------------------------------------------------
@@ -375,6 +378,9 @@ typedef struct {
   CSM_U8             DisablePxe;       // 0=PXE Option ROM & boot enabled (default), 1=disabled
   CSM_U8             DisableAudio;     // 0=ICH6 HDA + SB16/OPL2 enabled (default), 1=disabled
   CSM_U8             DisableUsb;       // 0=xHCI + UHCI enabled (default), 1=disabled
+#ifdef AURORA_CSM_ENABLE_PCNET
+  CSM_U8             UsePcnet;         // 0=default (e1000 unless AURORA_CSM_PCNET_DEFAULT), 1=PCnet, 2=e1000
+#endif
 } CSM_HOST_OPS;
 
 #define CSM_MAX_VCPUS 4u
@@ -777,6 +783,9 @@ typedef struct CSM_MACHINE {
   CSM_AHCI_STATE   Ahci;
   CSM_IDE_STATE    Ide;
   CSM_E1000_STATE  E1000;
+#ifdef AURORA_CSM_ENABLE_PCNET
+  CSM_PCNET_STATE  Pcnet;
+#endif
   CSM_PXE_STATE    Pxe;
   CSM_HDA_STATE    Hda;
   CSM_SB16_STATE   Sb16;
@@ -788,6 +797,10 @@ typedef struct CSM_MACHINE {
   // Dynamic PCI BAR caches & wired-OR shared IRQ source bitmasks (8 sources per IRQ)
   CSM_U64          E1000MmioBase;
   CSM_U16          E1000IoBase;
+#ifdef AURORA_CSM_ENABLE_PCNET
+  CSM_U64          PcnetMmioBase;
+  CSM_U16          PcnetIoBase;
+#endif
   CSM_U16          UhciIoBase;
   CSM_U64          HdaMmioBase;
   CSM_U64          XhciMmioBase;
@@ -1085,6 +1098,29 @@ void     CsmIrqSet(CSM_MACHINE *M, CSM_U8 Irq, CSM_BOOL Level);
 void     CsmIrqSetSource(CSM_MACHINE *M, CSM_U8 Irq, CSM_U8 SrcId, CSM_BOOL Level);
 void     CsmIrqPulse(CSM_MACHINE *M, CSM_U8 Irq);
 void     CsmMakeNetBusOps(CSM_MACHINE *M, CSM_NET_BUS_OPS *Out);
+#ifdef AURORA_CSM_ENABLE_PCNET
+static inline CSM_BOOL CsmPcnetIsActive(const CSM_MACHINE *M) {
+  if (!M || M->Host.DisableNic) {
+    return CSM_FALSE;
+  }
+  if (M->Host.UsePcnet == 1u) {
+    return CSM_TRUE;
+  }
+  if (M->Host.UsePcnet == 2u) {
+    return CSM_FALSE;
+  }
+  return (AURORA_CSM_PCNET_DEFAULT != 0) ? CSM_TRUE : CSM_FALSE;
+}
+void     CsmMakePcnetBusOps(CSM_MACHINE *M, CSM_NET_BUS_OPS *Out);
+#endif
+static inline const CSM_U8 *CsmActiveNicMac(const CSM_MACHINE *M) {
+#ifdef AURORA_CSM_ENABLE_PCNET
+  if (CsmPcnetIsActive(M)) {
+    return M->Pcnet.Mac;
+  }
+#endif
+  return M->E1000.Mac;
+}
 void     CsmMakeAuBusOps(CSM_MACHINE *M, CSM_U8 IrqSrcId, CSM_AU_BUS_OPS *Out);
 CSM_S32  CsmInterruptPoll(CSM_MACHINE *M);
 CSM_U32  CsmIoRead(CSM_MACHINE *M, CSM_U16 Port, CSM_U32 Size);

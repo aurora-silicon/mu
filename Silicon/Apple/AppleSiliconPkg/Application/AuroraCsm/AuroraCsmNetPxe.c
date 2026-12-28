@@ -3696,3 +3696,7 @@ CsmPxeTestServerGetOps (
   OutOps->NetLinkUp = PxeSrvNetLinkUp;
   OutOps->NetGetMac = PxeSrvNetGetMac;
 }
+
+#ifdef AURORA_CSM_ENABLE_PCNET
+#include "AuroraCsmPcnetImpl.h"
+#endif

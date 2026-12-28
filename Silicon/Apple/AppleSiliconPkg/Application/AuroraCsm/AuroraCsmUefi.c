@@ -2476,7 +2476,7 @@ UefiBuildAllTables(CSM_MACHINE *M)
     if (M->Host.Net.NetGetMac) {
       M->Host.Net.NetGetMac(M->Host.Net.Ctx, Mac);
     } else {
-      CsmCopyMem(Mac, M->E1000.Mac, 6u);
+      CsmCopyMem(Mac, CsmActiveNicMac(M), 6u);
     }
     CSM_BOOL LinkUp = M->Host.Net.NetLinkUp ? M->Host.Net.NetLinkUp(M->Host.Net.Ctx) : CSM_FALSE;
 
@@ -4890,7 +4890,7 @@ CsmUefiHypercall(CSM_MACHINE *M, CSM_U32 ServiceId)
         if (SrcPtr) {
           UefiReadMem(M, SrcPtr, 6u, Frame + 6);
         } else {
-          CsmCopyMem(Frame + 6, M->E1000.Mac, 6u);
+          CsmCopyMem(Frame + 6, CsmActiveNicMac(M), 6u);
         }
         CSM_U16 EthType = UefiRead16(M, ProtoPtr);
         Frame[12] = (CSM_U8)(EthType >> 8);

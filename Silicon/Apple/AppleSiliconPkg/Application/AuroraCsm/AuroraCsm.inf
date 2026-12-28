@@ -38,6 +38,8 @@
   AuroraCsmTypes.h
   AuroraCsmMachine.h
   AuroraCsmNetPxe.h
+  AuroraCsmPcnet.h
+  AuroraCsmPcnetImpl.h
   AuroraCsmAudioUsb.h
 
 [Packages]

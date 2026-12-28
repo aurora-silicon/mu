@@ -517,7 +517,11 @@ CsmBiosInit(CSM_MACHINE *M)
   BiosParseElTorito(M);
 
   // Build Legacy PXE 2.1 Option ROM (0xC8000..0xC9FFF, PCIR + $PnP + PXENV+ + !PXE)
-  if (!M->Host.DisablePxe && !M->Host.DisableNic) {
+  if (!M->Host.DisablePxe && !M->Host.DisableNic
+#ifdef AURORA_CSM_ENABLE_PCNET
+      && !CsmPcnetIsActive(M)
+#endif
+      ) {
     CsmPxeInit(&M->Pxe, &M->Host.Net, CSM_PXE_ARCH_BIOS_X86);
     CsmPxeBuildOptionRom(&M->Pxe, M->Ram + CSM_GPA_PXEROM_BASE,
                          (CSM_U32)CSM_GPA_PXEROM_SIZE,
