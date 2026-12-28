@@ -603,6 +603,7 @@ typedef struct {
   CSM_U64  PioStreamDiskOff;
   CSM_U32  PioStreamRem;
   CSM_U32  PioChunkRem;
+  CSM_U8   ChsHeads, ChsSpt;  // zero selects the default IDE geometry
   CSM_BOOL AtapiPacketPhase;
   CSM_U8   AtapiCmd[12];
   CSM_U32  AtapiCmdPos;
