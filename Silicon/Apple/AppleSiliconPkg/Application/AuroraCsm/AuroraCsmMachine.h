@@ -30,6 +30,8 @@
 #define CSM_GPA_VGAROM_SIZE    0x00008000ULL
 #define CSM_GPA_RSDP_BASE      0x000E0000ULL  // ACPI RSDP + SMBIOS anchor
 #define CSM_GPA_BIOS_BASE      0x000F0000ULL  // 64 KiB Legacy BIOS ROM
+#define CSM_BIOS_APM_ENTRY     0xD100u       // 16/32-bit FAR entry at F000:D100
+#define CSM_BIOS_POWER_OFFSET  0xD000u       // 32-byte G9SM v1 at FD000, guest read-only
 #define CSM_GPA_BIOS_SIZE      0x00010000ULL
 #define CSM_GPA_EXT_RAM_BASE   0x00100000ULL  // 1 MiB
 #define CSM_GPA_PCI_HOLE_BASE  0xC0000000ULL  // 3 GiB PCI MMIO hole
@@ -626,6 +628,10 @@ typedef struct {
   CSM_U32  ElToritoEfiSectors; // 512-byte sector count of efisys.bin
   CSM_U64  CdSizeBytes;
   CSM_U64  HddSizeBytes;
+  CSM_U8   ApmConnection;
+  CSM_U16  ApmVersion;
+  CSM_U16  ApmMinutes;
+  CSM_BOOL ApmPowerChanged;
   // BIOS keyboard ring buffer mirror (for INT 16h)
   CSM_U16  KeyQueue[64];
   CSM_U32  KeyHead, KeyTail, KeyCount;
