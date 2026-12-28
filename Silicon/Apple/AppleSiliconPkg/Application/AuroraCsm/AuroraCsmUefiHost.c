@@ -1841,6 +1841,62 @@ STATIC CONST UINT16  mHidToPs2Set1[128] = {
   [0x51] = 0x150, [0x52] = 0x148                                  // Down, Up
 };
 
+STATIC BOOLEAN
+HidContains (CONST UINT8 *Keys, UINT32 Length, UINT8 Usage)
+{
+  for (UINT32 I = 0; I < Length; I++) {
+    if (Keys[I] == Usage) {
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+// A boot report can release six keys, change eight modifiers and press six
+// new keys. The legacy poller reserves space for the entire transition.
+STATIC UINT32
+CsmMtpKeyEvents (
+  UEFI_CSM_HOST_CTX  *H,
+  UINT8              Mods,
+  CSM_INPUT_EVENT    *Events
+  )
+{
+  STATIC CONST UINT16 ModScan[8] = {
+    0x1D, 0x2A, 0x38, 0x15B, 0x11D, 0x36, 0x138, 0x15C
+  };
+  CONST UINT8 *Keys = H->Mtp.KbState.PrevKeys;
+  UINT32      Count = 0;
+
+  for (UINT32 Phase = 0; Phase < 2; Phase++) {
+    CONST UINT8 *From = Phase ? Keys : H->PrevHidKeys;
+    CONST UINT8 *Other = Phase ? H->PrevHidKeys : Keys;
+    if (Phase == 1u) {
+      for (UINT32 I = 0; I < 8u; I++) {
+        if ((Mods ^ H->PrevHidMods) & (1u << I)) {
+          Events[Count].Kind   = (Mods & (1u << I)) ? CSM_INPUT_KEY_DOWN : CSM_INPUT_KEY_UP;
+          Events[Count].Param1 = ModScan[I];
+          Events[Count].Param2 = 0;
+          Count++;
+        }
+      }
+    }
+    for (UINT32 I = 0; I < 6u; I++) {
+      UINT8 Usage = From[I];
+      if (Usage >= 128u || !mHidToPs2Set1[Usage] ||
+          HidContains (From, I, Usage) || HidContains (Other, 6u, Usage)) {
+        continue;
+      }
+      Events[Count].Kind   = Phase ? CSM_INPUT_KEY_DOWN : CSM_INPUT_KEY_UP;
+      Events[Count].Param1 = mHidToPs2Set1[Usage];
+      Events[Count].Param2 = 0;
+      Count++;
+    }
+  }
+  H->PrevHidMods = Mods;
+  CopyMem (H->PrevHidKeys, Keys, sizeof (H->PrevHidKeys));
+  return Count;
+}
+
 STATIC UINT16 AsciiToPs2Set1 (CHAR16 Ch) {
   if (Ch >= L'a' && Ch <= L'z') return mHidToPs2Set1[0x04 + (Ch - L'a')];
   if (Ch >= L'A' && Ch <= L'Z') return mHidToPs2Set1[0x04 + (Ch - L'A')];
@@ -1902,7 +1958,13 @@ STATIC CSM_U32 UefiPollInput (void *Ctx, CSM_INPUT_EVENT *Events, CSM_U32 MaxEve
   if (H->MtpReady) {
     AURORA_MTP_INPUT_EVENTS  Ev;
     UINT32                   NowMs = (UINT32)(NowNs / 1000000ULL);
-    if (AuroraMtpHwPollRaw (&H->Mtp, NowMs, &Ev)) {
+    BOOLEAN                  Legacy = H->Machine != NULL &&
+                                      H->Machine->ActiveBootMode == CSM_BOOT_LEGACY_BIOS;
+    // At most 20 keyboard events plus pointer motion and a tap pair.
+    if ((!Legacy || MaxEvents >= 23u) && AuroraMtpHwPollRaw (&H->Mtp, NowMs, Legacy, &Ev)) {
+      if (Ev.HasKeyReport) {
+        Count += CsmMtpKeyEvents (H, Ev.Modifiers, Events);
+      }
       if (Ev.HasPointerEvent && Count < MaxEvents) {
         Events[Count].Kind   = CSM_INPUT_MOUSE_MOVE;
         Events[Count].Param1 = Ev.DeltaX;
