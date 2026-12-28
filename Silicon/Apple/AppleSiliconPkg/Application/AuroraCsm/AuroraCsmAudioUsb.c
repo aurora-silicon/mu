@@ -906,6 +906,158 @@ CsmHdaTick (
 }
 
 // ===========================================================================
+// 2a. ISA DMA: two 8237A controllers and the page registers
+// ===========================================================================
+
+// Page register (0x80 + index) for each DMA channel.
+static const CSM_U8  sIsaDmaPageIdx[8] = { 0x7u, 0x3u, 0x1u, 0x2u, 0xFu, 0xBu, 0x9u, 0xAu };
+
+void
+CsmIsaDmaReset (
+  CSM_ISA_DMA_STATE  *D
+  )
+{
+  if (!D) {
+    return;
+  }
+  CsmZeroMem (D, sizeof (*D));
+  D->Mask[0] = 0x0Fu;
+  D->Mask[1] = 0x0Fu;
+}
+
+CSM_BOOL
+CsmIsaDmaOwnsPort (
+  CSM_U16  Port
+  )
+{
+  return (Port <= 0x000Fu) || (Port >= 0x0081u && Port <= 0x008Fu) ||
+         (Port >= 0x00C0u && Port <= 0x00DFu);
+}
+
+// Decode a controller port into the controller (0: channels 0-3, 1: 4-7) and
+// its register number 0..15.
+static void
+IsaDmaDecode (
+  CSM_U16  Port,
+  CSM_U32  *Ctl,
+  CSM_U32  *Reg
+  )
+{
+  if (Port >= 0x00C0u) {
+    *Ctl = 1u;
+    *Reg = (CSM_U32)(Port - 0x00C0u) >> 1;
+  } else {
+    *Ctl = 0u;
+    *Reg = Port & 0x0Fu;
+  }
+}
+
+CSM_U8
+CsmIsaDmaIoRead (
+  CSM_ISA_DMA_STATE  *D,
+  CSM_U16            Port
+  )
+{
+  CSM_U32  Ctl;
+  CSM_U32  Reg;
+
+  if (!D) {
+    return 0xFFu;
+  }
+  if (Port >= 0x0080u && Port <= 0x008Fu) {
+    return D->PageLatch[Port & 0x0Fu];
+  }
+
+  IsaDmaDecode (Port, &Ctl, &Reg);
+  if (Reg < 8u) {
+    CSM_U32  Ch  = Ctl * 4u + (Reg >> 1);
+    CSM_U16  Val = (Reg & 1u) ? D->CurCount[Ch] : D->CurAddr[Ch];
+    CSM_U8   Ret = D->FlipFlop[Ctl] ? (CSM_U8)(Val >> 8) : (CSM_U8)Val;
+    D->FlipFlop[Ctl] = !D->FlipFlop[Ctl];
+    return Ret;
+  }
+  if (Reg == 8u) {
+    CSM_U8  Ret = D->Status[Ctl];
+    D->Status[Ctl] = 0;  // Terminal count bits clear on read
+    return Ret;
+  }
+  if (Reg == 0x0Fu) {
+    return (CSM_U8)(0xF0u | D->Mask[Ctl]);
+  }
+  if (Reg == 0x0Du) {
+    return 0x00u;  // Temporary register
+  }
+  return 0xFFu;
+}
+
+void
+CsmIsaDmaIoWrite (
+  CSM_ISA_DMA_STATE  *D,
+  CSM_U16            Port,
+  CSM_U8             Val
+  )
+{
+  CSM_U32  Ctl;
+  CSM_U32  Reg;
+
+  if (!D) {
+    return;
+  }
+  if (Port >= 0x0080u && Port <= 0x008Fu) {
+    D->PageLatch[Port & 0x0Fu] = Val;
+    return;
+  }
+
+  IsaDmaDecode (Port, &Ctl, &Reg);
+  if (Reg < 8u) {
+    CSM_U32  Ch   = Ctl * 4u + (Reg >> 1);
+    CSM_U16  *Base = (Reg & 1u) ? &D->BaseCount[Ch] : &D->BaseAddr[Ch];
+    CSM_U16  *Cur  = (Reg & 1u) ? &D->CurCount[Ch] : &D->CurAddr[Ch];
+    if (D->FlipFlop[Ctl]) {
+      *Base = (CSM_U16)((*Base & 0x00FFu) | ((CSM_U16)Val << 8));
+    } else {
+      *Base = (CSM_U16)((*Base & 0xFF00u) | Val);
+    }
+    *Cur             = *Base;
+    D->FlipFlop[Ctl] = !D->FlipFlop[Ctl];
+    return;
+  }
+
+  switch (Reg) {
+    case 0x08u:  // Command
+      D->Command[Ctl] = Val;
+      break;
+    case 0x0Au:  // Single channel mask
+      if (Val & 0x04u) {
+        D->Mask[Ctl] |= (CSM_U8)(1u << (Val & 3u));
+      } else {
+        D->Mask[Ctl] &= (CSM_U8)(~(1u << (Val & 3u)));
+      }
+      break;
+    case 0x0Bu:  // Mode
+      D->Mode[Ctl * 4u + (Val & 3u)] = Val;
+      break;
+    case 0x0Cu:  // Clear byte pointer flip-flop
+      D->FlipFlop[Ctl] = CSM_FALSE;
+      break;
+    case 0x0Du:  // Master clear
+      D->FlipFlop[Ctl] = CSM_FALSE;
+      D->Status[Ctl]   = 0;
+      D->Command[Ctl]  = 0;
+      D->Mask[Ctl]     = 0x0Fu;
+      break;
+    case 0x0Eu:  // Clear mask register
+      D->Mask[Ctl] = 0;
+      break;
+    case 0x0Fu:  // Write all mask bits
+      D->Mask[Ctl] = Val & 0x0Fu;
+      break;
+    default:     // 0x09 request register: software DREQ is not modelled
+      break;
+  }
+}
+
+// ===========================================================================
 // 2. Legacy Sound Blaster 16 (ISA 0x220..0x22F, IRQ 5) + AdLib OPL2/3
 // ===========================================================================
 
@@ -971,6 +1123,9 @@ Sb16ResetDsp (
   S->DmaBlockSize      = 0;
   S->DmaActive         = CSM_FALSE;
   S->Dma16Bit          = CSM_FALSE;
+  S->DmaStereo         = CSM_FALSE;
+  S->DmaSigned         = CSM_FALSE;
+  S->DmaInput          = CSM_FALSE;
   S->DmaAutoInit       = CSM_FALSE;
   S->DmaPaused         = CSM_FALSE;
   S->DmaRemainingBytes = 0;
@@ -1011,6 +1166,9 @@ Sb16ExecDspCmd (
       S->DmaBlockSize      = (CSM_U16)((CSM_U16)Args[0] | ((CSM_U16)Args[1] << 8));
       S->DmaRemainingBytes = (CSM_U32)S->DmaBlockSize + 1u;
       S->Dma16Bit          = CSM_FALSE;
+      S->DmaStereo         = CSM_FALSE;
+      S->DmaSigned         = CSM_FALSE;
+      S->DmaInput          = CSM_FALSE;
       S->DmaAutoInit       = CSM_FALSE;
       S->DmaPaused         = CSM_FALSE;
       S->DmaActive         = CSM_TRUE;
@@ -1019,6 +1177,9 @@ Sb16ExecDspCmd (
     case 0x1Cu:  // 8-bit Auto-Init DMA Output
       S->DmaRemainingBytes = (CSM_U32)S->DmaBlockSize + 1u;
       S->Dma16Bit          = CSM_FALSE;
+      S->DmaStereo         = CSM_FALSE;
+      S->DmaSigned         = CSM_FALSE;
+      S->DmaInput          = CSM_FALSE;
       S->DmaAutoInit       = CSM_TRUE;
       S->DmaPaused         = CSM_FALSE;
       S->DmaActive         = CSM_TRUE;
@@ -1102,6 +1263,9 @@ Sb16ExecDspCmd (
         // SB16 16-bit (0xB0..0xBF) or 8-bit (0xC0..0xCF) DMA command: Mode, LenLo, LenHi
         CSM_U32  Samples = ((CSM_U32)Args[1] | ((CSM_U32)Args[2] << 8)) + 1u;
         S->Dma16Bit          = (Cmd < 0xC0u);
+        S->DmaInput          = (Cmd & 0x08u) != 0;
+        S->DmaStereo         = (Args[0] & 0x20u) != 0;
+        S->DmaSigned         = (Args[0] & 0x10u) != 0;
         S->DmaAutoInit       = (Cmd & 0x04u) != 0;
         S->DmaBlockSize      = (CSM_U16)(Samples - 1u);
         S->DmaRemainingBytes = S->Dma16Bit ? (Samples * 2u) : Samples;
@@ -1276,45 +1440,192 @@ CsmSb16IoWrite (
   }
 }
 
+// The DSP's DREQ line: the 8-bit or 16-bit channel selected in mixer register
+// 0x81. With no 16-bit channel selected, 16-bit samples use the 8-bit channel.
+static CSM_U32
+Sb16DmaChannel (
+  const CSM_SB16_STATE  *S
+  )
+{
+  CSM_U8  Sel = S->Mixer[0x81];
+
+  if (S->Dma16Bit) {
+    if (Sel & 0x20u) {
+      return 5u;
+    }
+    if (Sel & 0x40u) {
+      return 6u;
+    }
+    if (Sel & 0x80u) {
+      return 7u;
+    }
+  }
+  if (Sel & 0x01u) {
+    return 0u;
+  }
+  if (Sel & 0x08u) {
+    return 3u;
+  }
+  return 1u;
+}
+
+static void
+Sb16EmitPcm (
+  CSM_SB16_STATE            *S,
+  const CSM_AUDIO_HOST_OPS  *Audio,
+  const CSM_U8              *Bytes,
+  CSM_U32                   Count
+  )
+{
+  CSM_S16  Samples[1024];
+  CSM_U32  Chans    = S->DmaStereo ? 2u : 1u;
+  CSM_U32  NSamples = S->Dma16Bit ? (Count / 2u) : Count;
+  CSM_U32  K;
+
+  NSamples -= NSamples % Chans;
+  if (NSamples > 1024u) {
+    NSamples = 1024u;
+  }
+  if (NSamples == 0) {
+    return;
+  }
+  for (K = 0; K < NSamples; K++) {
+    if (S->Dma16Bit) {
+      CSM_U16  V = CsmReadLe16 (Bytes + K * 2u);
+      Samples[K] = (CSM_S16)(S->DmaSigned ? V : (CSM_U16)(V ^ 0x8000u));
+    } else {
+      CSM_U8  V = S->DmaSigned ? Bytes[K] : (CSM_U8)(Bytes[K] ^ 0x80u);
+      Samples[K] = (CSM_S16)((CSM_U16)V << 8);
+    }
+  }
+  S->TotalPcmFramesOut += NSamples / Chans;
+  if (Audio && Audio->AudioOutPcm) {
+    Audio->AudioOutPcm (Audio->Ctx, Samples, NSamples / Chans, S->SampleRateHz, Chans);
+  }
+}
+
+// Serve DREQ for up to Bytes bytes through the 8237. Returns the bytes moved:
+// less than asked when the channel is masked or stops at terminal count.
+// Address-decrement mode is treated as increment.
+static CSM_U32
+Sb16DmaTransfer (
+  CSM_SB16_STATE            *S,
+  const CSM_AU_BUS_OPS      *Bus,
+  const CSM_AUDIO_HOST_OPS  *Audio,
+  CSM_ISA_DMA_STATE         *Dma,
+  CSM_U32                   Bytes
+  )
+{
+  CSM_U32  Ch    = Sb16DmaChannel (S);
+  CSM_U32  Ctl   = Ch >> 2;
+  CSM_U8   Bit   = (CSM_U8)(1u << (Ch & 3u));
+  CSM_U32  Unit  = (Ch >= 4u) ? 2u : 1u;
+  CSM_U32  Moved = 0;
+
+  while (Bytes - Moved >= Unit) {
+    CSM_U8   Buf[1024];
+    CSM_U32  Units;
+    CSM_U32  Chunk;
+    CSM_U64  Phys;
+    CSM_U8   Page;
+
+    if (Dma->Mask[Ctl] & Bit) {
+      break;
+    }
+
+    Units = (Bytes - Moved) / Unit;
+    Units = CSM_MIN (Units, (CSM_U32)Dma->CurCount[Ch] + 1u);
+    Units = CSM_MIN (Units, 0x10000u - (CSM_U32)Dma->CurAddr[Ch]);
+    Units = CSM_MIN (Units, (CSM_U32)sizeof (Buf) / Unit);
+    Chunk = Units * Unit;
+
+    Page = Dma->PageLatch[sIsaDmaPageIdx[Ch]];
+    if (Unit == 2u) {
+      Phys = ((CSM_U64)(Page & 0xFEu) << 16) | ((CSM_U64)Dma->CurAddr[Ch] << 1);
+    } else {
+      Phys = ((CSM_U64)Page << 16) | (CSM_U64)Dma->CurAddr[Ch];
+    }
+
+    if (S->DmaInput) {
+      CsmSetMem (Buf, (S->Dma16Bit || S->DmaSigned) ? 0x00u : 0x80u, Chunk);
+      if (Bus && Bus->DmaWrite) {
+        Bus->DmaWrite (Bus->Ctx, Phys, Chunk, Buf);
+      }
+    } else if (Bus && Bus->DmaRead && Bus->DmaRead (Bus->Ctx, Phys, Chunk, Buf)) {
+      Sb16EmitPcm (S, Audio, Buf, Chunk);
+    }
+
+    Moved            += Chunk;
+    Dma->CurAddr[Ch]  = (CSM_U16)(Dma->CurAddr[Ch] + Units);
+    if (Units == (CSM_U32)Dma->CurCount[Ch] + 1u) {
+      Dma->Status[Ctl] |= Bit;  // Terminal count
+      if (Dma->Mode[Ch] & 0x10u) {
+        Dma->CurAddr[Ch]  = Dma->BaseAddr[Ch];
+        Dma->CurCount[Ch] = Dma->BaseCount[Ch];
+      } else {
+        Dma->CurCount[Ch] = 0xFFFFu;
+        Dma->Mask[Ctl]   |= Bit;
+      }
+    } else {
+      Dma->CurCount[Ch] = (CSM_U16)(Dma->CurCount[Ch] - Units);
+    }
+  }
+  return Moved;
+}
+
 void
 CsmSb16Tick (
-  CSM_SB16_STATE        *S,
-  const CSM_AU_BUS_OPS  *Bus,
-  CSM_U64               DeltaNs
+  CSM_SB16_STATE            *S,
+  const CSM_AU_BUS_OPS      *Bus,
+  const CSM_AUDIO_HOST_OPS  *Audio,
+  CSM_ISA_DMA_STATE         *Dma,
+  CSM_U64                   DeltaNs
   )
 {
   CSM_U64  TotalNs;
-  CSM_U32  BytesPerSec;
-  CSM_U64  Adv;
+  CSM_U32  FrameBytes;
+  CSM_U32  Rate;
+  CSM_U64  Frames;
+  CSM_U32  Adv;
+  CSM_U32  Guard;
 
   if (!S || !S->DmaActive || S->DmaPaused || DeltaNs == 0) {
     return;
   }
 
-  BytesPerSec = S->SampleRateHz * (S->Dma16Bit ? 2u : 1u);
-  if (BytesPerSec == 0) {
-    BytesPerSec = 22050u;
+  FrameBytes = (S->Dma16Bit ? 2u : 1u) * (S->DmaStereo ? 2u : 1u);
+  Rate       = (S->SampleRateHz != 0) ? S->SampleRateHz : 22050u;
+  TotalNs    = S->DmaFracNs + DeltaNs;
+  if (TotalNs > 100000000ULL) {
+    TotalNs = 100000000ULL;  // After a long host stall, do not replay more than 100 ms at once
   }
-  TotalNs = S->DmaFracNs + DeltaNs;
-  Adv     = (TotalNs * (CSM_U64)BytesPerSec) / 1000000000ULL;
-  if (Adv == 0) {
+  Frames = (TotalNs * (CSM_U64)Rate) / 1000000000ULL;
+  if (Frames == 0) {
     S->DmaFracNs = TotalNs;
     return;
   }
-  S->DmaFracNs = TotalNs - (Adv * 1000000000ULL) / (CSM_U64)BytesPerSec;
+  S->DmaFracNs = TotalNs - (Frames * 1000000000ULL) / (CSM_U64)Rate;
+  Adv          = (CSM_U32)Frames * FrameBytes;
 
-  if (Adv >= S->DmaRemainingBytes) {
-    S->Mixer[0x82] |= S->Dma16Bit ? 0x02u : 0x01u;
-    Sb16UpdateIrq (S, Bus);
-    if (S->DmaAutoInit) {
-      CSM_U32  BlkBytes = ((CSM_U32)S->DmaBlockSize + 1u) * (S->Dma16Bit ? 2u : 1u);
-      S->DmaRemainingBytes = (BlkBytes > 0) ? BlkBytes : 512u;
-    } else {
-      S->DmaRemainingBytes = 0;
-      S->DmaActive         = CSM_FALSE;
+  for (Guard = 0; Guard < 16u && Adv > 0 && S->DmaActive; Guard++) {
+    CSM_U32  Want = CSM_MIN (Adv, S->DmaRemainingBytes);
+    CSM_U32  Done = Dma ? Sb16DmaTransfer (S, Bus, Audio, Dma, Want) : Want;
+
+    Adv                  -= Done;
+    S->DmaRemainingBytes -= Done;
+    if (Done < Want) {
+      S->DmaFracNs = 0;  // DREQ is not being served: the block does not advance
+      break;
     }
-  } else {
-    S->DmaRemainingBytes -= (CSM_U32)Adv;
+    if (S->DmaRemainingBytes == 0) {
+      S->Mixer[0x82] |= S->Dma16Bit ? 0x02u : 0x01u;
+      Sb16UpdateIrq (S, Bus);
+      if (S->DmaAutoInit) {
+        S->DmaRemainingBytes = ((CSM_U32)S->DmaBlockSize + 1u) * (S->Dma16Bit ? 2u : 1u);
+      } else {
+        S->DmaActive = CSM_FALSE;
+      }
+    }
   }
 }
 

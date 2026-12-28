@@ -149,6 +149,23 @@ typedef struct {
 } CSM_HDA_STATE;
 
 // ---------------------------------------------------------------------------
+// 2a. ISA DMA: two cascaded 8237A controllers (0x00..0x0F, 0xC0..0xDF) and
+//     their page registers (0x81..0x8F). Channels 0-3 count bytes, 5-7 words.
+// ---------------------------------------------------------------------------
+typedef struct {
+  CSM_U16  BaseAddr[8];
+  CSM_U16  BaseCount[8];
+  CSM_U16  CurAddr[8];
+  CSM_U16  CurCount[8];
+  CSM_U8   Mode[8];
+  CSM_U8   Mask[2];        // Bit per channel, 1 = DREQ masked
+  CSM_U8   Status[2];      // Bits 0-3: terminal count reached since the last read
+  CSM_U8   Command[2];
+  CSM_BOOL FlipFlop[2];    // Low/high byte pointer for the 16-bit registers
+  CSM_U8   PageLatch[16];  // 0x80..0x8F as last written
+} CSM_ISA_DMA_STATE;
+
+// ---------------------------------------------------------------------------
 // 2. Legacy Sound Blaster 16 (ISA 0x220..0x22F, IRQ 5) + AdLib OPL2/3 (0x388..0x38B)
 // ---------------------------------------------------------------------------
 #define CSM_SB16_FIFO_SIZE     16u
@@ -171,8 +188,12 @@ typedef struct {
   CSM_BOOL Dma16Bit;
   CSM_BOOL DmaAutoInit;
   CSM_BOOL DmaPaused;
+  CSM_BOOL DmaStereo;
+  CSM_BOOL DmaSigned;
+  CSM_BOOL DmaInput;       // A/D (record) transfer: the guest buffer is filled with silence
   CSM_U32  DmaRemainingBytes;
   CSM_U64  DmaFracNs;
+  CSM_U64  TotalPcmFramesOut;
 
   // DSP read FIFO (0x22A / 0x22E)
   CSM_U8   ReadFifo[CSM_SB16_FIFO_SIZE];
@@ -320,7 +341,13 @@ void     CsmHdaTick(CSM_HDA_STATE *S, const CSM_AU_BUS_OPS *Bus,
 void     CsmSb16Init(CSM_SB16_STATE *S, CSM_U8 Irq);
 CSM_U8   CsmSb16IoRead(CSM_SB16_STATE *S, const CSM_AU_BUS_OPS *Bus, CSM_U16 Port);
 void     CsmSb16IoWrite(CSM_SB16_STATE *S, const CSM_AU_BUS_OPS *Bus, CSM_U16 Port, CSM_U8 Val);
-void     CsmSb16Tick(CSM_SB16_STATE *S, const CSM_AU_BUS_OPS *Bus, CSM_U64 DeltaNs);
+void     CsmSb16Tick(CSM_SB16_STATE *S, const CSM_AU_BUS_OPS *Bus,
+                     const CSM_AUDIO_HOST_OPS *Audio, CSM_ISA_DMA_STATE *Dma, CSM_U64 DeltaNs);
+
+void     CsmIsaDmaReset(CSM_ISA_DMA_STATE *D);
+CSM_BOOL CsmIsaDmaOwnsPort(CSM_U16 Port);
+CSM_U8   CsmIsaDmaIoRead(CSM_ISA_DMA_STATE *D, CSM_U16 Port);
+void     CsmIsaDmaIoWrite(CSM_ISA_DMA_STATE *D, CSM_U16 Port, CSM_U8 Val);
 
 // ---------------------------------------------------------------------------
 // Public API: xHCI USB 3.0 Host Controller + USB HID Tablet & Keyboard

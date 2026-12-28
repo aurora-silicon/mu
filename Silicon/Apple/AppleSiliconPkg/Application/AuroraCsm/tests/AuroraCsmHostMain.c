@@ -68,13 +68,48 @@ typedef struct {
   CSM_U32      PxeNbpLen;
   CSM_U64      AudioFramesOut;
   CSM_MACHINE  *Machine;
+  FILE        *AudioWav;       // --audio-wav capture of the guest PCM stream
+  CSM_U32      AudioRateHz;
+  CSM_U32      AudioChannels;
 } HOST_CTX;
 
 static void HostAudioOutPcm(void *Ctx, const CSM_S16 *Samples, CSM_U32 FrameCount,
                             CSM_U32 SampleRateHz, CSM_U32 Channels) {
   HOST_CTX *H = (HOST_CTX *)Ctx;
-  (void)Samples; (void)SampleRateHz; (void)Channels;
-  if (H) H->AudioFramesOut += FrameCount;
+  if (!H) return;
+  H->AudioFramesOut += FrameCount;
+  if (H->AudioRateHz == 0) {
+    H->AudioRateHz   = SampleRateHz;
+    H->AudioChannels = Channels;
+  }
+  // The WAV header records the first format. A later format change is kept as raw frames.
+  if (H->AudioWav && Samples && Channels != 0) {
+    fwrite(Samples, sizeof(CSM_S16) * Channels, FrameCount, H->AudioWav);
+  }
+}
+
+static void HostPutLe(unsigned char *P, unsigned long V, int Bytes) {
+  for (int i = 0; i < Bytes; i++) P[i] = (unsigned char)(V >> (8 * i));
+}
+
+// Write (or rewrite, once the length is known) the 44-byte PCM WAV header.
+static void HostWavHeader(HOST_CTX *H) {
+  unsigned char Hdr[44];
+  long          End;
+  unsigned long Data, Rate = H->AudioRateHz ? H->AudioRateHz : 44100u, Ch = H->AudioChannels ? H->AudioChannels : 2u;
+  if (!H->AudioWav) return;
+  fseek(H->AudioWav, 0, SEEK_END);
+  End  = ftell(H->AudioWav);
+  Data = (End > 44) ? (unsigned long)(End - 44) : 0;
+  memcpy(Hdr, "RIFF", 4);      HostPutLe(Hdr + 4, 36 + Data, 4);
+  memcpy(Hdr + 8, "WAVEfmt ", 8); HostPutLe(Hdr + 16, 16, 4);
+  HostPutLe(Hdr + 20, 1, 2);   HostPutLe(Hdr + 22, Ch, 2);
+  HostPutLe(Hdr + 24, Rate, 4); HostPutLe(Hdr + 28, Rate * Ch * 2, 4);
+  HostPutLe(Hdr + 32, Ch * 2, 2); HostPutLe(Hdr + 34, 16, 2);
+  memcpy(Hdr + 36, "data", 4); HostPutLe(Hdr + 40, Data, 4);
+  fseek(H->AudioWav, 0, SEEK_SET);
+  fwrite(Hdr, 1, sizeof(Hdr), H->AudioWav);
+  fseek(H->AudioWav, 0, SEEK_END);
 }
 
 static void HostDumpVgaText(const CSM_MACHINE *M, const char *Tag) {
@@ -445,6 +480,7 @@ int main(int argc, char **argv) {
 #endif
   CSM_U64  FbIntervalMs = 0;
   CSM_U32 IdeIrqDelayUs = 0;
+  const char *AudioWavPath = NULL;
 
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--iso") == 0 && i + 1 < argc) IsoPath = argv[++i];
@@ -462,6 +498,7 @@ int main(int argc, char **argv) {
     else if (strcmp(argv[i], "--hdd-mib") == 0 && i + 1 < argc) HddRamMiB = (CSM_U64)strtoull(argv[++i], NULL, 0);
     else if (strcmp(argv[i], "--fb") == 0 && i + 1 < argc) FbPath = argv[++i];
     else if (strcmp(argv[i], "--ide-irq-delay-us") == 0 && i + 1 < argc) IdeIrqDelayUs = (CSM_U32)strtoul(argv[++i], NULL, 0);
+    else if (strcmp(argv[i], "--audio-wav") == 0 && i + 1 < argc) AudioWavPath = argv[++i];
     else if (strcmp(argv[i], "--fb-interval-ms") == 0 && i + 1 < argc) FbIntervalMs = (CSM_U64)strtoull(argv[++i], NULL, 0);
     else if (strcmp(argv[i], "--serial") == 0 && i + 1 < argc) SerialPath = argv[++i];
     else if (strcmp(argv[i], "--ram") == 0 && i + 1 < argc) RamMiB = (CSM_U64)strtoull(argv[++i], NULL, 0);
@@ -487,7 +524,7 @@ int main(int argc, char **argv) {
     else if (strcmp(argv[i], "--pcnet") == 0) UsePcnet = CSM_TRUE;
 #endif
     else {
-      fprintf(stderr, "Usage: %s [--iso <path>] [--hdd|--hdd-cow <path>] [--hdd-mib N] [--cpus 1..4] [--mode auto|bios|uefi64|uefi32] [--ram MiB] [--max-steps N] [--max-secs N] [--key-enter-at S] [--fb out.ppm] [--serial out.log] [--no-jit] [--ide-irq-delay-us N]\n", argv[0]);
+      fprintf(stderr, "Usage: %s [--iso <path>] [--hdd|--hdd-cow <path>] [--hdd-mib N] [--cpus 1..4] [--mode auto|bios|uefi64|uefi32] [--ram MiB] [--max-steps N] [--max-secs N] [--key-enter-at S] [--fb out.ppm] [--serial out.log] [--no-jit] [--ide-irq-delay-us N] [--audio-wav out.wav]\n", argv[0]);
       return 2;
     }
   }
@@ -496,6 +533,11 @@ int main(int argc, char **argv) {
   memset(&H, 0, sizeof(H));
   H.CdFd = -1;
   H.HddFd = -1;
+  if (AudioWavPath) {
+    H.AudioWav = fopen(AudioWavPath, "wb+");
+    if (!H.AudioWav) { fprintf(stderr, "Cannot open %s: %s\n", AudioWavPath, strerror(errno)); return 1; }
+    HostWavHeader(&H);
+  }
   H.MaxSecs = MaxSecs;
   H.FbIntervalNs = FbIntervalMs * 1000000ULL;
   H.AllowHostTso = (NumCpus <= 1u); // macOS EL0 lacks ACTLR_EL1.EnTSO; SMP must emit DMB ISHLD/ISHST
@@ -866,6 +908,13 @@ int main(int argc, char **argv) {
           M->E1000.Rctl, M->E1000.Tctl, M->E1000.StatTpt, M->E1000.StatTpr,
           M->Hda.Gctl, (unsigned long long)M->Hda.TotalPcmFramesOut,
           M->Xhci.UsbCmd, M->Xhci.UsbSts, M->Uhci.UsbCmd);
+  fprintf(stderr, "  [AUDIO] frames=%llu rate=%u channels=%u\n",
+          (unsigned long long)H.AudioFramesOut, H.AudioRateHz, H.AudioChannels);
+  if (H.AudioWav) {
+    HostWavHeader(&H);
+    fclose(H.AudioWav);
+    H.AudioWav = NULL;
+  }
   if (H.FbOutPath[0] && H.LastFb && H.LastW > 0 && H.LastH > 0) {
     WritePpm(H.FbOutPath, H.LastFb, H.LastW, H.LastH);
     fprintf(stderr, "[AURORA-CSM-HOST] Saved framebuffer %ux%u to %s\n", H.LastW, H.LastH, H.FbOutPath);

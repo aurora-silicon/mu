@@ -3740,6 +3740,11 @@ CsmIoReadUnlocked (
     return 0;
   }
 
+  // ISA DMA controllers and page registers
+  if (CsmIsaDmaOwnsPort (Port)) {
+    return CsmIsaDmaIoRead (&M->IsaDma, Port);
+  }
+
   // Fast A20 / System Control Port A
   if (Port == 0x0092u) {
     return CsmCurCpu (M)->A20Enabled ? 0x02u : 0x00u;
@@ -3925,6 +3930,12 @@ CsmIoWriteUnlocked (
 
   // POST / Delay port
   if (Port == 0x0080u) {
+    return;
+  }
+
+  // ISA DMA controllers and page registers
+  if (CsmIsaDmaOwnsPort (Port)) {
+    CsmIsaDmaIoWrite (&M->IsaDma, Port, (CSM_U8)(Val & 0xFFu));
     return;
   }
 
@@ -4362,6 +4373,7 @@ CsmDevicesInit (
     CsmHdaInit (&M->Hda, CSM_IRQ_HDA);
     CsmSb16Init (&M->Sb16, CSM_IRQ_SB16);
   }
+  CsmIsaDmaReset (&M->IsaDma);
 
   // 00:05.0 QEMU xHCI USB 3.0 Host Controller (BAR0=0xFEBA4000 16K, IRQ 11) + USB HID Tablet & Kbd
   if (!M->Host.DisableUsb) {
@@ -4475,7 +4487,7 @@ CsmDevicesTick (
     CsmMakeAuBusOps (M, 4u, &HdaBus);
     CsmMakeAuBusOps (M, 5u, &SbBus);
     CsmHdaTick (&M->Hda, &HdaBus, &M->Host.Audio, DeltaNs);
-    CsmSb16Tick (&M->Sb16, &SbBus, DeltaNs);
+    CsmSb16Tick (&M->Sb16, &SbBus, &M->Host.Audio, &M->IsaDma, DeltaNs);
   }
   if (!M->Host.DisableUsb) {
     CSM_AU_BUS_OPS  XhciBus;

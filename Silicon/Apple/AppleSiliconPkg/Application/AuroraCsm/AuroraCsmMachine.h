@@ -798,6 +798,7 @@ typedef struct CSM_MACHINE {
   CSM_PXE_STATE    Pxe;
   CSM_HDA_STATE    Hda;
   CSM_SB16_STATE   Sb16;
+  CSM_ISA_DMA_STATE IsaDma;
   CSM_XHCI_STATE   Xhci;
   CSM_UHCI_STATE   Uhci;
   CSM_BIOS_STATE   Bios;
