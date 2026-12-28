@@ -1896,7 +1896,12 @@ PollLegacyPower (
     }
     if (H->PowerTimerReady &&
         !EFI_ERROR (gBS->SetTimer (H->PowerTimer, TimerRelative, H->PowerDelay))) {
-      gBS->WaitForEvent (1, &H->PowerTimer, &Index);
+      // A late firmware timer can consume the entire input poll interval.
+      // Keep the thermal delay, then give the guest a full poll interval
+      // to service the pending PS/2 interrupts before sleeping again.
+      if (!EFI_ERROR (gBS->WaitForEvent (1, &H->PowerTimer, &Index))) {
+        H->Machine->LastPollNs = UefiNowNs (H);
+      }
     }
   }
 
