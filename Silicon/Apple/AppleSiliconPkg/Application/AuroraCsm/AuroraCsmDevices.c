@@ -4435,6 +4435,7 @@ CsmDevicesTick (
   RtcTick (M, NowNs);
   UartTick (M);
   CsmAhciTick (M, NowNs);
+  CsmIdeTick (M, NowNs);
 
 #ifdef AURORA_CSM_ENABLE_PCNET
   if (CsmPcnetIsActive (M)) {

@@ -444,6 +444,7 @@ int main(int argc, char **argv) {
   CSM_BOOL UsePcnet  = CSM_FALSE;
 #endif
   CSM_U64  FbIntervalMs = 0;
+  CSM_U32 IdeIrqDelayUs = 0;
 
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--iso") == 0 && i + 1 < argc) IsoPath = argv[++i];
@@ -460,6 +461,7 @@ int main(int argc, char **argv) {
     else if (strcmp(argv[i], "--hdd-cow") == 0 && i + 1 < argc) { HddPath = argv[++i]; HddCow = CSM_TRUE; }
     else if (strcmp(argv[i], "--hdd-mib") == 0 && i + 1 < argc) HddRamMiB = (CSM_U64)strtoull(argv[++i], NULL, 0);
     else if (strcmp(argv[i], "--fb") == 0 && i + 1 < argc) FbPath = argv[++i];
+    else if (strcmp(argv[i], "--ide-irq-delay-us") == 0 && i + 1 < argc) IdeIrqDelayUs = (CSM_U32)strtoul(argv[++i], NULL, 0);
     else if (strcmp(argv[i], "--fb-interval-ms") == 0 && i + 1 < argc) FbIntervalMs = (CSM_U64)strtoull(argv[++i], NULL, 0);
     else if (strcmp(argv[i], "--serial") == 0 && i + 1 < argc) SerialPath = argv[++i];
     else if (strcmp(argv[i], "--ram") == 0 && i + 1 < argc) RamMiB = (CSM_U64)strtoull(argv[++i], NULL, 0);
@@ -485,7 +487,7 @@ int main(int argc, char **argv) {
     else if (strcmp(argv[i], "--pcnet") == 0) UsePcnet = CSM_TRUE;
 #endif
     else {
-      fprintf(stderr, "Usage: %s [--iso <path>] [--hdd|--hdd-cow <path>] [--hdd-mib N] [--cpus 1..4] [--mode auto|bios|uefi64|uefi32] [--ram MiB] [--max-steps N] [--max-secs N] [--key-enter-at S] [--fb out.ppm] [--serial out.log] [--no-jit]\n", argv[0]);
+      fprintf(stderr, "Usage: %s [--iso <path>] [--hdd|--hdd-cow <path>] [--hdd-mib N] [--cpus 1..4] [--mode auto|bios|uefi64|uefi32] [--ram MiB] [--max-steps N] [--max-secs N] [--key-enter-at S] [--fb out.ppm] [--serial out.log] [--no-jit] [--ide-irq-delay-us N]\n", argv[0]);
       return 2;
     }
   }
@@ -579,6 +581,7 @@ int main(int argc, char **argv) {
   Ops.JitWriteProtect = HostJitWriteProtect;
   Ops.NumVcpus = NumCpus;
   Ops.BootDeviceOrder = BootDeviceOrder;
+  Ops.IdeIrqDelayUs = IdeIrqDelayUs;
 #ifdef AURORA_CSM_ENABLE_PCNET
   if (UsePcnet) {
     Ops.UsePcnet = 1u;
