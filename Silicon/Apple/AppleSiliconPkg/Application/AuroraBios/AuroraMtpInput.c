@@ -562,7 +562,7 @@ AuroraMtpDecodeKeyboardReport (
 
   // A menu key is a one-shot action. A legacy guest needs the actual
   // press and release reports, including an all-zero release.
-  if (Events->LegacyKeyboard) {
+  if (Events->LegacyInput) {
     for (I = 0; I < 6u; I++) {
       if (Keys[I] >= 1u && Keys[I] <= 3u) {
         return;  // HID rollover / POST failure / invalid report
@@ -650,28 +650,98 @@ AuroraMtpTickKeyboardRepeat (
 #define SPI_TP_BUTTONS_OFF       31u
 
 #define TP_MOTION_DIVISOR        4
+#define TP_LEGACY_MOTION_DIVISOR 5
 #define TP_JUMP_GUARD_RAW        3500
 #define TP_TAP_MAX_TIME_MS       220u
 #define TP_TAP_MAX_DIST_RAW      260
 
 static INT32
 TpScaleMotion (
-  INT32  RawDelta,
-  INT32  *Remainder
+  INT32    RawDelta,
+  INT32    *Remainder,
+  BOOLEAN  Legacy
   )
 {
-  INT32  Total  = RawDelta + *Remainder;
-  INT32  Scaled = Total / TP_MOTION_DIVISOR;
+  // Legacy PS/2 guests apply their own acceleration. Reduce travel by
+  // one fifth before acceleration and carry sub-count motion per axis.
+  INT32  Divisor = Legacy ? TP_LEGACY_MOTION_DIVISOR : TP_MOTION_DIVISOR;
+  INT32  Limit   = Legacy ? 77 : 96;
+  INT32  Total   = RawDelta + *Remainder;
+  INT32  Scaled  = Total / Divisor;
 
-  *Remainder = Total - Scaled * TP_MOTION_DIVISOR;
-  if (Scaled > 96) {
-    Scaled     = 96;
+  *Remainder = Total - Scaled * Divisor;
+  if (Scaled > Limit) {
+    Scaled     = Limit;
     *Remainder = 0;
-  } else if (Scaled < -96) {
-    Scaled     = -96;
+  } else if (Scaled < -Limit) {
+    Scaled     = -Limit;
     *Remainder = 0;
   }
   return Scaled;
+}
+
+// MTP reports may reorder contacts or lift one a frame before the other.
+// Keep the pointer anchored until the whole gesture ends. A physical button
+// stays left or right for its full lifetime, including a staggered release.
+static VOID
+TpLegacyGesture (
+  AURORA_MTP_TP_STATE      *Tp,
+  AURORA_MTP_INPUT_EVENTS  *Events,
+  UINT32                   NowMs,
+  UINT8                    Count,
+  BOOLEAN                  Down,
+  INT32                    X,
+  INT32                    Y,
+  INT32                    Span
+  )
+{
+  if (Down != Tp->PhysicalDown) {
+    Tp->Secondary = Down && (Count == 2u);
+    Events->ButtonEdge = TRUE;
+  }
+  Events->RightDown = Tp->Secondary;
+  if (Count >= 2u && !Tp->Multi) {
+    Tp->Multi = TRUE;
+    Tp->TwoTap = (Count == 2u) && !Tp->PhysicalDown &&
+                 ((Tp->PrevFingerCount == 0u) ||
+                  (Tp->TapCandidate && NowMs - Tp->TapStartMs <= 120u));
+    Tp->TwoStart = NowMs;
+    Tp->CenterX = X;
+    Tp->CenterY = Tp->ScrollY = Y;
+    Tp->Span = Span;
+    Tp->TapCandidate = FALSE;
+    Tp->Active = FALSE;
+    Tp->RemX = Tp->RemY = 0;
+  }
+  if (!Tp->Multi) {
+    return;
+  }
+  if (Down || Count > 2u || NowMs - Tp->TwoStart > TP_TAP_MAX_TIME_MS) {
+    Tp->TwoTap = FALSE;
+  }
+  if (Count == 2u) {
+    INT32 Offset = Y - Tp->ScrollY;
+    INT32 Lines = Offset / 260; // about 2.6 mm per line on J516c
+    if (Tp->PrevFingerCount != 2u || Offset <= -TP_JUMP_GUARD_RAW ||
+        Offset >= TP_JUMP_GUARD_RAW || Down || Tp->PhysicalDown) {
+      if (Tp->PrevFingerCount == 2u) {
+        Tp->TwoTap = FALSE;
+      }
+      Tp->ScrollY = Y;
+    } else if (Lines != 0) {
+      Events->Wheel = Lines < -4 ? -4 : (Lines > 4 ? 4 : Lines);
+      Tp->ScrollY += Lines * 260;
+      Tp->TwoTap = FALSE;
+    }
+    if (X - Tp->CenterX > TP_TAP_MAX_DIST_RAW || X - Tp->CenterX < -TP_TAP_MAX_DIST_RAW ||
+        Y - Tp->CenterY > TP_TAP_MAX_DIST_RAW || Y - Tp->CenterY < -TP_TAP_MAX_DIST_RAW ||
+        Span - Tp->Span > 400 || Span - Tp->Span < -400) {
+      Tp->TwoTap = FALSE;
+    }
+  } else if (Count == 0u) {
+    Events->RightTap = Tp->TwoTap;
+    Tp->TwoTap = Tp->Multi = FALSE;
+  }
 }
 
 BOOLEAN
@@ -693,6 +763,8 @@ AuroraMtpDecodeTrackpadReport (
   BOOLEAN      PhysDown;
   INT16        PrimaryX = 0;
   INT16        PrimaryY = 0;
+  INT32        SecondX = 0;
+  INT32        SecondY = 0;
   INT32        Dx       = 0;
   INT32        Dy       = 0;
   UINT32       I;
@@ -732,8 +804,26 @@ AuroraMtpDecodeTrackpadReport (
     if (ActiveCount == 0u) {
       PrimaryX = MtpRdLeS16 (F + MTP_TP_FINGER_X_OFF);
       PrimaryY = MtpRdLeS16 (F + MTP_TP_FINGER_Y_OFF);
+    } else if (ActiveCount == 1u) {
+      SecondX = MtpRdLeS16 (F + MTP_TP_FINGER_X_OFF);
+      SecondY = MtpRdLeS16 (F + MTP_TP_FINGER_Y_OFF);
     }
     ActiveCount++;
+  }
+
+  if (Events->LegacyInput) {
+    INT32 Sx = PrimaryX - SecondX;
+    INT32 Sy = PrimaryY - SecondY;
+    TpLegacyGesture (Tp, Events, NowMs, ActiveCount, PhysDown,
+                     (PrimaryX + SecondX) / 2, (PrimaryY + SecondY) / 2,
+                     (Sx < 0 ? -Sx : Sx) + (Sy < 0 ? -Sy : Sy));
+    if (Tp->Multi || Events->RightTap || Events->RightDown) {
+      Tp->PrevFingerCount = ActiveCount;
+      Tp->PhysicalDown = PhysDown;
+      Events->LeftDown = PhysDown && !Tp->Secondary;
+      Events->HasPointerEvent = TRUE;
+      return TRUE;
+    }
   }
 
   // Compute smooth relative cursor delta when primary finger is active
@@ -743,8 +833,8 @@ AuroraMtpDecodeTrackpadReport (
       INT32  RawDy = (INT32)Tp->LastY - (INT32)PrimaryY;  // Invert Y: trackpad Y grows up
       if (RawDx > -TP_JUMP_GUARD_RAW && RawDx < TP_JUMP_GUARD_RAW &&
           RawDy > -TP_JUMP_GUARD_RAW && RawDy < TP_JUMP_GUARD_RAW) {
-        Dx = TpScaleMotion (RawDx, &Tp->RemX);
-        Dy = TpScaleMotion (RawDy, &Tp->RemY);
+        Dx = TpScaleMotion (RawDx, &Tp->RemX, Events->LegacyInput);
+        Dy = TpScaleMotion (RawDy, &Tp->RemY, Events->LegacyInput);
       } else {
         Tp->RemX = 0;
         Tp->RemY = 0;
@@ -775,7 +865,7 @@ AuroraMtpDecodeTrackpadReport (
       INT32  Dtx = (INT32)PrimaryX - (INT32)Tp->TapStartX;
       INT32  Dty = (INT32)PrimaryY - (INT32)Tp->TapStartY;
       if (NowMs - Tp->TapStartMs > TP_TAP_MAX_TIME_MS ||
-          Dtx * Dtx + Dty * Dty > TP_TAP_MAX_DIST_RAW * TP_TAP_MAX_DIST_RAW) {
+          (INT64)Dtx * Dtx + (INT64)Dty * Dty > TP_TAP_MAX_DIST_RAW * TP_TAP_MAX_DIST_RAW) {
         Tp->TapCandidate = FALSE;
       }
     }
@@ -1477,7 +1567,9 @@ MtpDrainRx (
       }
       // Finish the whole FIFO word before yielding. Do not merge a
       // quick press and release into a single empty keyboard report.
-      if (Events != NULL && Events->HasKeyReport) {
+      if (Events != NULL && (Events->HasKeyReport ||
+          (Events->LegacyInput && (Events->ButtonEdge || Events->TapPulse ||
+                                   Events->RightTap || Events->Wheel != 0)))) {
         return;
       }
       Budget -= 4u;
@@ -1494,7 +1586,9 @@ MtpDrainRx (
         HandleDecodedPacket (Ctx, &Pkt, NowMs, Events);
         AuroraMtpStreamConsume (&Ctx->Stream);
       }
-      if (Events != NULL && Events->HasKeyReport) {
+      if (Events != NULL && (Events->HasKeyReport ||
+          (Events->LegacyInput && (Events->ButtonEdge || Events->TapPulse ||
+                                   Events->RightTap || Events->Wheel != 0)))) {
         return;
       }
       Budget--;
@@ -2154,7 +2248,7 @@ BOOLEAN
 AuroraMtpHwPollRaw (
   IN OUT AURORA_MTP_CONTEXT       *Ctx,
   IN     UINT32                   NowMs,
-  IN     BOOLEAN                  LegacyKeyboard,
+  IN     BOOLEAN                  LegacyInput,
   OUT    AURORA_MTP_INPUT_EVENTS  *Events
   )
 {
@@ -2162,9 +2256,9 @@ AuroraMtpHwPollRaw (
     return FALSE;
   }
   ZeroMem (Events, sizeof (*Events));
-  Events->LegacyKeyboard = LegacyKeyboard;
+  Events->LegacyInput = LegacyInput;
   MtpDrainRx (Ctx, NowMs, Events);
-  if (LegacyKeyboard) {
+  if (LegacyInput) {
     return Events->HasKeyReport || Events->HasPointerEvent || Events->TapPulse;
   }
   AuroraMtpTickKeyboardRepeat (&Ctx->KbState, NowMs, Events);
