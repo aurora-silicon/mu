@@ -184,6 +184,11 @@ typedef struct {
   // Aura EL2 CSM/TSO state
   BOOLEAN                            AuraHvcPresent;
   UINT64                             AuraCaps;
+  UINT64                             PowerLastNs;
+  UINT32                             PowerSequence;
+  UINT64                             PowerDelay;
+  EFI_EVENT                          PowerTimer;
+  BOOLEAN                            PowerTimerReady;
   UINT64                             AuraXferBase;
   BOOLEAN                            TsoActive;
 
@@ -1917,10 +1922,104 @@ STATIC UINT16 AsciiToPs2Set1 (CHAR16 Ch) {
   }
 }
 
+// The interpreter polls input on the BSP even while the x86 guest is halted.
+// Keep sampling independent of Windows, its timer and the monitor process.
+STATIC
+VOID
+PollLegacyPower (
+  IN OUT UEFI_CSM_HOST_CTX  *H,
+  IN     UINT64             NowNs
+  )
+{
+  ARM_HVC_ARGS  Args;
+  UINT8         *Block;
+  UINT32        Sequence;
+  UINT16        Valid;
+  UINT16        Hot;
+  UINTN         Index;
+
+  if (((H->AuraCaps & AURORA_CSM_CTL_CAP_POWER) == 0) || (H->Machine == NULL) ||
+      (H->Machine->ActiveBootMode != CSM_BOOT_LEGACY_BIOS) ||
+      (H->Machine->NumVcpus != 1) || (H->Machine->BiosRom == NULL)) {
+    return;
+  }
+
+  // Delay the next slice of guest work while hot. Use a firmware timer that
+  // has already fired successfully on this boot. Never spin in the guest.
+  if ((H->PowerDelay != 0) && (H->PowerTimer != NULL) && GetInterruptState ()) {
+    if (!H->PowerTimerReady && !EFI_ERROR (gBS->CheckEvent (H->PowerTimer))) {
+      H->PowerTimerReady = TRUE;
+    }
+    if (H->PowerTimerReady &&
+        !EFI_ERROR (gBS->SetTimer (H->PowerTimer, TimerRelative, H->PowerDelay))) {
+      gBS->WaitForEvent (1, &H->PowerTimer, &Index);
+    }
+  }
+
+  if ((H->PowerSequence != 0) && (NowNs - H->PowerLastNs < 2000000000ULL)) {
+    return;
+  }
+  H->PowerLastNs = NowNs;
+  ZeroMem (&Args, sizeof (Args));
+  Args.Arg0 = AURORA_CSM_CTL_MAGIC;
+  Args.Arg1 = AURORA_CSM_CTL_OP_POWER;
+  ArmCallHvc (&Args);
+  if ((Args.Arg0 != AURORA_CSM_CTL_ACK) || ((Args.Arg1 & 0xFC00) != 0)) {
+    Args.Arg1 = Args.Arg2 = Args.Arg3 = 0;
+  }
+
+  Valid = (UINT16)Args.Arg1;
+  Hot   = (UINT16)Args.Arg2;
+  // Keep an existing guard on loss of telemetry. These are conservative
+  // workload limits for CSM, not hardware trip points or fan setpoints.
+  if ((Valid & BIT4) && (Hot >= 150) && (Hot <= 1450)) {
+    if (Hot >= 950) {
+      H->PowerDelay = 100000; // 10 ms in 100 ns units
+    } else if (Hot >= 850) {
+      H->PowerDelay = 20000;  // 2 ms
+    } else if (Hot <= 800) {
+      H->PowerDelay = 0;
+    }
+    if ((H->PowerDelay != 0) && (H->PowerTimer == NULL) &&
+        !EFI_ERROR (gBS->CreateEvent (EVT_TIMER, TPL_CALLBACK, NULL, NULL, &H->PowerTimer))) {
+      gBS->SetTimer (H->PowerTimer, TimerRelative, 10000);
+    }
+  }
+
+  // The Win95 VMM remaps the EBDA. Use an unused, guest-read-only slot
+  // below the actual BIOS image at FE000. Never read guest-supplied fields.
+  Block    = H->Machine->BiosRom + CSM_BIOS_POWER_OFFSET;
+  if ((H->PowerSequence != 0) &&
+      ((((CsmReadLe16 (Block + 6) ^ Valid) & 7u) != 0) ||
+       (((CsmReadLe32 (Block + 12) ^ (UINT32)(Args.Arg1 >> 16)) & 0x00FFFFFFu) != 0))) {
+    H->Machine->Bios.ApmPowerChanged = CSM_TRUE;
+  }
+  Sequence = H->PowerSequence + 2u;
+  if (Sequence == 0) {
+    Sequence = 2;
+  }
+  CsmWriteLe32 (Block + 8, Sequence - 1);
+  MemoryFence ();
+  CsmWriteLe32 (Block, 0x4D533947u);  // G9SM
+  Block[4] = 1;
+  Block[5] = 32;
+  CsmWriteLe16 (Block + 6, Valid);
+  CsmWriteLe32 (Block + 12, (UINT32)(Args.Arg1 >> 16));
+  CsmWriteLe64 (Block + 16, Args.Arg2);
+  CsmWriteLe32 (Block + 24, (UINT32)Args.Arg3);
+  H->Machine->Bios.ApmMinutes = (UINT16)(Args.Arg3 >> 32);
+  CsmWriteLe32 (Block + 28, 0);
+  MemoryFence ();
+  CsmWriteLe32 (Block + 8, Sequence);
+  H->PowerSequence = Sequence;
+}
+
 STATIC CSM_U32 UefiPollInput (void *Ctx, CSM_INPUT_EVENT *Events, CSM_U32 MaxEvents) {
   UEFI_CSM_HOST_CTX  *H = (UEFI_CSM_HOST_CTX *)Ctx;
   CSM_U32            Count = 0;
   UINT64             NowNs = UefiNowNs (H);
+
+  PollLegacyPower (H, NowNs);
 
   if (H->StartNs == 0ULL) {
     H->StartNs    = NowNs;
@@ -3140,6 +3239,16 @@ AuroraCsmEntryPoint (
   DEBUG ((DEBUG_ERROR, "[CSM] Guest exited: Reason=%u Insns=%lu (Total=%lu) RIP=0x%lx\r\n",
           (UINT32)ExitReason, M->Cpu.InsnCount, CsmTotalInsnCount (M), M->Cpu.Rip));
 
+  if (H->PowerSequence != 0) {
+    ARM_HVC_ARGS  CloseArgs;
+    ZeroMem (&CloseArgs, sizeof (CloseArgs));
+    CloseArgs.Arg0 = AURORA_CSM_CTL_MAGIC;
+    CloseArgs.Arg1 = AURORA_CSM_CTL_OP_POWER_CLOSE;
+    ArmCallHvc (&CloseArgs);
+  }
+  if (H->PowerTimer != NULL) {
+    gBS->CloseEvent (H->PowerTimer);
+  }
   CsmMachineDestroy (M);
   if (H->MtpReady) {
     AuroraMtpHwYieldToConIn (&H->Mtp);
