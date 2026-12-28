@@ -650,25 +650,31 @@ AuroraMtpTickKeyboardRepeat (
 #define SPI_TP_BUTTONS_OFF       31u
 
 #define TP_MOTION_DIVISOR        4
+#define TP_LEGACY_MOTION_DIVISOR 5
 #define TP_JUMP_GUARD_RAW        3500
 #define TP_TAP_MAX_TIME_MS       220u
 #define TP_TAP_MAX_DIST_RAW      260
 
 static INT32
 TpScaleMotion (
-  INT32  RawDelta,
-  INT32  *Remainder
+  INT32    RawDelta,
+  INT32    *Remainder,
+  BOOLEAN  Legacy
   )
 {
-  INT32  Total  = RawDelta + *Remainder;
-  INT32  Scaled = Total / TP_MOTION_DIVISOR;
+  // Legacy PS/2 guests apply their own acceleration. Reduce travel by
+  // one fifth before acceleration and carry sub-count motion per axis.
+  INT32  Divisor = Legacy ? TP_LEGACY_MOTION_DIVISOR : TP_MOTION_DIVISOR;
+  INT32  Limit   = Legacy ? 77 : 96;
+  INT32  Total   = RawDelta + *Remainder;
+  INT32  Scaled  = Total / Divisor;
 
-  *Remainder = Total - Scaled * TP_MOTION_DIVISOR;
-  if (Scaled > 96) {
-    Scaled     = 96;
+  *Remainder = Total - Scaled * Divisor;
+  if (Scaled > Limit) {
+    Scaled     = Limit;
     *Remainder = 0;
-  } else if (Scaled < -96) {
-    Scaled     = -96;
+  } else if (Scaled < -Limit) {
+    Scaled     = -Limit;
     *Remainder = 0;
   }
   return Scaled;
@@ -827,8 +833,8 @@ AuroraMtpDecodeTrackpadReport (
       INT32  RawDy = (INT32)Tp->LastY - (INT32)PrimaryY;  // Invert Y: trackpad Y grows up
       if (RawDx > -TP_JUMP_GUARD_RAW && RawDx < TP_JUMP_GUARD_RAW &&
           RawDy > -TP_JUMP_GUARD_RAW && RawDy < TP_JUMP_GUARD_RAW) {
-        Dx = TpScaleMotion (RawDx, &Tp->RemX);
-        Dy = TpScaleMotion (RawDy, &Tp->RemY);
+        Dx = TpScaleMotion (RawDx, &Tp->RemX, Events->LegacyInput);
+        Dy = TpScaleMotion (RawDy, &Tp->RemY, Events->LegacyInput);
       } else {
         Tp->RemX = 0;
         Tp->RemY = 0;
