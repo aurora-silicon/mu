@@ -291,6 +291,12 @@ CsmMachineInit(CSM_MACHINE *M, const CSM_HOST_OPS *HostOps,
 
   CsmZeroMem(M, sizeof(*M));
   M->Host         = *HostOps;
+#ifdef AURORA_CSM_ENABLE_PCNET
+  // The PXE option ROM and boot services advertise the Intel adapter.
+  if (CsmPcnetIsActive(M)) {
+    M->Host.DisablePxe = 1u;
+  }
+#endif
   M->Ram          = RamBuf;
   M->RamSize      = RamSize;
   M->Vram         = VramBuf;

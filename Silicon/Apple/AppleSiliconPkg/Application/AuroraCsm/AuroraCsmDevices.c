@@ -1045,6 +1045,78 @@ CsmMakeNetBusOps (
   Out->SetIrq   = PeripheralSetIrqSrc1;
 }
 
+#ifdef AURORA_CSM_ENABLE_PCNET
+static CSM_BOOL
+PcnetDmaRangeValid (
+  const CSM_MACHINE  *M,
+  CSM_U64            PhysAddr,
+  CSM_U32            Size
+  )
+{
+  CSM_U64  End;
+  CSM_U64  ExtLimit;
+
+  if (!M || !M->Ram || Size == 0u || Size > CSM_PCNET_MAX_DMA_CHUNK) {
+    return CSM_FALSE;
+  }
+  if (PhysAddr > 0xFFFFFFFFULL || (CSM_U64)Size > (0x100000000ULL - PhysAddr)) {
+    return CSM_FALSE;
+  }
+  End = PhysAddr + (CSM_U64)Size;
+  if (End <= CSM_GPA_VGA_MEM_BASE && End <= M->LowRamSize) {
+    return CSM_TRUE;
+  }
+  ExtLimit = (M->FwReserveBase > CSM_GPA_EXT_RAM_BASE && M->FwReserveBase <= M->LowRamSize)
+             ? M->FwReserveBase : M->LowRamSize;
+  if (PhysAddr >= CSM_GPA_EXT_RAM_BASE && End <= ExtLimit) {
+    return CSM_TRUE;
+  }
+  return CSM_FALSE;
+}
+
+static CSM_BOOL
+PcnetDmaRead (
+  void     *Ctx,
+  CSM_U64  PhysAddr,
+  CSM_U32  Size,
+  void     *Out
+  )
+{
+  CSM_MACHINE  *M = (CSM_MACHINE *)Ctx;
+  if (!PcnetDmaRangeValid (M, PhysAddr, Size)) {
+    return CSM_FALSE;
+  }
+  return CsmPhysRead (M, PhysAddr, Size, Out);
+}
+
+static CSM_BOOL
+PcnetDmaWrite (
+  void        *Ctx,
+  CSM_U64     PhysAddr,
+  CSM_U32     Size,
+  const void  *In
+  )
+{
+  CSM_MACHINE  *M = (CSM_MACHINE *)Ctx;
+  if (!PcnetDmaRangeValid (M, PhysAddr, Size)) {
+    return CSM_FALSE;
+  }
+  return CsmPhysWrite (M, PhysAddr, Size, In);
+}
+
+void
+CsmMakePcnetBusOps (
+  CSM_MACHINE      *M,
+  CSM_NET_BUS_OPS  *Out
+  )
+{
+  Out->Ctx      = M;
+  Out->DmaRead  = PcnetDmaRead;
+  Out->DmaWrite = PcnetDmaWrite;
+  Out->SetIrq   = PeripheralSetIrqSrc1;
+}
+#endif
+
 void
 CsmMakeAuBusOps (
   CSM_MACHINE     *M,
@@ -1952,10 +2024,11 @@ PciGetIdeBmBase (
 
 static CSM_BOOL
 PciGetBarInfo (
-  CSM_U8   DevFn,
-  CSM_U8   BarOff,
-  CSM_U32  *SizeMaskOut,
-  CSM_U32  *TypeBitsOut
+  const CSM_MACHINE  *M,
+  CSM_U8             DevFn,
+  CSM_U8             BarOff,
+  CSM_U32            *SizeMaskOut,
+  CSM_U32            *TypeBitsOut
   )
 {
   // 00:01.1 PIIX3 IDE: BAR4 (0x20) = 16-byte I/O
@@ -1976,7 +2049,24 @@ PciGetBarInfo (
     *TypeBitsOut = 0x00000008u;
     return CSM_TRUE;
   }
-  // 00:03.0 Intel 82540EM e1000: BAR0 (0x10) = 128 KiB MMIO, BAR1 (0x14) = 64B I/O
+  // 00:03.0 NIC: AMD PCnet-PCI (BAR0=32B I/O, BAR1=32B MMIO) or Intel e1000
+#ifdef AURORA_CSM_ENABLE_PCNET
+  if (CsmPcnetIsActive (M) && DevFn == ((CSM_PCI_DEV_PCNET << 3) | CSM_PCI_FN_PCNET)) {
+    if (BarOff == 0x10u) {
+      *SizeMaskOut = ~(CSM_U32)(CSM_PIO_PCNET_SIZE - 1u);
+      *TypeBitsOut = 0x00000001u;
+      return CSM_TRUE;
+    }
+    if (BarOff == 0x14u) {
+      *SizeMaskOut = ~(CSM_U32)(CSM_GPA_PCNET_MMIO_SIZE - 1u);
+      *TypeBitsOut = 0x00000000u;
+      return CSM_TRUE;
+    }
+    return CSM_FALSE;
+  }
+#else
+  (void)M;
+#endif
   if (DevFn == ((CSM_PCI_DEV_E1000 << 3) | CSM_PCI_FN_E1000)) {
     if (BarOff == 0x10u) {
       *SizeMaskOut = ~(CSM_U32)(CSM_GPA_E1000_MMIO_SIZE - 1u);
@@ -2090,7 +2180,7 @@ PciCfgWrite (
     CSM_U32  ByteShift;
     CSM_U32  ByteMask;
 
-    if (!PciGetBarInfo (DevFn, BarBase, &SizeMask, &TypeBits)) {
+    if (!PciGetBarInfo (M, DevFn, BarBase, &SizeMask, &TypeBits)) {
       return;  // Unimplemented BAR is read-only 0
     }
 
@@ -2111,6 +2201,12 @@ PciCfgWrite (
     if (Cur != (SizeMask | TypeBits) && (Cur & SizeMask) != 0u) {
       if (DevFn == ((CSM_PCI_DEV_UHCI << 3) | CSM_PCI_FN_UHCI) && BarBase == 0x20u) {
         M->UhciIoBase = (CSM_U16)(Cur & 0xFFE0u);
+#ifdef AURORA_CSM_ENABLE_PCNET
+      } else if (CsmPcnetIsActive (M) && DevFn == ((CSM_PCI_DEV_PCNET << 3) | CSM_PCI_FN_PCNET) && BarBase == 0x10u) {
+        M->PcnetIoBase = (CSM_U16)(Cur & 0xFFE0u);
+      } else if (CsmPcnetIsActive (M) && DevFn == ((CSM_PCI_DEV_PCNET << 3) | CSM_PCI_FN_PCNET) && BarBase == 0x14u) {
+        M->PcnetMmioBase = (CSM_U64)(Cur & SizeMask);
+#endif
       } else if (DevFn == ((CSM_PCI_DEV_E1000 << 3) | CSM_PCI_FN_E1000) && BarBase == 0x10u) {
         M->E1000MmioBase = (CSM_U64)(Cur & SizeMask);
       } else if (DevFn == ((CSM_PCI_DEV_E1000 << 3) | CSM_PCI_FN_E1000) && BarBase == 0x14u) {
@@ -2138,6 +2234,16 @@ PciCfgWrite (
       continue;
     }
     D->Cfg[Off] = Byte;
+#ifdef AURORA_CSM_ENABLE_PCNET
+    if (Off == 0x3Cu && CsmPcnetIsActive (M) &&
+        DevFn == ((CSM_PCI_DEV_PCNET << 3) | CSM_PCI_FN_PCNET) &&
+        Byte >= 1u && Byte <= 15u)
+    {
+      CSM_NET_BUS_OPS  PcnetBus;
+      CsmMakePcnetBusOps (M, &PcnetBus);
+      CsmPcnetSetIrqLine (&M->Pcnet, &PcnetBus, Byte);
+    }
+#endif
   }
 }
 
@@ -3696,6 +3802,19 @@ CsmIoReadUnlocked (
     return CsmUhciIoRead (&M->Uhci, (CSM_U16)(Port - M->UhciIoBase), Size);
   }
 
+#ifdef AURORA_CSM_ENABLE_PCNET
+  // AMD PCnet-PCI I/O (BAR0 of 00:03.0, default 0xC080..0xC09F)
+  if (CsmPcnetIsActive (M)) {
+    if (M->PcnetIoBase != 0 &&
+        Port >= M->PcnetIoBase && Port < (CSM_U16)(M->PcnetIoBase + CSM_PIO_PCNET_SIZE))
+    {
+      CSM_NET_BUS_OPS  PcnetBus;
+      CsmMakePcnetBusOps (M, &PcnetBus);
+      return CsmPcnetIoRead (&M->Pcnet, &M->Host.Net, &PcnetBus,
+                             (CSM_U16)(Port - M->PcnetIoBase), Size);
+    }
+  } else
+#endif
   // Intel 82540EM e1000 Indirect I/O (BAR1 of 00:03.0, default 0xC080..0xC0BF)
   if (!M->Host.DisableNic && M->E1000IoBase != 0 &&
       Port >= M->E1000IoBase && Port < (CSM_U16)(M->E1000IoBase + CSM_PIO_E1000_SIZE))
@@ -3931,6 +4050,20 @@ CsmIoWriteUnlocked (
     return;
   }
 
+#ifdef AURORA_CSM_ENABLE_PCNET
+  // AMD PCnet-PCI I/O (BAR0 of 00:03.0, default 0xC080..0xC09F)
+  if (CsmPcnetIsActive (M)) {
+    if (M->PcnetIoBase != 0 &&
+        Port >= M->PcnetIoBase && Port < (CSM_U16)(M->PcnetIoBase + CSM_PIO_PCNET_SIZE))
+    {
+      CSM_NET_BUS_OPS  PcnetBus;
+      CsmMakePcnetBusOps (M, &PcnetBus);
+      CsmPcnetIoWrite (&M->Pcnet, &M->Host.Net, &PcnetBus,
+                       (CSM_U16)(Port - M->PcnetIoBase), Size, Val);
+      return;
+    }
+  } else
+#endif
   // Intel 82540EM e1000 Indirect I/O (BAR1 of 00:03.0, default 0xC080..0xC0BF)
   if (!M->Host.DisableNic && M->E1000IoBase != 0 &&
       Port >= M->E1000IoBase && Port < (CSM_U16)(M->E1000IoBase + CSM_PIO_E1000_SIZE))
@@ -4004,6 +4137,10 @@ CsmDevicesInit (
   CsmZeroMem (M->UsbKbdKeys, sizeof (M->UsbKbdKeys));
   M->E1000MmioBase = CSM_GPA_E1000_MMIO_BASE;
   M->E1000IoBase   = CSM_PIO_E1000_BASE;
+#ifdef AURORA_CSM_ENABLE_PCNET
+  M->PcnetMmioBase = CSM_GPA_PCNET_MMIO_BASE;
+  M->PcnetIoBase   = CSM_PIO_PCNET_BASE;
+#endif
   M->HdaMmioBase   = CSM_GPA_HDA_MMIO_BASE;
   M->XhciMmioBase  = CSM_GPA_XHCI_MMIO_BASE;
   M->UhciIoBase    = CSM_PIO_UHCI_BASE;
@@ -4151,7 +4288,28 @@ CsmDevicesInit (
     CsmWriteLe16 (D->Cfg + 0x2E, 0x1100u);  // Subsys ID
   }
 
-  // 00:03.0 Intel 82540EM (e1000) Gigabit Ethernet NIC (BAR0=0xFEB80000 128K, BAR1=0xC080, IRQ 11)
+  // 00:03.0 Ethernet NIC: opt-in AMD PCnet-PCI (1022:2000) or default Intel 82540EM (e1000)
+#ifdef AURORA_CSM_ENABLE_PCNET
+  if (CsmPcnetIsActive (M)) {
+    D = PciAddDev (M, CSM_PCI_DEV_PCNET, CSM_PCI_FN_PCNET,
+                   CSM_PCI_VEN_AMD, CSM_PCI_DID_PCNET_PCI,
+                   CSM_PCI_REV_PCNET_PCI, 0x02, 0x00, 0x00, 0x00);
+    if (D) {
+      CsmWriteLe16 (D->Cfg + 0x04, 0x0007u);  // IO | Mem | BusMaster
+      CsmWriteLe16 (D->Cfg + 0x06, 0x0280u);  // Medium DEVSEL | Fast B2B
+      D->Cfg[0x0D] = 0x20u;                   // Latency Timer
+      CsmWriteLe32 (D->Cfg + 0x10, (CSM_U32)CSM_PIO_PCNET_BASE | 0x01u);
+      CsmWriteLe32 (D->Cfg + 0x14, (CSM_U32)CSM_GPA_PCNET_MMIO_BASE);
+      CsmWriteLe16 (D->Cfg + 0x2C, CSM_PCI_SUBVEN_PCNET);
+      CsmWriteLe16 (D->Cfg + 0x2E, CSM_PCI_SUBDID_PCNET);
+      D->Cfg[0x3C] = CSM_IRQ_PCNET;           // Interrupt Line = IRQ 11
+      D->Cfg[0x3D] = 1u;                      // Interrupt Pin = INTA#
+      D->Cfg[0x3E] = 0x06u;                   // Min_Gnt
+      D->Cfg[0x3F] = 0xFFu;                   // Max_Lat
+    }
+    CsmPcnetInit (&M->Pcnet, &M->Host.Net, CSM_IRQ_PCNET);
+  } else
+#endif
   if (!M->Host.DisableNic) {
     D = PciAddDev (M, CSM_PCI_DEV_E1000, CSM_PCI_FN_E1000,
                    CSM_PCI_VEN_INTEL, CSM_PCI_DID_E1000_82540,
@@ -4278,6 +4436,13 @@ CsmDevicesTick (
   UartTick (M);
   CsmAhciTick (M, NowNs);
 
+#ifdef AURORA_CSM_ENABLE_PCNET
+  if (CsmPcnetIsActive (M)) {
+    CSM_NET_BUS_OPS  PcnetBus;
+    CsmMakePcnetBusOps (M, &PcnetBus);
+    CsmPcnetTick (&M->Pcnet, &M->Host.Net, &PcnetBus);
+  } else
+#endif
   if (!M->Host.DisableNic) {
     CSM_NET_BUS_OPS  NetBus;
     CsmMakeNetBusOps (M, &NetBus);
