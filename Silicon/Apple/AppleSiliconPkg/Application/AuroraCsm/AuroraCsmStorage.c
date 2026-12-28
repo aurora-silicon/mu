@@ -172,9 +172,32 @@ StorageWriteDisk (
 // ATA IDENTIFY (0xEC) and IDENTIFY PACKET (0xA1) Builders
 // ---------------------------------------------------------------------------
 
+// ATA geometry, independent of INT 13h translation on large disks.
+// Use only whole cylinders. The final partial cylinder is reachable by LBA.
+static void
+IdeGeometry (
+  CSM_U64             Sectors,
+  const CSM_IDE_CHAN  *C,
+  CSM_U16             *Cylinders,
+  CSM_U16             *Heads,
+  CSM_U16             *Spt
+  )
+{
+  CSM_U32  Track;
+  CSM_U32  HeadCount;
+
+  Track = (C && C->ChsSpt) ? C->ChsSpt : (CSM_U32)CSM_MIN (Sectors, 63ULL);
+  HeadCount = (C && C->ChsHeads) ? C->ChsHeads :
+              (Track ? (CSM_U32)CSM_MIN (Sectors / Track, 16ULL) : 0u);
+  *Spt       = (CSM_U16)Track;
+  *Heads     = (CSM_U16)HeadCount;
+  *Cylinders = HeadCount ? (CSM_U16)CSM_MIN (Sectors / (Track * HeadCount), 16383ULL) : 0u;
+}
+
 static void
 BuildIdentifyHdd (
-  CSM_MACHINE  *M,
+  CSM_MACHINE         *M,
+  const CSM_IDE_CHAN  *Ide,
   CSM_U8       Out512[512]
   )
 {
@@ -206,6 +229,15 @@ BuildIdentifyHdd (
   W[56] = 63u;
   W[57] = (CSM_U16)(Lba28 & 0xFFFFu);
   W[58] = (CSM_U16)((Lba28 >> 16) & 0xFFFFu);
+  if (Ide != NULL) {
+    CSM_U32  ChsSectors;
+
+    IdeGeometry (TotalSectors, NULL, &W[1], &W[3], &W[6]);
+    IdeGeometry (TotalSectors, Ide, &W[54], &W[55], &W[56]);
+    ChsSectors = (CSM_U32)W[54] * W[55] * W[56];
+    W[57] = (CSM_U16)ChsSectors;
+    W[58] = (CSM_U16)(ChsSectors >> 16);
+  }
   W[59] = 0x0110u;                               // Multiple sector setting valid (16)
   W[60] = (CSM_U16)(Lba28 & 0xFFFFu);
   W[61] = (CSM_U16)((Lba28 >> 16) & 0xFFFFu);
@@ -1262,7 +1294,7 @@ AhciExecSlot (
           RespLba = 0x00EB1401ULL;
         } else {
           CSM_U8  IdBuf[512];
-          BuildIdentifyHdd (M, IdBuf);
+          BuildIdentifyHdd (M, NULL, IdBuf);
           AhciPrdtCopyToGuest (M, &Cur, IdBuf, 512);
           IsPio = CSM_TRUE;
         }
@@ -1746,6 +1778,8 @@ IdeResetChannel (
   CSM_IDE_CHAN  *C = &M->Ide.Chan[ChanIdx];
   CSM_BOOL      Present;
 
+  C->ChsHeads         = 0u;
+  C->ChsSpt           = 0u;
   C->DataErr          = 0x01;
   C->SectorCount      = 0x01;
   C->LbaLow           = 0x01;
@@ -2014,6 +2048,61 @@ IdeExtractCount (
   return (C->SectorCount == 0) ? 256u : (CSM_U32)C->SectorCount;
 }
 
+static void
+IdeRejectAddress (
+  CSM_MACHINE  *M,
+  CSM_U32      ChanIdx,
+  CSM_U8       Error
+  )
+{
+  CSM_IDE_CHAN  *C = &M->Ide.Chan[ChanIdx];
+
+  C->PioSize = C->PioPos = 0;
+  C->PioWrite = CSM_FALSE;
+  sIdeDma[ChanIdx].Pending = CSM_FALSE;
+  C->DataErr = Error;
+  C->Status = 0x51;  // DRDY | DSC | ERR, no DRQ
+  IdeRaiseIrq (M, ChanIdx);
+}
+
+static CSM_BOOL
+IdeResolveHddRange (
+  CSM_MACHINE  *M,
+  CSM_U32      ChanIdx,
+  CSM_BOOL     Is48,
+  CSM_U32      Count,
+  CSM_U64      *Start
+  )
+{
+  CSM_IDE_CHAN  *C = &M->Ide.Chan[ChanIdx];
+  CSM_U64       Limit = StorageGetDiskSize (M, CSM_DRIVE_HDD) / 512ULL;
+
+  if (Is48 || (C->DriveHead & 0x40u)) {
+    *Start = IdeExtractLba (C, ChanIdx, Is48);
+    Limit = CSM_MIN (Limit, Is48 ? (1ULL << 48) : (1ULL << 28));
+  } else {
+    CSM_U16  Cyls, Heads, Spt;
+    CSM_U32  Cyl = (CSM_U32)C->LbaMid | ((CSM_U32)C->LbaHigh << 8);
+    CSM_U32  Head = C->DriveHead & 0x0Fu;
+    CSM_U32  Sector = C->LbaLow;
+
+    IdeGeometry (Limit, C, &Cyls, &Heads, &Spt);
+    if (Cyl >= Cyls || Head >= Heads || Sector == 0u || Sector > Spt) {
+      IdeRejectAddress (M, ChanIdx, 0x10u);  // ID not found
+      return CSM_FALSE;
+    }
+    *Start = ((CSM_U64)Cyl * Heads + Head) * Spt + Sector - 1u;
+    Limit = (CSM_U64)Cyls * Heads * Spt;
+  }
+
+  // Validate the entire transfer before offering DRQ or scheduling DMA.
+  if (*Start >= Limit || Count > Limit - *Start) {
+    IdeRejectAddress (M, ChanIdx, 0x10u);
+    return CSM_FALSE;
+  }
+  return CSM_TRUE;
+}
+
 static CSM_U64  sIdePioWriteOff[2];
 
 static void
@@ -2060,7 +2149,7 @@ IdeExecCommand (
         C->LbaHigh = 0xEB;
         C->Status  = 0x51;
       } else {
-        BuildIdentifyHdd (M, Buf);
+        BuildIdentifyHdd (M, C, Buf);
         C->PioSize  = 512;
         C->PioPos   = 0;
         C->PioWrite = CSM_FALSE;
@@ -2114,8 +2203,10 @@ IdeExecCommand (
         return;
       }
       Is48  = (Cmd == 0x24 || Cmd == 0x29);
-      Lba   = IdeExtractLba (C, ChanIdx, Is48);
-      Cnt   = IdeExtractCount (C, ChanIdx, Is48);
+      Cnt = IdeExtractCount (C, ChanIdx, Is48);
+      if (!IdeResolveHddRange (M, ChanIdx, Is48, Cnt, &Lba)) {
+        return;
+      }
       Bytes = Cnt * 512u;
       {
         CSM_U32  LoadLen = CSM_MIN (Bytes, PioCap);
@@ -2150,8 +2241,10 @@ IdeExecCommand (
         return;
       }
       Is48  = (Cmd == 0x34 || Cmd == 0x39);
-      Lba   = IdeExtractLba (C, ChanIdx, Is48);
-      Cnt   = IdeExtractCount (C, ChanIdx, Is48);
+      Cnt = IdeExtractCount (C, ChanIdx, Is48);
+      if (!IdeResolveHddRange (M, ChanIdx, Is48, Cnt, &Lba)) {
+        return;
+      }
       Bytes = Cnt * 512u;
       {
         CSM_U32  ChunkLen = CSM_MIN (Bytes, PioCap);
@@ -2187,8 +2280,10 @@ IdeExecCommand (
       }
       Is48 = (Cmd == 0x25 || Cmd == 0x35);
       IsWr = (Cmd == 0xCA || Cmd == 0x35);
-      Lba  = IdeExtractLba (C, ChanIdx, Is48);
-      Cnt  = IdeExtractCount (C, ChanIdx, Is48);
+      Cnt = IdeExtractCount (C, ChanIdx, Is48);
+      if (!IdeResolveHddRange (M, ChanIdx, Is48, Cnt, &Lba)) {
+        return;
+      }
 
       Req             = &sIdeDma[ChanIdx];
       Req->Pending    = CSM_TRUE;
@@ -2213,13 +2308,44 @@ IdeExecCommand (
     case 0xC6:  // SET MULTIPLE MODE
     case 0xE0:  // STANDBY IMMEDIATE
     case 0xE1:  // IDLE IMMEDIATE
-    case 0x91:  // INITIALIZE DEVICE PARAMETERS
     case 0x10:  // RECALIBRATE
-    case 0x40:  // READ VERIFY SECTORS
-    case 0x42:  // READ VERIFY SECTORS EXT
       C->Status = 0x50;
       IdeRaiseIrq (M, ChanIdx);
       return;
+
+    case 0x91:  // INITIALIZE DEVICE PARAMETERS
+    {
+      CSM_U8  Heads = (CSM_U8)((C->DriveHead & 0x0Fu) + 1u);
+      if (IsAtapi || !C->SectorCount ||
+          StorageGetDiskSize (M, CSM_DRIVE_HDD) / 512ULL < (CSM_U32)Heads * C->SectorCount) {
+        IdeRejectAddress (M, ChanIdx, 0x04u);  // ABRT, retain previous geometry
+        return;
+      }
+      C->ChsHeads = Heads;
+      C->ChsSpt   = C->SectorCount;
+      C->Status = 0x50;
+      IdeRaiseIrq (M, ChanIdx);
+      return;
+    }
+
+    case 0x40: case 0x41: case 0x42:  // READ VERIFY
+    case 0x70:                       // SEEK
+    {
+      CSM_BOOL  Is48 = (Cmd == 0x42);
+      CSM_U32   Count = (Cmd == 0x70) ? 1u : IdeExtractCount (C, ChanIdx, Is48);
+      CSM_U64   Lba;
+
+      if (IsAtapi) {
+        IdeRejectAddress (M, ChanIdx, 0x04u);
+        return;
+      }
+      if (!IdeResolveHddRange (M, ChanIdx, Is48, Count, &Lba)) {
+        return;
+      }
+      C->Status = 0x50;
+      IdeRaiseIrq (M, ChanIdx);
+      return;
+    }
 
     case 0xE5:  // CHECK POWER MODE
       C->SectorCount = 0xFF;
