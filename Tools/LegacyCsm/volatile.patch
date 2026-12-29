@@ -1,0 +1,381 @@
+--- a/Silicon/Apple/AppleSiliconPkg/Application/AuroraCsm/AuroraCsmUefiHost.c
++++ b/Silicon/Apple/AppleSiliconPkg/Application/AuroraCsm/AuroraCsmUefiHost.c
+@@ -756,7 +756,8 @@
+     UINT8  Ch = (I < AsciiStrLen (FileName)) ? (UINT8)FileName[I] : 0u;
+     MmioWrite8 ((UINTN)(DoorbellBase + AURORA_XFER_REG_NAME + I), Ch);
+   }
+-  MmioWrite32 ((UINTN)(DoorbellBase + AURORA_XFER_REG_TAG), 1u);
++  UINT32 Tag = AsciiStrCmp (FileName, "win95.hdd") == 0 ? 2u : 1u;
++  MmioWrite32 ((UINTN)(DoorbellBase + AURORA_XFER_REG_TAG), Tag);
+   MmioWrite32 ((UINTN)(DoorbellBase + AURORA_XFER_REG_CMD), AURORA_XFER_CMD_OPEN_BLK);
+   St = (INT32)MmioRead32 ((UINTN)(DoorbellBase + AURORA_XFER_REG_STATUS));
+   if (St != 0) {
+@@ -773,7 +774,7 @@
+   if (Iso->XferWin != 0ULL && Iso->XferWinSize > 0u) {
+     EnsureGcdMapped (Iso->XferWin, Iso->XferWinSize, EfiGcdMemoryTypeSystemMemory, EFI_MEMORY_WB);
+   }
+-  Iso->XferStreamTag = 1u;
++  Iso->XferStreamTag = Tag;
+   Iso->Kind          = ISO_SRC_HV_XFER;
+   AsciiSPrint (Iso->Label, sizeof (Iso->Label), "HvXfer:%a", FileName);
+   return (Iso->SizeBytes > 0ULL && Iso->XferWin != 0ULL && Iso->XferWinSize > 0u);
+@@ -1263,6 +1264,10 @@
+   IN     UINT8              BootDeviceOrder
+   )
+ {
++  // The physical disk is unavailable. Require the exact read-only Xfer source.
++  if (H->CsmBootDeviceOrder == AURORA_CSM_BOOT_HDD_FIRST) {
++    return XferOpenBlk (&H->Iso, H->AuraXferBase, "win95.iso");
++  }
+   // If user explicitly picked "USB-Drive" or USB-First boot order, check removable USB first
+   // (only when AuroraBios ExternalUsbBoot is enabled).
+   if (H->ExternalUsbBoot &&
+@@ -1440,9 +1445,17 @@
+   return CSM_FALSE;
+ }
+ 
++// This one-vCPU experiment uses a fixed, private 504 MiB disk. Keep
++// the map cumulative, so every checkpoint stands on its own with the seed.
++STATIC UINT8 DirtyMiB[504];
+ STATIC CSM_BOOL UefiWriteDiskDirect (UEFI_CSM_HOST_CTX *H, CSM_U32 DriveId, CSM_U64 Off, CSM_U32 Len, const void *InBuf) {
+   if (DriveId == CSM_DRIVE_HDD) {
+-    if (H->UsbHddBlk == NULL && H->RamDiskHdd != NULL && Off <= H->RamDiskHddSize && Len <= H->RamDiskHddSize - Off) {
++    if (H->UsbHddBlk == NULL && H->RamDiskHdd != NULL &&
++        H->RamDiskHddSize == sizeof (DirtyMiB) * 1048576ULL &&
++        Off <= H->RamDiskHddSize && Len <= H->RamDiskHddSize - Off) {
++      if (Len != 0) {
++        for (UINTN i = Off >> 20; i <= ((Off + Len - 1) >> 20); ++i) DirtyMiB[i] = 1;
++      }
+       CopyMem (H->RamDiskHdd + (UINTN)Off, InBuf, Len);
+       return CSM_TRUE;
+     }
+@@ -1848,6 +1861,9 @@
+   [0x51] = 0x150, [0x52] = 0x148                                  // Down, Up
+ };
+ 
++UINT8 *TempTrackpadFw;
++STATIC UINT32 TempKeyChanges, TempMoves;
++
+ STATIC BOOLEAN
+ HidContains (CONST UINT8 *Keys, UINT32 Length, UINT8 Usage)
+ {
+@@ -1924,6 +1940,48 @@
+   }
+ }
+ 
++// Transfer only to a fresh file in the private per-run host inbox.
++STATIC BOOLEAN TempSend (UEFI_CSM_HOST_CTX *H, CONST CHAR8 *Name, CONST UINT8 *Data, UINT32 Len) {
++  UINTN D = (UINTN)H->Iso.XferBase;
++  if (D == 0 || !H->Iso.XferWinSize || !H->Iso.XferWin || AsciiStrLen (Name) >= 64) return FALSE;
++  for (UINT32 i=0; i<64; i++) {
++    MmioWrite8 (D+AURORA_XFER_REG_NAME+i, (UINT8)(i<AsciiStrLen (Name) ? Name[i] : 0));
++  }
++  MmioWrite32 (D+AURORA_XFER_REG_TAG, 0x80000003u);
++  MmioWrite32 (D+AURORA_XFER_REG_CMD, 2u);
++  if (MmioRead32 (D+AURORA_XFER_REG_STATUS) != 0) return FALSE;
++  MmioWrite32 (D+AURORA_XFER_REG_TAG, 3u);
++  for (UINT32 Done=0; Done<Len; ) {
++    UINT32 Size = MIN (Len-Done, H->Iso.XferWinSize);
++    CopyMem ((VOID *)(UINTN)H->Iso.XferWin, Data+Done, Size);
++    MemoryFence ();
++    MmioWrite32 (D+AURORA_XFER_REG_OFF, 0u);
++    MmioWrite32 (D+AURORA_XFER_REG_LEN, Size);
++    MmioWrite32 (D+AURORA_XFER_REG_CMD, 4u);
++    if (MmioRead32 (D+AURORA_XFER_REG_STATUS) != 0 ||
++        MmioRead32 (D+AURORA_XFER_REG_RESULT) != Size) return FALSE;
++    Done += Size;
++  }
++  MmioWrite32 (D+AURORA_XFER_REG_CMD, AURORA_XFER_CMD_CLOSE);
++  return MmioRead32 (D+AURORA_XFER_REG_STATUS) == 0;
++}
++STATIC BOOLEAN TempSave (UEFI_CSM_HOST_CTX *H) {
++  STATIC UINT32 Seq;
++  CHAR8 Name[48];
++  if (Seq >= 9999u || H->RamDiskHdd == NULL || H->UsbHddBlk) return FALSE;
++  Seq++;
++  if (H->RamDiskHddSize != sizeof (DirtyMiB) * 1048576ULL) return FALSE;
++  for (UINT32 i=0; i<sizeof (DirtyMiB); i++) {
++    if (!DirtyMiB[i]) continue;
++    AsciiSPrint (Name, sizeof (Name), "disk-%04u-%03u.raw", Seq, i);
++    if (!TempSend (H, Name, H->RamDiskHdd+((UINTN)i<<20), 1048576u)) return FALSE;
++  }
++  AsciiSPrint (Name, sizeof (Name), "map-%04u.bin", Seq);
++  if (!TempSend (H, Name, DirtyMiB, sizeof (DirtyMiB))) return FALSE;
++  DEBUG ((DEBUG_ERROR, "[TEMP] Disk checkpoint %u complete\r\n", Seq));
++  return TRUE;
++}
++STATIC BOOLEAN CaptureOff = TRUE;
+ // The interpreter polls input on the BSP even while the x86 guest is halted.
+ // Keep sampling independent of Windows, its timer and the monitor process.
+ STATIC
+@@ -2019,6 +2077,12 @@
+   MemoryFence ();
+   CsmWriteLe32 (Block + 8, Sequence);
+   H->PowerSequence = Sequence;
++  if (Sequence < 180u || (Sequence % 30u) == 0u) {
++    DEBUG ((DEBUG_ERROR, "[CSM-POWER] seq=%u mask=%x pct=%u ac=%u chg=%u fan=%u hot=%u pack=%u rpm=%u,%u max=%u,%u guard=%u\r\n",
++      Sequence, (UINT32)Valid, (UINT32)Block[12], (UINT32)Block[13], (UINT32)Block[14], (UINT32)Block[15], (UINT32)Hot,
++      (UINT32)CsmReadLe16 (Block + 18), (UINT32)CsmReadLe16 (Block + 20), (UINT32)CsmReadLe16 (Block + 22),
++      (UINT32)CsmReadLe16 (Block + 24), (UINT32)CsmReadLe16 (Block + 26), (UINT32)H->PowerDelay));
++  }
+ }
+ 
+ // Stock Windows 95 uses three-byte PS/2 packets. Never append wheel
+@@ -2074,6 +2138,20 @@
+       if (Ap != NULL && __atomic_load_n (&Ap->State, __ATOMIC_RELAXED) == CSM_AP_RUNNING) {
+         OnlineAps++;
+       }
++    }
++    DEBUG ((DEBUG_ERROR, "[INPUT] kb=%u transitions=%u tp=%u moves=%u ps2=%u/%u mouse=%u/%u cfg=%02x\r\n",
++            H->Mtp.KbReports, TempKeyChanges, H->Mtp.TpReports, TempMoves,
++            M->Ps2.KbdEnabled, M->Ps2.KbdScanning, M->Ps2.MouseEnabled, M->Ps2.MouseReporting, M->Ps2.Config));
++    STATIC BOOLEAN AutoStopped;
++    if (ElapS >= 45u && !AutoStopped) { CaptureOff = TRUE; AutoStopped = TRUE; }
++    STATIC UINT32 LastSent;
++    STATIC UINT32 Seq;
++    if (!CaptureOff && H->LastFrameValid && (LastSent != H->PresentCount || AutoStopped) &&
++        H->LastPresentW && H->LastPresentH &&
++        (UINT64)H->LastPresentW * H->LastPresentH <= H->LastFramePixels) {
++      CHAR8 Name[64];
++      AsciiSPrint (Name, sizeof (Name), "frame-%06u-%ux%u.bgrx", ++Seq, H->LastPresentW, H->LastPresentH);
++      if (TempSend (H, Name, (UINT8 *)H->LastFrame, H->LastPresentW * H->LastPresentH * 4u)) { LastSent = H->PresentCount; if (AutoStopped) CaptureOff = TRUE; }
+     }
+     H->LastStatNs    = NowNs;
+     H->LastStatInsns = TotInsns;
+@@ -2108,8 +2186,14 @@
+     if ((!Legacy || MaxEvents >= 23u) && AuroraMtpHwPollRaw (&H->Mtp, NowMs, Legacy, &Ev)) {
+       if (Ev.HasKeyReport) {
+         Count += CsmMtpKeyEvents (H, Ev.Modifiers, Events + Count);
++        TempKeyChanges += Count;
+       }
+       if (Ev.HasPointerEvent && Count < MaxEvents) {
++        TempMoves++;
++        if (Ev.RightTap || Ev.ButtonEdge || Ev.Wheel || Ev.TapPulse) {
++          DEBUG ((DEBUG_ERROR, "[GESTURE] tap=%u right=%u held=%u left=%u scroll=%d mouse=%u\r\n",
++            Ev.TapPulse, Ev.RightTap, Ev.RightDown, Ev.LeftDown, Ev.Wheel, H->Machine->Ps2.MouseId));
++        }
+         if (Legacy && H->TapHeld && (Ev.ButtonEdge || Ev.TapPulse || Ev.RightTap)) {
+           Events[Count++] = (CSM_INPUT_EVENT){ CSM_INPUT_MOUSE_MOVE, 0, 0, 0, 0 };
+           H->TapHeld = FALSE;
+@@ -2183,6 +2267,16 @@
+   if (gST->ConIn != NULL) {
+     EFI_INPUT_KEY  Key;
+     while (Count + 1u < MaxEvents && !EFI_ERROR (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key))) {
++      if (Key.UnicodeChar == L'|') {
++        ARM_HVC_ARGS ReleaseArgs;
++        ZeroMem (&ReleaseArgs, sizeof (ReleaseArgs));
++        ReleaseArgs.Arg0 = AURORA_CSM_CTL_MAGIC;
++        ReleaseArgs.Arg1 = AURORA_CSM_CTL_OP_POWER_CLOSE;
++        ArmCallHvc (&ReleaseArgs);
++        DEBUG ((DEBUG_ERROR,"[TEMP] Power session closed ack=%u\r\n",ReleaseArgs.Arg0 == AURORA_CSM_CTL_ACK));
++        continue;
++      }
++      if (Key.UnicodeChar == L'`') { TempSave (H); continue; }
+       if (Key.UnicodeChar == 0x1D) {  // Ctrl-] twice exits CSM back to AuroraBios
+         H->EscChordCount++;
+         if (H->EscChordCount >= 2u) {
+@@ -2719,6 +2813,14 @@
+                    &H->CsmBootDeviceOrder, &H->CsmNicEnable, &H->CsmPxeEnable,
+                    &H->CsmAudioEnable, &H->CsmUsbEnable, &H->ExternalUsbBoot,
+                    &H->FullHeightScale);
++  BootMode = CSM_BOOT_LEGACY_BIOS;
++  ReqRamMiB = 128u;
++  ReqVcpus = 1u;
++  WantHwMmu = FALSE;
++  H->CsmBootDeviceOrder = AURORA_CSM_BOOT_HDD_FIRST;
++  H->CsmNicEnable = H->CsmPxeEnable = H->CsmAudioEnable = FALSE;
++  H->ExternalUsbBoot = H->CsmUsbEnable = FALSE;
++  AsciiSPrint (IsoName, sizeof (IsoName), "win95.iso");
+   if (H->CsmNicEnable) {
+     UefiInitHostSnp (H);
+   }
+@@ -2806,7 +2908,22 @@
+   }
+ 
+   // 3. Initialize Input (Apple MTP DockChannel if present + UEFI SimplePointer)
+-  H->MtpReady = AuroraMtpHwInit (&H->Mtp);
++  {
++    UEFI_ISO_BACKING Track;
++    ZeroMem (&Track, sizeof (Track));
++    if (!XferOpenBlk (&Track, H->AuraXferBase, "tpmtfw-j516c.bin") || Track.SizeBytes != 80468u) {
++      DEBUG ((DEBUG_ERROR, "[TEMP] Trackpad image missing\r\n"));
++      return EFI_NOT_FOUND;
++    }
++    TempTrackpadFw = AllocatePool (80468u);
++    BOOLEAN TrackReady = TempTrackpadFw && XferPreadRaw (&Track, 0, 80468u, TempTrackpadFw);
++    MmioWrite32 ((UINTN)(Track.XferBase + AURORA_XFER_REG_TAG), Track.XferStreamTag);
++    MmioWrite32 ((UINTN)(Track.XferBase + AURORA_XFER_REG_CMD), AURORA_XFER_CMD_CLOSE);
++    if (TrackReady) H->MtpReady = AuroraMtpHwInit (&H->Mtp);
++    if (TempTrackpadFw) FreePool (TempTrackpadFw);
++    TempTrackpadFw = NULL;
++    if (!TrackReady) return EFI_DEVICE_ERROR;
++  }
+   {
+     EFI_HANDLE  *PtrHandles = NULL;
+     UINTN       PtrN = 0;
+@@ -2922,18 +3039,34 @@
+     }
+   }
+ 
+-  // Optional 64 MiB virtual SATA RAM disk so OS installers see an AHCI target disk
++  // Temporary RAM disk seeded from a separate, read-only host file.
+   {
+     EFI_PHYSICAL_ADDRESS  HddAddr = 0;
+-    UINT64                HddSz   = 64ULL * 1024ULL * 1024ULL;
++    UINT64                HddSz   = 504ULL * 1024ULL * 1024ULL;
+     if (!EFI_ERROR (gBS->AllocatePages (AllocateAnyPages, EfiBootServicesData,
+                                         EFI_SIZE_TO_PAGES (HddSz), &HddAddr))) {
+       ZeroMem ((VOID *)(UINTN)HddAddr, (UINTN)HddSz);
+       H->RamDiskHdd     = (UINT8 *)(UINTN)HddAddr;
+       H->RamDiskHddSize = HddSz;
+-    }
+-  }
+-
++      DEBUG ((DEBUG_ERROR, "[TEMP] Disk RAM @ 0x%lx bytes=%lu\r\n", (UINT64)HddAddr,(UINT64)HddSz));
++    }
++  }
++
++  {
++    UEFI_ISO_BACKING Disk;
++    ZeroMem (&Disk, sizeof (Disk));
++    if (!H->RamDiskHdd || H->UsbHddBlk || H->Iso.Kind != ISO_SRC_HV_XFER ||
++        !XferOpenBlk (&Disk, H->AuraXferBase, "win95.hdd") ||
++        Disk.SizeBytes != H->RamDiskHddSize ||
++        !XferPreadRaw (&Disk, 0, (UINT32)H->RamDiskHddSize, H->RamDiskHdd) ||
++        H->RamDiskHdd[510] != 0x55 || H->RamDiskHdd[511] != 0xaa) {
++      DEBUG ((DEBUG_ERROR, "[TEMP] Cannot seed 504 MiB scratch disk\r\n"));
++      return EFI_DEVICE_ERROR;
++    }
++    MmioWrite32 ((UINTN)(Disk.XferBase + AURORA_XFER_REG_TAG), 2);
++    MmioWrite32 ((UINTN)(Disk.XferBase + AURORA_XFER_REG_CMD), AURORA_XFER_CMD_CLOSE);
++    DEBUG ((DEBUG_ERROR, "[TEMP] RAM HDD ready, 504 MiB, no USB HDD, no network\r\n"));
++  }
+   // Pre-allocate AP stacks, RWX JIT caches, trampoline page, and boot blocks on BSP
+ #if defined(__aarch64__) || defined(_M_ARM64)
+   if (H->NumVcpus > 1u) {
+@@ -3036,9 +3169,11 @@
+     Ops.HwMmuArena[v] = H->HwMmuArena[v];
+   }
+ 
++  UINT32 RestartCount = 0;
++RestartGuest:
+   if (!CsmMachineInit (M, &Ops, (CSM_U8 *)(UINTN)RamAddr, RamBytes,
+                        (CSM_U8 *)(UINTN)VramAddr, (CSM_U8 *)(UINTN)ScratchAddr,
+-                       ScratchBytes, BootMode, WantTso, TRUE)) {
++                       ScratchBytes, BootMode, WantTso, FALSE)) {
+     DEBUG ((DEBUG_ERROR, "[CSM] ERROR: CsmMachineInit failed for %a\r\n", H->Iso.Label));
+     AuroraMtpHwYieldToConIn (&H->Mtp);
+     return EFI_LOAD_ERROR;
+@@ -3261,6 +3396,12 @@
+ #endif
+ 
+     ExitReason = CsmMachineRun (M);
++    if (ExitReason == CSM_EXIT_REBOOT || ExitReason == CSM_EXIT_SHUTDOWN) {
++      if (!TempSave (H)) {
++        DEBUG ((DEBUG_ERROR,"[TEMP] Snapshot failure; keeping RAM disk powered\r\n"));
++        for (;;) CpuPause ();
++      }
++    }
+     CsmVgaPresentIfDirty (M);
+ 
+     // Ensure all AP cores have stopped and parked via PSCI CPU_OFF before freeing memory
+@@ -3305,6 +3446,18 @@
+     gBS->CloseEvent (H->PowerTimer);
+   }
+   CsmMachineDestroy (M);
++  if (ExitReason == CSM_EXIT_REBOOT && H->NumVcpus == 1 && H->RamDiskHdd != NULL &&
++      H->UsbHddBlk == NULL && ++RestartCount <= 6u) {
++    DEBUG ((DEBUG_ERROR, "[TEMP] Guest-only restart %u, retaining RAM disk\r\n", RestartCount));
++    ZeroMem ((VOID *)(UINTN)RamAddr, (UINTN)RamBytes);
++    ZeroMem ((VOID *)(UINTN)VramAddr, (UINTN)CSM_GPA_LFB_SIZE);
++    ZeroMem ((VOID *)(UINTN)ScratchAddr, ScratchBytes);
++    H->LastFrameValid = FALSE;
++    H->StartNs = H->LastStatNs = H->LastStatInsns = 0;
++    H->EscChordCount = 0;
++    Ops.BootDeviceOrder = AURORA_CSM_BOOT_HDD_FIRST;
++    goto RestartGuest;
++  }
+   if (H->MtpReady) {
+     AuroraMtpHwYieldToConIn (&H->Mtp);
+   }
+@@ -3364,7 +3517,7 @@
+   FreePool (H);
+ 
+   if (ExitReason == CSM_EXIT_REBOOT) {
+-    gRT->ResetSystem (EfiResetWarm, EFI_SUCCESS, 0, NULL);
++    return EFI_ABORTED;
+   }
+   return EFI_SUCCESS;
+ }
+--- a/Silicon/Apple/AppleSiliconPkg/Application/AuroraCsm/AuroraCsmBridgeDeps.c
++++ b/Silicon/Apple/AppleSiliconPkg/Application/AuroraCsm/AuroraCsmBridgeDeps.c
+@@ -13,4 +13,6 @@
+ VOID AuroraBiosHandleMouseDelta (AURORA_BIOS_STATE *State, INT32 Dx, INT32 Dy, BOOLEAN LeftDown) { (void)State; (void)Dx; (void)Dy; (void)LeftDown; }
+ VOID AuroraBiosHandleMouseMove (AURORA_BIOS_STATE *State, INT32 NewX, INT32 NewY, BOOLEAN LeftDown) { (void)State; (void)NewX; (void)NewY; (void)LeftDown; }
+ 
++#define WIN95_TEMP_INPUT
++extern UINT8 *TempTrackpadFw;
+ #include "../AuroraBios/AuroraMtpInput.c"
+--- a/Silicon/Apple/AppleSiliconPkg/Application/AuroraBios/AuroraMtpInput.c
++++ b/Silicon/Apple/AppleSiliconPkg/Application/AuroraBios/AuroraMtpInput.c
+@@ -1122,6 +1122,14 @@
+   *OutLen = 0;
+   AsciiStrCpyS (SourceOut, SourceCap, "NONE");
+ 
++#ifdef WIN95_TEMP_INPUT
++  if (TempTrackpadFw && MaxBytes >= 80468u) {
++    CopyMem (OutBuf, TempTrackpadFw, 80468u);
++    *OutLen = 80468u;
++    AsciiStrCpyS (SourceOut, SourceCap, "HvXfer");
++    return TRUE;
++  }
++#endif
+   // 1. Check FAT ESP volumes (\EFI\Aurora\tpmtfw.bin)
+   Status = gBS->LocateHandleBuffer (
+                   ByProtocol,
+--- a/Silicon/Apple/AppleSiliconPkg/Library/DeviceBootManagerLib/DeviceBootManagerLib.c
++++ b/Silicon/Apple/AppleSiliconPkg/Library/DeviceBootManagerLib/DeviceBootManagerLib.c
+@@ -2827,6 +2827,14 @@
+     }
+   }
+ 
++  // Only for the isolated Glass9x J516c build with storage disabled.
++  // One RAM boot. Never save a boot target, change Secure Boot or enter Setup.
++  if (PcdGetBool (PcdAuroraCsmEnable) && !AuroraIsSecureBootEnforced ()) {
++    DEBUG ((DEBUG_ERROR, "[TEMP] Volatile CSM boot, no internal storage support\n"));
++    mAuroraCsmRequested = TRUE;
++    return FALSE;
++  }
++
+   // 1. Always check pending boot hotkey (F2 / F12 / DEL / ESC / B = Setup, C = Direct CSM ISO boot).
+   if (gST->ConIn != NULL) {
+     while (!EFI_ERROR (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key))) {
+--- a/Silicon/Apple/AppleSiliconPkg/Application/AuroraCsm/AuroraCsmBios.c
++++ b/Silicon/Apple/AppleSiliconPkg/Application/AuroraCsm/AuroraCsmBios.c
+@@ -1943,22 +1943,10 @@
+       return;
+ 
+     case CSM_BIOS_SVC_INT19:
+-    {
+-      CSM_CPU_STATE *Cpu = CsmCurCpu(M);
+-      if (!CsmBiosPrepareBoot(M)) {
+-        M->Running    = CSM_FALSE;
+-        M->ExitReason = CSM_EXIT_BOOT_ERROR;
+-        return;
+-      }
+-      // Build IRET frame at 0000:7BF8 so stub's POP AX; IRET enters boot sector with SP=0x7C00
+-      Cpu->Regs[X86_RSP] = 0x7BF8ULL;
+-      CSM_U64 Stk = BiosStackLinear(M);
+-      CsmPhysWrite16(M, Stk + 0u, 0x0000u);
+-      CsmPhysWrite16(M, Stk + 2u, (CSM_U16)(Cpu->Rip & 0xFFFFu));
+-      CsmPhysWrite16(M, Stk + 4u, Cpu->Seg[X86_SEG_CS].Selector);
+-      CsmPhysWrite16(M, Stk + 6u, 0x0202u);
+-      return;
+-    }
++      // Request a full VM restart instead of re-entering boot code with stale device state.
++      M->ExitReason = CSM_EXIT_REBOOT;
++      M->Running = CSM_FALSE;
++      return;
+ 
+     case CSM_BIOS_SVC_INT1A:
+       BiosHandleInt1A(M);

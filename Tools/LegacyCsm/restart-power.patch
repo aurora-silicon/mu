@@ -1,0 +1,89 @@
+--- a/AuroraCsmUefiHost.c
++++ b/AuroraCsmUefiHost.c
+@@ -1984,6 +1984,28 @@
+   return TRUE;
+ }
+ STATIC BOOLEAN CaptureOff = TRUE;
++// The SMC controller, thermal guard and EFI timer belong to the host.
++// Guest-only reboots replace the PC, leaving all three resources live.
++STATIC
++VOID
++CloseLegacyPower (
++  IN OUT UEFI_CSM_HOST_CTX  *H
++  )
++{
++  if (H->PowerSequence != 0) {
++    ARM_HVC_ARGS  CloseArgs;
++    ZeroMem (&CloseArgs, sizeof (CloseArgs));
++    CloseArgs.Arg0 = AURORA_CSM_CTL_MAGIC;
++    CloseArgs.Arg1 = AURORA_CSM_CTL_OP_POWER_CLOSE;
++    ArmCallHvc (&CloseArgs);
++  }
++  if (H->PowerTimer != NULL) {
++    gBS->CloseEvent (H->PowerTimer);
++    H->PowerTimer = NULL;
++    H->PowerTimerReady = FALSE;
++  }
++}
++
+ // The interpreter polls input on the BSP even while the x86 guest is halted.
+ // Keep sampling independent of Windows, its timer and the monitor process.
+ STATIC
+@@ -2023,7 +2045,7 @@
+     }
+   }
+ 
+-  if ((H->PowerSequence != 0) && (NowNs - H->PowerLastNs < 2000000000ULL)) {
++  if ((H->PowerLastNs != 0) && (NowNs - H->PowerLastNs < 2000000000ULL)) {
+     return;
+   }
+   H->PowerLastNs = NowNs;
+@@ -3192,6 +3214,10 @@
+   if (!CsmMachineInit (M, &Ops, (CSM_U8 *)(UINTN)RamAddr, RamBytes,
+                        (CSM_U8 *)(UINTN)VramAddr, (CSM_U8 *)(UINTN)ScratchAddr,
+                        ScratchBytes, BootMode, WantTso, FALSE)) {
++    CloseLegacyPower (H);
++    if (H->TsoActive) {
++      UefiSetTso (H, CSM_FALSE);
++    }
+     G9Shutdown();
+     DEBUG ((DEBUG_ERROR, "[CSM] ERROR: CsmMachineInit failed for %a\r\n", H->Iso.Label));
+     AuroraMtpHwYieldToConIn (&H->Mtp);
+@@ -3456,19 +3482,13 @@
+   DEBUG ((DEBUG_ERROR, "[CSM] Guest exited: Reason=%u Insns=%lu (Total=%lu) RIP=0x%lx\r\n",
+           (UINT32)ExitReason, M->Cpu.InsnCount, CsmTotalInsnCount (M), M->Cpu.Rip));
+ 
+-  if (H->PowerSequence != 0) {
+-    ARM_HVC_ARGS  CloseArgs;
+-    ZeroMem (&CloseArgs, sizeof (CloseArgs));
+-    CloseArgs.Arg0 = AURORA_CSM_CTL_MAGIC;
+-    CloseArgs.Arg1 = AURORA_CSM_CTL_OP_POWER_CLOSE;
+-    ArmCallHvc (&CloseArgs);
+-  }
+-  if (H->PowerTimer != NULL) {
+-    gBS->CloseEvent (H->PowerTimer);
+-  }
+-  CsmMachineDestroy (M);
+   if (ExitReason == CSM_EXIT_REBOOT && H->NumVcpus == 1 && H->RamDiskHdd != NULL &&
+       H->UsbHddBlk == NULL && ++RestartCount <= 6u) {
++    // On Aura, disabling TSO closes the SMC and restores the host timer.
++    // Retain that EL2 session across this in-place restart. Only detach
++    // the retiring machine's callback. Ops still owns the original one.
++    M->Host.SetTso = NULL;
++    CsmMachineDestroy (M);
+     DEBUG ((DEBUG_ERROR, "[TEMP] Guest-only restart %u, retaining RAM disk\r\n", RestartCount));
+     ZeroMem ((VOID *)(UINTN)RamAddr, (UINTN)RamBytes);
+     ZeroMem ((VOID *)(UINTN)VramAddr, (UINTN)CSM_GPA_LFB_SIZE);
+@@ -3477,8 +3497,12 @@
+     H->StartNs = H->LastStatNs = H->LastStatInsns = 0;
+     H->EscChordCount = 0;
+     Ops.BootDeviceOrder = AURORA_CSM_BOOT_HDD_FIRST;
++    // Republish into the new BIOS even if the prior sample was recent.
++    H->PowerLastNs = 0;
+     goto RestartGuest;
+   }
++  CloseLegacyPower (H);
++  CsmMachineDestroy (M);
+   if(G9Pci)G9Shutdown();
+   if (H->MtpReady) {
+     AuroraMtpHwYieldToConIn (&H->Mtp);

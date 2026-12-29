@@ -1,0 +1,2 @@
+# A blank line in unified diff context contains a single space.
+*.patch -text whitespace=-blank-at-eol
