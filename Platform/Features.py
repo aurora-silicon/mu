@@ -302,7 +302,7 @@ DEVICES = {
         "platform": "MacBookPro16MaxLate2021",
         "description": "MacBook Pro (16-inch, M1 Max, 2021)",
         "fd": "MACBOOKPRO16MAXLATE2021_EFI.fd",
-        "on": (),
+        "on": ("storage", "xhc2", "battery"),
     },
     "j375d": {
         "platform": "MacStudioUltra2022",
