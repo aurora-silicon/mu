@@ -38,6 +38,9 @@ def configure(host: Path, *, offline: bool, pcnet: bool, jit: bool, render: bool
   // radio, SNP or host network forwarding. GetOps replaces every callback
   // and sets its own context (never pass that context to UefiGetTicksNs).
   STATIC CSM_PXE_TEST_SERVER OfflineNetwork;
+  // Disposable offline games have no checkpoint inbox. Suppress both
+  // the save hotkey and exit uploads even if the picker never opens.
+  G9Private = TRUE;
   CsmPxeTestServerInit(&OfflineNetwork, "", NULL, 0);
   CsmPxeTestServerGetOps(&OfflineNetwork, &Ops.Net);
   Ops.UsePcnet = 1;
