@@ -40,6 +40,12 @@
 #define T8132_GTDT_VIRTUAL_EL1_GSIV      18
 #define T8132_GTDT_NONSECURE_EL2_GSIV    26
 
+// Synthetic GICv2m MSI Frame for FEAT_NV2 GICv3 boots (bridged by Aura
+// hv_vgic.c / hv_aic_alias.c to T8132 /arm-io/apcie AIC3 MSI lines 1506..1521).
+#define T8132_GIC_V2M_BASE               0x00000000FFFFF000ULL
+#define T8132_GIC_V2M_SPI_BASE           160U
+#define T8132_GIC_V2M_SPI_COUNT          16U
+
 // Native AIC3 geometry (verified from live J713 / J773g ADTs).
 #define T8132_AIC3_CHIP_ID               0x8132U
 #define T8132_J713_BOARD_ID              0x2CU

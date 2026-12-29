@@ -58,10 +58,17 @@ DefinitionBlock ("MTP.aml", "SSDT", 0x02, "Apple", "J713MTP", 0x00000001)
           0x0000000000000000,
           0x0000000001800000,
           0x00000000018FFFFF,
-          0x00000100FE800000,
+          0x000001010E800000,
           0x0000000000100000
           )
         Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 981 }
+        //
+        // afe-reset (SMC GPIO 28 = gP1c in live J713 ADT), served by
+        // AppleSmcGpio on \_SB.SMCG. Matches J613/J815 power-method-2 layout.
+        //
+        GpioIo (Exclusive, PullNone, 0, 0, IoRestrictionOutputOnly,
+          "\\_SB.SMCG", 0, ResourceConsumer)
+        { 28 }
       })
 
       Name (_DSD, Package ()
@@ -79,9 +86,11 @@ DefinitionBlock ("MTP.aml", "SSDT", 0x02, "Apple", "J713MTP", 0x00000001)
           Package () { "ntasp,mtp-dart-size", 0xC000 },
           Package () { "ntasp,mtp-dart-stream-id", Zero },
           Package () { "ntasp,mtp-dart-fault-gsiv", 982 },
+          Package () { "ntasp,mtp-afe-reset-gpio", 28 },
+          Package () { "ntasp,mtp-stm-reset-gpio", 29 },
           Package () { "ntasp,mtp-firmware-name", "apple/tpmtfw-j713.bin" },
           Package () { "ntasp,mtp-fw-staging-dva", 0x0000000001800000 },
-          Package () { "ntasp,mtp-fw-staging-phys", 0x0000010100000000 },
+          Package () { "ntasp,mtp-fw-staging-phys", 0x0000010110000000 },
           Package () { "ntasp,mtp-fw-staging-size", 0x100000 },
           Package () { "ntasp,preboot-owner", "m1n1" },
           Package () { "ntasp,preboot-handoff-required", One }

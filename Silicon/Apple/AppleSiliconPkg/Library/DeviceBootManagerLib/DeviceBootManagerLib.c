@@ -1646,6 +1646,10 @@ AuroraSyncAcpiCsrt (
   BOOLEAN                      HasCsrt    = FALSE;
   UINTN                        CsrtKey    = 0;
 
+  if (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x8132) {
+    WantCsrt = FALSE;
+  }
+
   Status = gBS->LocateProtocol (&gEfiAcpiTableProtocolGuid, NULL, (VOID **)&AcpiTable);
   if (EFI_ERROR (Status) || AcpiTable == NULL) {
     return;

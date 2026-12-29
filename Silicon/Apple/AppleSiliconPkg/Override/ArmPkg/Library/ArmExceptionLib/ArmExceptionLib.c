@@ -207,6 +207,17 @@ CommonCExceptionHandler (
   }
 #endif
 
+  if (ExceptionType == EXCEPT_AARCH64_SERROR) {
+    DEBUG ((
+      DEBUG_ERROR,
+      "CommonCExceptionHandler: ignoring SError at ELR=0x%016lx ESR=0x%08lx (masking PSTATE.A)\n",
+      SystemContext.SystemContextAArch64->ELR,
+      SystemContext.SystemContextAArch64->ESR
+      ));
+    SystemContext.SystemContextAArch64->SPSR |= (1ULL << 8);
+    return;
+  }
+
   if ((UINTN)ExceptionType <= gMaxExceptionNumber) {
     if (gExceptionHandlers[ExceptionType]) {
       gExceptionHandlers[ExceptionType](ExceptionType, SystemContext);
