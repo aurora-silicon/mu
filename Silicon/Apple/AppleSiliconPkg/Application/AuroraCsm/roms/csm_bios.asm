@@ -186,6 +186,54 @@ int1c_entry:
     iret
 
 ; ---------------------------------------------------------------------------
+; IRQ12: retrieve one AUX byte. Call the INT 15h C207h handler with
+; four stack words (status, X, Y, Z) when a PS/2 packet is complete.
+    times (0x0120 - ($ - $$)) db 0x90
+int74_entry:
+    pushad
+    push ds
+    push es
+    cld
+    in al, 0x64
+    and al, 0x21
+    cmp al, 0x21
+    jne .eoi
+    mov ax, 0x9fc0
+    mov ds, ax
+    in al, 0x60
+    cmp dword [0x22], 0
+    je .eoi
+    xor bx, bx
+    mov bl, [0x26]
+    cmp bl, 2
+    jbe .collect
+    xor bx, bx
+.collect:
+    mov [bx+0x28], al
+    inc bl
+    mov [0x26], bl
+    cmp bl, 3
+    jb .eoi
+    mov byte [0x26], 0
+    xor ah, ah
+    mov al, [0x28]
+    push ax
+    mov al, [0x29]
+    push ax
+    mov al, [0x2a]
+    push ax
+    push word 0
+    call far [0x22]
+    add sp, 8
+.eoi:
+    mov al, 0x20
+    out 0xA0, al
+    out 0x20, al
+    pop es
+    pop ds
+    popad
+    iret
+
 ; IBM PC/AT Fixed Compatibility Addresses
 ; ---------------------------------------------------------------------------
     times (0x06F5 - ($ - $$)) db 0x90
@@ -216,4 +264,4 @@ reset_vector:
     db "12/08/26"                       ; 0xFFF5..0xFFFC
     db 0x00                             ; 0xFFFD
     db 0xFC                             ; 0xFFFE: System Model ID (PC/AT)
-    db 0x6F                             ; 0xFFFF: Checksum byte
+    db 0x43                             ; 0xFFFF: Checksum byte

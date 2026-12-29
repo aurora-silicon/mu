@@ -2756,6 +2756,10 @@ CSM_BOOL CsmCpuStepOne(CSM_MACHINE *M) {
     }
 
     case 0x63: {  // MOVSXD (64-bit) / ARPL (non-64-bit)
+      if (!IsPe || (Cpu->ModeFlags & CSM_MODE_VM)) {
+        CsmRaiseException(M, X86_EXC_UD, CSM_FALSE, 0);
+        break;
+      }
       CPU_MODRM Mrm;
       if (!DecodeModRm(M, &CurRip, AddrSize, Rex, SegOvr, &Mrm)) break;
       if (Is64) {
@@ -2767,7 +2771,6 @@ CSM_BOOL CsmCpuStepOne(CSM_MACHINE *M) {
         }
         SetGpr(Cpu, Mrm.Reg, OpSize, HasRex, Val);
       } else {
-        if (!IsPe) { CsmRaiseException(M, X86_EXC_UD, CSM_FALSE, 0); break; }
         CSM_U64 Dst;
         if (!ReadRm(M, &Mrm, CurRip, AddrSize, 2, CSM_FALSE, &Dst)) break;
         CSM_U64 Src = GetGpr(Cpu, Mrm.Reg, 2, CSM_FALSE);

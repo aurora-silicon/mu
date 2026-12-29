@@ -957,6 +957,8 @@ void     CsmPhysWrite64(CSM_MACHINE *M, CSM_U64 PhysAddr, CSM_U64 Val);
 // Linear memory access (checks segmentation/canonical + paging + TLB, latches #PF/#GP on fault)
 CSM_BOOL CsmLinearTranslate(CSM_MACHINE *M, CSM_U64 LinearAddr, CSM_BOOL IsWrite,
                             CSM_BOOL IsExec, CSM_BOOL IsUser, CSM_U64 *PhysOut);
+CSM_BOOL CsmBiosRead(CSM_MACHINE *M, CSM_U64 Address, CSM_U32 Size, void *Out);
+CSM_BOOL CsmBiosWrite(CSM_MACHINE *M, CSM_U64 Address, CSM_U32 Size, const void *In);
 CSM_BOOL CsmMemRead(CSM_MACHINE *M, X86_SEG_ID Seg, CSM_U64 Offset, CSM_U32 Size, void *Out);
 CSM_BOOL CsmMemWrite(CSM_MACHINE *M, X86_SEG_ID Seg, CSM_U64 Offset, CSM_U32 Size, const void *In);
 CSM_BOOL CsmFetchBytes(CSM_MACHINE *M, CSM_U64 Rip, CSM_U32 Size, CSM_U8 *Out);

@@ -1,0 +1,159 @@
+--- a/AuroraCsm.inf
++++ b/AuroraCsm.inf
+@@ -61,4 +61,5 @@
+   DxeServicesTableLib
+   IoLib
++  HobLib
+   MemoryAllocationLib
+   PcdLib
+@@ -92,3 +93,5 @@
+
+ [BuildOptions]
+-  CLANGPDB:*_*_AARCH64_CC_FLAGS = -O3 -Wno-unused-function -Wno-unused-variable
++  CLANGPDB:*_*_AARCH64_CC_FLAGS = -DAURORA_CSM_ENABLE_PCNET -O3 -Wno-unused-function -Wno-unused-variable
++
++  CLANGPDB:*_*_AARCH64_DLINK_FLAGS = $(WORKSPACE)/Silicon/Apple/AppleSiliconPkg/Application/AuroraCsm/G9Wifi.lib
+--- a/AuroraCsmMachine.h
++++ b/AuroraCsmMachine.h
+@@ -355,4 +355,6 @@
+   void     (*PresentFb)(void *Ctx, const CSM_U32 *Pixels, CSM_U32 Width, CSM_U32 Height, CSM_U32 PitchPixels);
+   CSM_U32  (*PollInput)(void *Ctx, CSM_INPUT_EVENT *Events, CSM_U32 MaxEvents);
++  CSM_BOOL (*WebSend)(void *Ctx, const CSM_U8 *Request, CSM_U32 Length);
++  CSM_U32  (*WebPoll)(void *Ctx, CSM_U32 Sequence, CSM_U8 *Reply);
+   void     (*SerialOut)(void *Ctx, CSM_U8 Byte);
+   CSM_BOOL (*SerialIn)(void *Ctx, CSM_U8 *OutByte);
+--- a/AuroraCsmBios.c
++++ b/AuroraCsmBios.c
+@@ -524,4 +524,5 @@
+   CsmZeroMem(M->BiosRom, CSM_GPA_BIOS_SIZE);
+   CsmCopyMem(M->BiosRom + CSM_BIOSROM_LOAD_OFFSET, gAuroraCsmBiosRom, CSM_BIOSROM_IMAGE_SIZE);
++  if(M->Host.WebSend && M->Host.WebPoll) CsmWriteLe32(M->BiosRom+0xd070,0x42573947u);
+   // OUT E9,AX/EAX then RETF uses the caller's default operand size.
+   M->BiosRom[CSM_BIOS_APM_ENTRY] = 0xE7u;
+--- a/AuroraCsmDevices.c
++++ b/AuroraCsmDevices.c
+@@ -3668,4 +3668,5 @@
+ // ---------------------------------------------------------------------------
+
++#include "G9WebIo.h"
+ static CSM_U32
+ CsmIoReadUnlocked (
+@@ -3679,4 +3680,7 @@
+   if (!M) {
+     return 0xFFFFFFFFu;
++  }
++  if(Port>=0x5040 && Port<=0x504c && Size==4 && M->Host.WebSend && M->Host.WebPoll) {
++    return G9wRead(M,Port);
+   }
+
+@@ -3858,4 +3862,7 @@
+   if (!M) {
+     return;
++  }
++  if(Port>=0x5040 && Port<=0x504c && Size==4 && M->Host.WebSend && M->Host.WebPoll) {
++    G9wWrite(M,Port,Val); return;
+   }
+
+--- a/AuroraCsmUefiHost.c
++++ b/AuroraCsmUefiHost.c
+@@ -758,4 +758,5 @@
+   }
+   UINT32 Tag = AsciiStrCmp (FileName, "win95.hdd") == 0 ? 2u : 1u;
++  if (AsciiStrCmp (FileName, "j516wifi.bin") == 0) Tag=4u;
+   MmioWrite32 ((UINTN)(DoorbellBase + AURORA_XFER_REG_TAG), Tag);
+   MmioWrite32 ((UINTN)(DoorbellBase + AURORA_XFER_REG_CMD), AURORA_XFER_CMD_OPEN_BLK);
+@@ -1966,4 +1967,5 @@
+   return MmioRead32 (D+AURORA_XFER_REG_STATUS) == 0;
+ }
++#include "G9Radio.inc"
+ STATIC BOOLEAN TempSave (UEFI_CSM_HOST_CTX *H) {
+   STATIC UINT32 Seq;
+@@ -2120,4 +2122,5 @@
+
+   PollLegacyPower (H, NowNs);
++  G9Service();
+
+   if (H->StartNs == 0ULL) {
+@@ -2142,9 +2145,14 @@
+             H->Mtp.KbReports, TempKeyChanges, H->Mtp.TpReports, TempMoves,
+             M->Ps2.KbdEnabled, M->Ps2.KbdScanning, M->Ps2.MouseEnabled, M->Ps2.MouseReporting, M->Ps2.Config));
++    DEBUG ((DEBUG_ERROR, "[G9QUE] fifo=%u head=%u tail=%u irq=%x M=%x/%x/%x S=%x/%x/%x halted=%u flags=%lx status=%u scan=%u\r\n",
++        M->Ps2.OutCount, M->Ps2.OutHead, M->Ps2.OutTail, (UINT32)M->Pic.LineState,
++        (UINT32)M->Pic.Master.Irr, (UINT32)M->Pic.Master.Isr, (UINT32)M->Pic.Master.Imr,
++        (UINT32)M->Pic.Slave.Irr, (UINT32)M->Pic.Slave.Isr, (UINT32)M->Pic.Slave.Imr,
++        (UINT32)M->Cpu.Halted, (UINT64)M->Cpu.Rflags, G9StatusCount, G9ScanCount));
+     STATIC BOOLEAN AutoStopped;
+     if (ElapS >= 45u && !AutoStopped) { CaptureOff = TRUE; AutoStopped = TRUE; }
+     STATIC UINT32 LastSent;
+     STATIC UINT32 Seq;
+-    if (!CaptureOff && H->LastFrameValid && (LastSent != H->PresentCount || AutoStopped) &&
++    if (!G9Private && !CaptureOff && H->LastFrameValid && (LastSent != H->PresentCount || AutoStopped) &&
+         H->LastPresentW && H->LastPresentH &&
+         (UINT64)H->LastPresentW * H->LastPresentH <= H->LastFramePixels) {
+@@ -2277,5 +2285,5 @@
+         continue;
+       }
+-      if (Key.UnicodeChar == L'`') { TempSave (H); continue; }
++      if (Key.UnicodeChar == L'`') { if(!G9Private)TempSave (H); continue; }
+       if (Key.UnicodeChar == 0x1D) {  // Ctrl-] twice exits CSM back to AuroraBios
+         H->EscChordCount++;
+@@ -3066,5 +3074,5 @@
+     MmioWrite32 ((UINTN)(Disk.XferBase + AURORA_XFER_REG_TAG), 2);
+     MmioWrite32 ((UINTN)(Disk.XferBase + AURORA_XFER_REG_CMD), AURORA_XFER_CMD_CLOSE);
+-    DEBUG ((DEBUG_ERROR, "[TEMP] RAM HDD ready, 504 MiB, no USB HDD, no network\r\n"));
++    DEBUG ((DEBUG_ERROR, "[TEMP] RAM HDD ready, 504 MiB, no USB HDD, onboard radio only\r\n"));
+   }
+   // Pre-allocate AP stacks, RWX JIT caches, trampoline page, and boot blocks on BSP
+@@ -3137,5 +3145,8 @@
+   Ops.WriteDisk       = UefiWriteDisk;
+   Ops.PresentFb       = UefiPresentFb;
++  G9Startup(H);
+   Ops.PollInput       = UefiPollInput;
++  Ops.WebSend=WebSend;
++  Ops.WebPoll=WebPoll;
+   Ops.SerialOut       = UefiSerialOut;
+   Ops.SerialIn        = UefiSerialIn;
+@@ -3164,4 +3175,9 @@
+     Ops.Net.GetTicksNs = UefiGetTicksNs;
+   }
++  if (G9Ready) {
++    Ops.UsePcnet=1; Ops.DisableNic=0; Ops.DisablePxe=1;
++    Ops.Net.Ctx=H; Ops.Net.NetTx=G9Tx; Ops.Net.NetRx=G9Rx;
++    Ops.Net.NetLinkUp=G9Link; Ops.Net.NetGetMac=G9Mac; Ops.Net.GetTicksNs=UefiGetTicksNs;
++  }
+   Ops.HwMmuVecPage    = H->HwMmuVecPage;
+   Ops.HwMmuArenaBytes = H->HwMmuArenaBytes;
+@@ -3175,4 +3191,5 @@
+                        (CSM_U8 *)(UINTN)VramAddr, (CSM_U8 *)(UINTN)ScratchAddr,
+                        ScratchBytes, BootMode, WantTso, FALSE)) {
++    G9Shutdown();
+     DEBUG ((DEBUG_ERROR, "[CSM] ERROR: CsmMachineInit failed for %a\r\n", H->Iso.Label));
+     AuroraMtpHwYieldToConIn (&H->Mtp);
+@@ -3226,4 +3243,5 @@
+             continue;
+           }
++          if (G9Pci && Base < 0x600000000ULL && Base+Len > 0x580000000ULL) continue;
+           // Guard unused high SoC/GPU/PCIe/ECAM MMIO windows (>= 0x4C0000000) and
+           // standalone display/media coprocessor windows in [0x280000000..0x380000000).
+@@ -3284,5 +3302,5 @@
+             }
+           }
+-          if (H->HostSnpReady && GBase < 0x600000000ULL && REnd > 0x580000000ULL) {
++          if ((G9Pci || H->HostSnpReady) && GBase < 0x600000000ULL && REnd > 0x580000000ULL) {
+             continue;
+           }
+@@ -3397,6 +3415,7 @@
+
+     ExitReason = CsmMachineRun (M);
++    if(ExitReason != CSM_EXIT_REBOOT)G9Shutdown();
+     if (ExitReason == CSM_EXIT_REBOOT || ExitReason == CSM_EXIT_SHUTDOWN) {
+-      if (!TempSave (H)) {
++      if (!G9Private && !TempSave (H)) {
+         DEBUG ((DEBUG_ERROR,"[TEMP] Snapshot failure; keeping RAM disk powered\r\n"));
+         for (;;) CpuPause ();
+@@ -3459,4 +3478,5 @@
+     goto RestartGuest;
+   }
++  if(G9Pci)G9Shutdown();
+   if (H->MtpReady) {
+     AuroraMtpHwYieldToConIn (&H->Mtp);

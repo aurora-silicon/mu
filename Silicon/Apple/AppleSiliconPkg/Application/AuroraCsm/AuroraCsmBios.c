@@ -20,6 +20,27 @@
 // ---------------------------------------------------------------------------
 // Internal Real-Mode Stack / Register Helpers
 // ---------------------------------------------------------------------------
+static CSM_U16
+BiosCallerRead16(CSM_MACHINE *M, CSM_U64 Address)
+{
+  CSM_U8 B[2];
+  if (CsmCurCpu(M)->ExcPending || !CsmBiosRead(M, Address, 2u, B)) {
+    return 0u;
+  }
+  return CsmReadLe16(B);
+}
+
+static void
+BiosCallerWrite16(CSM_MACHINE *M, CSM_U64 Address, CSM_U16 Value)
+{
+  CSM_U8 B[2];
+  if (CsmCurCpu(M)->ExcPending) {
+    return;
+  }
+  CsmWriteLe16(B, Value);
+  CsmBiosWrite(M, Address, 2u, B);
+}
+
 static CSM_U64
 BiosStackLinear(CSM_MACHINE *M)
 {
@@ -31,22 +52,27 @@ static CSM_U32
 BiosGetEax(CSM_MACHINE *M)
 {
   CSM_CPU_STATE *Cpu = CsmCurCpu(M);
-  CSM_U16 SavedAx = CsmPhysRead16(M, BiosStackLinear(M));
+  CSM_U16 SavedAx = BiosCallerRead16(M, BiosStackLinear(M));
   return (CSM_U32)((Cpu->Regs[X86_RAX] & 0xFFFF0000ULL) | (CSM_U64)SavedAx);
 }
 
 static CSM_U16
 BiosGetAx(CSM_MACHINE *M)
 {
-  return CsmPhysRead16(M, BiosStackLinear(M));
+  return BiosCallerRead16(M, BiosStackLinear(M));
 }
 
 static void
 BiosSetAx(CSM_MACHINE *M, CSM_U16 Val)
 {
   CSM_CPU_STATE *Cpu = CsmCurCpu(M);
-  CsmPhysWrite16(M, BiosStackLinear(M), Val);
-  Cpu->Regs[X86_RAX] = (Cpu->Regs[X86_RAX] & ~0xFFFFULL) | (CSM_U64)Val;
+  if (Cpu->ExcPending) {
+    return;
+  }
+  BiosCallerWrite16(M, BiosStackLinear(M), Val);
+  if (!Cpu->ExcPending) {
+    Cpu->Regs[X86_RAX] = (Cpu->Regs[X86_RAX] & ~0xFFFFULL) | (CSM_U64)Val;
+  }
 }
 
 static void
@@ -69,21 +95,26 @@ static void
 BiosSetEax(CSM_MACHINE *M, CSM_U32 Val)
 {
   CSM_CPU_STATE *Cpu = CsmCurCpu(M);
-  CsmPhysWrite16(M, BiosStackLinear(M), (CSM_U16)(Val & 0xFFFFu));
-  Cpu->Regs[X86_RAX] = (CSM_U64)Val;
+  if (Cpu->ExcPending) {
+    return;
+  }
+  BiosCallerWrite16(M, BiosStackLinear(M), (CSM_U16)(Val & 0xFFFFu));
+  if (!Cpu->ExcPending) {
+    Cpu->Regs[X86_RAX] = (CSM_U64)Val;
+  }
 }
 
 static void
 BiosSetIretFlag(CSM_MACHINE *M, CSM_U16 Mask, CSM_BOOL Set)
 {
   CSM_U64 FlagsAddr = BiosStackLinear(M) + 6u;
-  CSM_U16 Flags = CsmPhysRead16(M, FlagsAddr);
+  CSM_U16 Flags = BiosCallerRead16(M, FlagsAddr);
   if (Set) {
     Flags |= Mask;
   } else {
     Flags &= (CSM_U16)(~Mask);
   }
-  CsmPhysWrite16(M, FlagsAddr, Flags);
+  BiosCallerWrite16(M, FlagsAddr, Flags);
 }
 
 static CSM_U64
@@ -451,6 +482,8 @@ BiosInitTables(CSM_MACHINE *M)
   for (CSM_U8 v = 0x71u; v <= 0x77u; v++) {
     BiosSetIvt(M, v, 0xF000u, CSM_BIOSROM_IRQ_SLAVE_EOI);
   }
+
+  BiosSetIvt(M, 0x74u, 0xF000u, CSM_BIOSROM_INT74_ENTRY);
 
   // 2. Initialize BDA (0x0400..0x04FF)
   CSM_U8 Zero256[256];
@@ -906,14 +939,14 @@ BiosHandleInt13(CSM_MACHINE *M)
             Ok = CSM_FALSE;
             break;
           }
-          CsmPhysWrite(M, DstPhys + Done, Chunk, Tmp);
+          if (!CsmBiosWrite(M, DstPhys + Done, Chunk, Tmp)) { Ok = CSM_FALSE; break; }
         } else {
           if (DriveId == CSM_DRIVE_CDROM || !M->Host.WriteDisk) {
             BiosSetAh(M, 0x03u);
             BiosSetIretFlag(M, X86_FLAG_CF, CSM_TRUE);
             return;
           }
-          CsmPhysRead(M, DstPhys + Done, Chunk, Tmp);
+          if (!CsmBiosRead(M, DstPhys + Done, Chunk, Tmp)) { Ok = CSM_FALSE; break; }
           if (!M->Host.WriteDisk(M->Host.Ctx, DriveId, BaseOff + ByteOff + Done, Chunk, Tmp)) {
             Ok = CSM_FALSE;
             break;
@@ -1019,7 +1052,7 @@ BiosHandleInt13(CSM_MACHINE *M)
       CSM_U64 DapAddr = BiosRealAddr(M, X86_SEG_DS, Si);
       CSM_U8  Dap[24];
       CsmZeroMem(Dap, sizeof(Dap));
-      CsmPhysRead(M, DapAddr, 16u, Dap);
+      if (!CsmBiosRead(M, DapAddr, 16u, Dap)) return;
 
       CSM_U8  DapSize = Dap[0];
       CSM_U16 Count   = CsmReadLe16(Dap + 2);
@@ -1028,8 +1061,9 @@ BiosHandleInt13(CSM_MACHINE *M)
       CSM_U64 Lba     = CsmReadLe64(Dap + 8);
 
       CSM_U64 DstPhys = (((CSM_U64)BufSeg) << 4) + (CSM_U64)BufOff;
-      if (BufOff == 0xFFFFu && BufSeg == 0xFFFFu && DapSize >= 24u) {
-        CsmPhysRead(M, DapAddr + 16u, 8u, Dap + 16u);
+      CSM_BOOL Flat = (BufOff == 0xFFFFu && BufSeg == 0xFFFFu && DapSize >= 24u);
+      if (Flat) {
+        if (!CsmBiosRead(M, DapAddr + 16u, 8u, Dap + 16u)) return;
         DstPhys = CsmReadLe64(Dap + 16u);
       }
 
@@ -1061,14 +1095,16 @@ BiosHandleInt13(CSM_MACHINE *M)
             Ok = CSM_FALSE;
             break;
           }
-          CsmPhysWrite(M, DstPhys + Done, Chunk, Tmp);
+          if (!(Flat ? CsmPhysWrite(M, DstPhys + Done, Chunk, Tmp) :
+                       CsmBiosWrite(M, DstPhys + Done, Chunk, Tmp))) { Ok = CSM_FALSE; break; }
         } else {
           if (DriveId == CSM_DRIVE_CDROM || !M->Host.WriteDisk) {
             BiosSetAh(M, 0x03u);
             BiosSetIretFlag(M, X86_FLAG_CF, CSM_TRUE);
             return;
           }
-          CsmPhysRead(M, DstPhys + Done, Chunk, Tmp);
+          if (!(Flat ? CsmPhysRead(M, DstPhys + Done, Chunk, Tmp) :
+                       CsmBiosRead(M, DstPhys + Done, Chunk, Tmp))) { Ok = CSM_FALSE; break; }
           if (!M->Host.WriteDisk(M->Host.Ctx, DriveId, ByteOff + Done, Chunk, Tmp)) {
             Ok = CSM_FALSE;
             break;
@@ -1096,7 +1132,7 @@ BiosHandleInt13(CSM_MACHINE *M)
       }
       CSM_U16 Si = (CSM_U16)(Cpu->Regs[X86_RSI] & 0xFFFFu);
       CSM_U64 BufAddr = BiosRealAddr(M, X86_SEG_DS, Si);
-      CSM_U16 CallerSize = CsmPhysRead16(M, BufAddr);
+      CSM_U16 CallerSize = BiosCallerRead16(M, BufAddr);
       if (CallerSize < 26u) {
         BiosSetAh(M, 0x01u);
         BiosSetIretFlag(M, X86_FLAG_CF, CSM_TRUE);
@@ -1120,7 +1156,7 @@ BiosHandleInt13(CSM_MACHINE *M)
         CsmWriteLe32(Out + 26, 0xFFFFFFFFu);
       }
 
-      CsmPhysWrite(M, BufAddr, WriteSize, Out);
+      CsmBiosWrite(M, BufAddr, WriteSize, Out);
       BiosSetAh(M, 0x00u);
       BiosSetIretFlag(M, X86_FLAG_CF, CSM_FALSE);
       return;
@@ -1428,10 +1464,15 @@ BiosHandleInt15(CSM_MACHINE *M)
       case 0x00u:  // APM Installation Check
         BiosSetAx(M, 0x0102u);  // APM 1.2
         Cpu->Regs[X86_RBX] = (Cpu->Regs[X86_RBX] & ~0xFFFFULL) | 0x504Du;  // 'PM'
-        Cpu->Regs[X86_RCX] = (Cpu->Regs[X86_RCX] & ~0xFFFFULL) | 0x0003u;
+        Cpu->Regs[X86_RCX] = (Cpu->Regs[X86_RCX] & ~0xFFFFULL);  // Real-mode interface only
         BiosSetIretFlag(M, X86_FLAG_CF, CSM_FALSE);
         return;
-      case 0x01u: case 0x02u: case 0x03u: case 0x04u: case 0x08u: case 0x0Eu:
+      case 0x02u: case 0x03u:
+        // No 16/32-bit protected-mode entry points or descriptor tables.
+        BiosSetAh(M, Al == 0x02u ? 0x06u : 0x08u);
+        BiosSetIretFlag(M, X86_FLAG_CF, CSM_TRUE);
+        return;
+      case 0x01u: case 0x04u: case 0x08u: case 0x0Eu:
         BiosSetAh(M, 0x00u);
         BiosSetIretFlag(M, X86_FLAG_CF, CSM_FALSE);
         return;
@@ -1529,7 +1570,14 @@ BiosHandleInt15(CSM_MACHINE *M)
           BiosSetAh(M, 0x00u);
           BiosSetIretFlag(M, X86_FLAG_CF, CSM_FALSE);
           return;
-        case 0x02u: case 0x03u: case 0x05u: case 0x06u: case 0x07u:
+        case 0x07u:  // Install/uninstall mouse handler, ES:BX. EBDA fields consumed by INT 74h.
+          CsmPhysWrite16(M, CSM_GPA_EBDA_BASE + 0x22u, (CSM_U16)Cpu->Regs[X86_RBX]);
+          CsmPhysWrite16(M, CSM_GPA_EBDA_BASE + 0x24u, Cpu->Seg[X86_SEG_ES].Selector);
+          CsmPhysWrite8(M, CSM_GPA_EBDA_BASE + 0x26u, 0u);
+          BiosSetAh(M, 0x00u);
+          BiosSetIretFlag(M, X86_FLAG_CF, CSM_FALSE);
+          return;
+        case 0x02u: case 0x03u: case 0x05u: case 0x06u:
           BiosSetAh(M, 0x00u);
           BiosSetIretFlag(M, X86_FLAG_CF, CSM_FALSE);
           return;

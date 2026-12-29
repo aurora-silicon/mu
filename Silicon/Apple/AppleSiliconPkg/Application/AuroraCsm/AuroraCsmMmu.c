@@ -1872,7 +1872,14 @@ static CSM_BOOL CsmComputeLinear(CSM_MACHINE *M, X86_SEG_ID Seg, CSM_U64 Offset,
   }
 
   CSM_U64 Off32 = Offset & 0xFFFFFFFFULL;
-  if (Cpu->ModeFlags & CSM_MODE_PE) {
+  if (Cpu->ModeFlags & CSM_MODE_VM) {
+    // Virtual-8086 segments are readable and writable, including CS.
+    // Enforce the 64 KiB limit here. Linear accesses still check paging.
+    if (Off32 > 0xFFFFULL || Size > 0x10000ULL - Off32) {
+      CsmRaiseException(M, FaultVec, CSM_TRUE, 0);
+      return CSM_FALSE;
+    }
+  } else if (Cpu->ModeFlags & CSM_MODE_PE) {
     if (!CsmSegCheckLimit(&Cpu->Seg[Seg], Off32, Size, IsWrite, IsExec)) {
       CsmRaiseException(M, FaultVec, CSM_TRUE, 0);
       return CSM_FALSE;
@@ -1881,6 +1888,22 @@ static CSM_BOOL CsmComputeLinear(CSM_MACHINE *M, X86_SEG_ID Seg, CSM_U64 Offset,
 
   *LinearOut = (Cpu->Seg[Seg].Base + Off32) & 0xFFFFFFFFULL;
   return CSM_TRUE;
+}
+
+// A BIOS interrupt in virtual-8086 mode observes the caller's page tables.
+// Do not treat V86 linear buffers as physical RAM or expose supervisor pages.
+CSM_BOOL CsmBiosRead(CSM_MACHINE *M, CSM_U64 Address, CSM_U32 Size, void *Out) {
+  if (CsmCurCpu(M)->ModeFlags & CSM_MODE_VM) {
+    return CsmLinearRead(M, Address, Size, CSM_TRUE, CSM_FALSE, Out);
+  }
+  return CsmPhysRead(M, Address, Size, Out);
+}
+
+CSM_BOOL CsmBiosWrite(CSM_MACHINE *M, CSM_U64 Address, CSM_U32 Size, const void *In) {
+  if (CsmCurCpu(M)->ModeFlags & CSM_MODE_VM) {
+    return CsmLinearWrite(M, Address, Size, CSM_TRUE, In);
+  }
+  return CsmPhysWrite(M, Address, Size, In);
 }
 
 CSM_BOOL CsmMemRead(CSM_MACHINE *M, X86_SEG_ID Seg, CSM_U64 Offset, CSM_U32 Size, void *Out) {

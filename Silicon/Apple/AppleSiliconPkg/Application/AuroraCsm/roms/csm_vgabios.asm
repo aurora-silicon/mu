@@ -270,6 +270,7 @@ vga_sync_hw_cursor:
 ; INT 10h Main Dispatcher
 ; ---------------------------------------------------------------------------
 int10_entry:
+    cld
     sti
     push ds
     push es
@@ -427,6 +428,59 @@ set_vga_mode_internal:
 
 .mode_12:
     ; 640x480x16 planar graphics
+    mov dx, 0x03C4
+    mov ax, 0x0604
+    out dx, ax
+    mov dx, 0x03CE
+    mov ax, 0x0002
+    out dx, ax
+    mov ax, 0x0004
+    out dx, ax
+    mov ax, 0x0F07
+    out dx, ax
+    mov dx, 0x03D4
+    mov ax, 0x000C
+    out dx, ax
+    mov ax, 0x000D
+    out dx, ax
+    mov ax, 0x2813
+    out dx, ax
+    mov dx, 0x03DA
+    in al, dx
+    mov dx, 0x03C0
+    xor cx, cx
+.reset_attribute:
+    mov al, cl
+    out dx, al
+    cmp al, 6
+    jne .not_brown
+    mov al, 0x14
+    jmp .put_attr
+.not_brown:
+    cmp al, 8
+    jb .put_attr
+    or al, 0x30
+.put_attr:
+    out dx, al
+    inc cx
+    cmp cl, 16
+    jne .reset_attribute
+    mov al, 0x10
+    out dx, al
+    mov al, 1
+    out dx, al
+    mov al, 0x12
+    out dx, al
+    mov al, 0x0F
+    out dx, al
+    mov al, 0x14
+    out dx, al
+    xor al, al
+    out dx, al
+    mov al, 0x20
+    out dx, al
+    mov dx, 0x03DA
+    in al, dx
     mov word [BDA_COLS], 80
     mov word [BDA_PAGE_SIZE], 0x9600
     mov byte [BDA_ROWS_MINUS1], 29
@@ -447,7 +501,19 @@ set_vga_mode_internal:
     out dx, ax
     mov ax, 0xFF08                      ; Bit Mask = 0xFF
     out dx, ax
-    call vga_load_default_palette
+    ; EGA color-select codes use the full 64-entry VGA DAC.
+    push si
+    mov dx, 0x03C8
+    xor al, al
+    out dx, al
+    inc dx
+    mov si, ega_dac_64
+    mov cx, 192
+.load_ega_dac:
+    cs lodsb
+    out dx, al
+    loop .load_ega_dac
+    pop si
     test bl, 0x80
     jnz .mode_sync_cursor
     mov ax, 0xA000
@@ -1835,6 +1901,72 @@ align 16
 rom_font_stub:
     times 256 db 0x00
 
+ega_dac_64:
+    db 0, 0, 0
+    db 0, 0, 42
+    db 0, 42, 0
+    db 0, 42, 42
+    db 42, 0, 0
+    db 42, 0, 42
+    db 42, 42, 0
+    db 42, 42, 42
+    db 0, 0, 21
+    db 0, 0, 63
+    db 0, 42, 21
+    db 0, 42, 63
+    db 42, 0, 21
+    db 42, 0, 63
+    db 42, 42, 21
+    db 42, 42, 63
+    db 0, 21, 0
+    db 0, 21, 42
+    db 0, 63, 0
+    db 0, 63, 42
+    db 42, 21, 0
+    db 42, 21, 42
+    db 42, 63, 0
+    db 42, 63, 42
+    db 0, 21, 21
+    db 0, 21, 63
+    db 0, 63, 21
+    db 0, 63, 63
+    db 42, 21, 21
+    db 42, 21, 63
+    db 42, 63, 21
+    db 42, 63, 63
+    db 21, 0, 0
+    db 21, 0, 42
+    db 21, 42, 0
+    db 21, 42, 42
+    db 63, 0, 0
+    db 63, 0, 42
+    db 63, 42, 0
+    db 63, 42, 42
+    db 21, 0, 21
+    db 21, 0, 63
+    db 21, 42, 21
+    db 21, 42, 63
+    db 63, 0, 21
+    db 63, 0, 63
+    db 63, 42, 21
+    db 63, 42, 63
+    db 21, 21, 0
+    db 21, 21, 42
+    db 21, 63, 0
+    db 21, 63, 42
+    db 63, 21, 0
+    db 63, 21, 42
+    db 63, 63, 0
+    db 63, 63, 42
+    db 21, 21, 21
+    db 21, 21, 63
+    db 21, 63, 21
+    db 21, 63, 63
+    db 63, 21, 21
+    db 63, 21, 63
+    db 63, 63, 21
+    db 63, 63, 63
+
 ; Pad to 8191 bytes; final byte (offset 8191) is ROM checksum filled by generator
     times (8191 - ($ - $$)) db 0x00
-    db 0xCA
+    db 0x6A
