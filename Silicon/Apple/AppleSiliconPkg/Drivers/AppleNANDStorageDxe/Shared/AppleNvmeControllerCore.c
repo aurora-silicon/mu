@@ -248,11 +248,12 @@ int ntasi_ans_controller_start_variant(
             value = read32(controller, lsq_off);
             write32(controller, lsq_off, value | NTASI_ANS_LINEAR_SQ_EN);
         }
-        if (hw->prp_null_check_ctrl_present) {
-            value = read32(controller, NTASI_ANS_REG_UNKNOWN_CTRL);
-            write32(controller, NTASI_ANS_REG_UNKNOWN_CTRL,
-                    value & ~NTASI_ANS_UNKCTRL_PRP_NULL_CHECK);
-        }
+        /*
+         * Do not touch +0x24008 (PRP null check control). ANS firmware from
+         * macOS 15 on no longer exposes it on any SoC and an access raises an
+         * SError. ntasi_ans_tcb_fill() sets the DMA direction so the check
+         * passes without it (Linux 8ce883fd068b).
+         */
         if (hw->max_pend_cmds_ctrl_present) {
             write32(controller, NTASI_ANS_REG_MAX_PEND_CMDS,
                     ntasi_ans_max_pend_cmds(slots));

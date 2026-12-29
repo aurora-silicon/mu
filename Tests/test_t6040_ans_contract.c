@@ -26,7 +26,6 @@ int main(void)
     check(ntasi_ans_hw_t604x.secure_io_queue_registers,
           "T6040/T6041 selects the secure queue-admission window");
     check(!ntasi_ans_hw_t604x.linear_sq_ctrl_present &&
-              !ntasi_ans_hw_t604x.prp_null_check_ctrl_present &&
               !ntasi_ans_hw_t604x.max_pend_cmds_ctrl_present,
           "T6040/T6041 never accesses deleted legacy ANS controls");
 

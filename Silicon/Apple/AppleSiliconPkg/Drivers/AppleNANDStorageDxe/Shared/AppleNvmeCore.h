@@ -92,9 +92,6 @@
 #define NTASI_ANS_REG_SECURE_IOCQ_ADDR 0x1208u
 #define NTASI_ANS_REG_SECURE_IOQA      0x1210u
 
-#define NTASI_ANS_REG_UNKNOWN_CTRL       0x24008u /* nvme.c:45, cleared nvme.c:352 */
-#define NTASI_ANS_UNKCTRL_PRP_NULL_CHECK (1u << 11) /* nvme.c:46 */
-
 #define NTASI_ANS_REG_LINEAR_SQ_CTRL       0x24908u /* nvme.c:42, set nvme.c:351 */
 #define NTASI_ANS_REG_LINEAR_SQ_CTRL_T8152 0x2813cu /* T8152 nvme-secure-reg-layout */
 #define NTASI_ANS_LINEAR_SQ_EN             (1u << 0) /* nvme.c:43 */
@@ -160,8 +157,6 @@ struct ntasi_ans_hw {
      * split-BAR generations raise an asynchronous fabric error at that offset.
      */
     bool linear_sq_ctrl_present;
-    /* Secure split-BAR generations omit the legacy PRP-null-check control. */
-    bool prp_null_check_ctrl_present;
     /* Older ANS generations use +0x1210 as MAX_PEND_CMDS. */
     bool max_pend_cmds_ctrl_present;
     /* Newer ANS uses the standard BAR's +0x1200..+0x1210 queue window. */
