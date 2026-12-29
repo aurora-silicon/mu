@@ -249,6 +249,18 @@ typedef struct {
   VOID                              *IoTcbs;
   VOID                              *Bounce;
   UINTN                             BounceSize;
+  VOID                              *PrpList;
+  UINT64                            ReadCacheLba;
+  UINT64                            ReadCacheBlocks;
+  UINT64                            LastReadEndLba;
+  BOOLEAN                           ReadCacheValid;
+  BOOLEAN                           LastReadValid;
+  UINT64                            StatReadCalls;
+  UINT64                            StatReadBlocks;
+  UINT64                            StatReadCacheHits;
+  UINT64                            StatReadAheadFills;
+  UINT64                            StatReadMaxCallBlocks;
+  UINT64                            StatNvmeIoCmds;
   APPLE_ANS_PAGE_ALLOCATION         Allocations[APPLE_ANS_MAX_ALLOCATIONS];
   UINTN                             AllocationCount;
   EFI_BLOCK_IO_MEDIA                Media;
@@ -1406,6 +1418,10 @@ BlockExecute (
     return NTASI_ANS_CONTROLLER_ERR_NOT_STARTED;
   }
 
+  if (!Admin) {
+    Device->StatNvmeIoCmds++;
+  }
+
   return ntasi_ans_controller_execute (
            &Device->Controller,
            Admin ? &Device->Controller.admin : &Device->Controller.io,
@@ -1446,6 +1462,10 @@ AnsReset (
   if ((mAns == NULL) || mAns->Fatal || mAns->HandedOff) {
     return EFI_DEVICE_ERROR;
   }
+
+  mAns->ReadCacheValid  = FALSE;
+  mAns->ReadCacheBlocks = 0;
+  mAns->LastReadValid   = FALSE;
 
   return EFI_SUCCESS;
 }
@@ -1497,18 +1517,96 @@ AnsReadBlocks (
   )
 {
   EFI_STATUS  Status;
+  UINT32      BlockSize;
   UINTN       Blocks;
   UINTN       PartitionIndex;
+  UINT8       *OutPtr;
+  UINT64      CurLba;
+  UINTN       Rem;
 
   Status = ValidateBlockRequest (This, MediaId, Lba, BufferSize, Buffer);
   if (EFI_ERROR (Status) || (BufferSize == 0)) {
     return Status;
   }
 
-  Blocks = BufferSize / This->Media->BlockSize;
-  Status = MapBlockStatus (
-             ntasi_ans_block_read (&mAns->BlockDevice, Lba, Blocks, Buffer, BufferSize)
-             );
+  BlockSize = This->Media->BlockSize;
+  Blocks    = BufferSize / BlockSize;
+  mAns->StatReadCalls++;
+  mAns->StatReadBlocks += Blocks;
+  if (Blocks > mAns->StatReadMaxCallBlocks) {
+    mAns->StatReadMaxCallBlocks = Blocks;
+  }
+
+  OutPtr = (UINT8 *)Buffer;
+  CurLba = Lba;
+  Rem    = Blocks;
+  Status = EFI_SUCCESS;
+
+  // Serve full or prefix hit from the bounce-buffer read-ahead window.
+  if (mAns->ReadCacheValid &&
+      (CurLba >= mAns->ReadCacheLba) &&
+      (CurLba < mAns->ReadCacheLba + mAns->ReadCacheBlocks))
+  {
+    UINT64  CacheOffset = CurLba - mAns->ReadCacheLba;
+    UINT64  Avail       = mAns->ReadCacheBlocks - CacheOffset;
+    UINTN   Take        = (Rem < Avail) ? Rem : (UINTN)Avail;
+
+    CopyMem (
+      OutPtr,
+      (UINT8 *)mAns->Bounce + (UINTN)CacheOffset * BlockSize,
+      Take * BlockSize
+      );
+    OutPtr += Take * BlockSize;
+    CurLba += Take;
+    Rem    -= Take;
+    if (Rem == 0) {
+      mAns->StatReadCacheHits++;
+      mAns->LastReadEndLba = Lba + Blocks;
+      mAns->LastReadValid  = TRUE;
+    }
+  }
+
+  if (Rem > 0) {
+    UINTN    MaxBatchBlocks = (mAns->BlockDevice.read_batch_bytes >= BlockSize) ?
+                                (mAns->BlockDevice.read_batch_bytes / BlockSize) : 1u;
+    UINT64   MediaBlocks    = mAns->BlockDevice.media.block_count;
+    BOOLEAN  IsSequential   = (mAns->LastReadValid && (CurLba == mAns->LastReadEndLba)) ||
+                              (mAns->ReadCacheValid &&
+                               (CurLba == mAns->ReadCacheLba + mAns->ReadCacheBlocks));
+
+    mAns->ReadCacheValid  = FALSE;
+    mAns->ReadCacheBlocks = 0;
+
+    if (IsSequential && (MaxBatchBlocks > 1u) && (Rem < MaxBatchBlocks)) {
+      UINT64  FetchBlocks = MaxBatchBlocks;
+      if (FetchBlocks > MediaBlocks - CurLba) {
+        FetchBlocks = MediaBlocks - CurLba;
+      }
+
+      Status = MapBlockStatus (
+                 ntasi_ans_block_read_to_bounce (&mAns->BlockDevice, CurLba, FetchBlocks)
+                 );
+      if (!EFI_ERROR (Status)) {
+        CopyMem (OutPtr, mAns->Bounce, Rem * BlockSize);
+        mAns->ReadCacheLba    = CurLba;
+        mAns->ReadCacheBlocks = FetchBlocks;
+        mAns->ReadCacheValid  = TRUE;
+        mAns->StatReadAheadFills++;
+      }
+    } else {
+      Status = MapBlockStatus (
+                 ntasi_ans_block_read (&mAns->BlockDevice, CurLba, Rem, OutPtr, Rem * BlockSize)
+                 );
+    }
+
+    if (!EFI_ERROR (Status)) {
+      mAns->LastReadEndLba = Lba + Blocks;
+      mAns->LastReadValid  = TRUE;
+    } else {
+      mAns->LastReadValid = FALSE;
+    }
+  }
+
   if (!mAns->ReadAttributionArmed) {
     return Status;
   }
@@ -2054,6 +2152,10 @@ AnsWriteBlocks (
     return EFI_WRITE_PROTECTED;
   }
 
+  mAns->ReadCacheValid  = FALSE;
+  mAns->ReadCacheBlocks = 0;
+  mAns->LastReadValid   = FALSE;
+
   Status = MapBlockStatus (
              ntasi_ans_block_write (&mAns->BlockDevice, Lba, Blocks, Buffer, BufferSize)
              );
@@ -2224,10 +2326,28 @@ AllocateControllerMemory (
                          );
   }
 
-  Device->BounceSize = AnsSupportsReadBatching (Device->NvmeHw)
-                           ? NTASI_ANS_READ_BATCH_MAX_BYTES
-                           : NTASI_ANS_DATA_ALIGN;
-  Device->Bounce = AllocateQueueMemory (Device, "bounce", Device->BounceSize);
+  Device->BounceSize = NTASI_ANS_DATA_ALIGN;
+  Device->PrpList    = NULL;
+#if defined (SILICON_PLATFORM) && \
+    ((SILICON_PLATFORM == 8142) || (SILICON_PLATFORM == 6030) || \
+     (SILICON_PLATFORM == 6031) || (SILICON_PLATFORM == 6032) || \
+     (SILICON_PLATFORM == 6034) || (SILICON_PLATFORM == 8122))
+  if ((Device->NvmeHw == &ntasi_ans_hw_t8142) ||
+      (Device->NvmeHw == &ntasi_ans_hw_t603x)) {
+    Device->PrpList = AllocateQueueMemory (Device, "prp-list", NTASI_ANS_DATA_ALIGN);
+    if (Device->PrpList != NULL) {
+      Device->BounceSize = NTASI_ANS_PRP_LIST_BATCH_MAX_BYTES;
+      Device->Bounce     = AllocateQueueMemory (Device, "bounce", Device->BounceSize);
+    }
+    if (Device->Bounce == NULL) {
+      Device->PrpList    = NULL;
+      Device->BounceSize = NTASI_ANS_READ_BATCH_MAX_BYTES;
+    }
+  }
+#endif
+  if (Device->Bounce == NULL) {
+    Device->Bounce = AllocateQueueMemory (Device, "bounce", Device->BounceSize);
+  }
   if ((Device->AdminCommands == NULL) ||
       (Device->AdminCompletions == NULL) ||
       (Device->IoCommands == NULL) ||
@@ -2279,6 +2399,7 @@ FreeControllerMemory (
   Device->IoCompletions    = NULL;
   Device->IoTcbs           = NULL;
   Device->Bounce           = NULL;
+  Device->PrpList          = NULL;
 }
 
 STATIC BOOLEAN
@@ -2922,6 +3043,20 @@ AnsExitBootServices (
  #endif
 
   (VOID)Event;
+  Device->ReadCacheValid  = FALSE;
+  Device->ReadCacheBlocks = 0;
+  ANS_DEBUG ((
+    DEBUG_INFO,
+    "AppleANS: ExitBootServices read stats: calls=%Lu blocks=%Lu (%Lu MiB) nvme_io_cmds=%Lu max_call_blocks=%Lu cache_hits=%Lu readahead_fills=%Lu\n",
+    Device->StatReadCalls,
+    Device->StatReadBlocks,
+    (Device->BlockDevice.media.block_size != 0) ?
+      ((Device->StatReadBlocks * Device->BlockDevice.media.block_size) / (1024u * 1024u)) : 0u,
+    Device->StatNvmeIoCmds,
+    Device->StatReadMaxCallBlocks,
+    Device->StatReadCacheHits,
+    Device->StatReadAheadFills
+    ));
   if (Device->WriteOccurred && !Device->Fatal && Device->Controller.enabled) {
     (VOID)ntasi_ans_block_flush (&Device->BlockDevice);
   }
@@ -4207,9 +4342,36 @@ AppleNANDStorageDxeInitialize (
                APPLE_ANS_NAMESPACE_ID
                );
   }
-  if ((Result == 0) && AnsSupportsReadBatching (Device->NvmeHw)) {
-    Result = ntasi_ans_block_set_read_batch (&Device->BlockDevice, Device->BounceSize);
+#if defined (SILICON_PLATFORM) && \
+    ((SILICON_PLATFORM == 8142) || (SILICON_PLATFORM == 6030) || \
+     (SILICON_PLATFORM == 6031) || (SILICON_PLATFORM == 6032) || \
+     (SILICON_PLATFORM == 6034) || (SILICON_PLATFORM == 8122))
+  if ((Result == 0) &&
+      ((Device->NvmeHw == &ntasi_ans_hw_t8142) ||
+       (Device->NvmeHw == &ntasi_ans_hw_t603x))) {
+    if ((Device->PrpList != NULL) &&
+        (Device->BounceSize > NTASI_ANS_READ_BATCH_MAX_BYTES))
+    {
+      Result = ntasi_ans_block_set_prp_read_batch (
+                 &Device->BlockDevice,
+                 (uint64_t *)Device->PrpList,
+                 (UINT64)(UINTN)Device->PrpList,
+                 NTASI_ANS_DATA_ALIGN,
+                 Device->BounceSize
+                 );
+    } else {
+      Result = ntasi_ans_block_set_read_batch (&Device->BlockDevice, Device->BounceSize);
+    }
+    if (Result == 0) {
+      ANS_DEBUG ((
+        DEBUG_INFO,
+        "AppleANS: read batching active: %Lu KiB (%a)\n",
+        (UINT64)(Device->BlockDevice.read_batch_bytes / 1024u),
+        (Device->BlockDevice.prp_list != NULL) ? "PRP list" : "direct PRP"
+        ));
+    }
   }
+#endif
   if (Result != 0) {
     ANS_DEBUG ((DEBUG_ERROR, "AppleANS: stage \"%a\" failed: %d\n", Stage, Result));
     Status = EFI_DEVICE_ERROR;
@@ -4236,7 +4398,9 @@ AppleNANDStorageDxeInitialize (
     .LastBlock        = Device->BlockDevice.media.block_count - 1,
     .LowestAlignedLba = 0,
     .LogicalBlocksPerPhysicalBlock = 1,
-    .OptimalTransferLengthGranularity = 1,
+    .OptimalTransferLengthGranularity =
+      (Device->BlockDevice.read_batch_bytes >= Device->BlockDevice.media.block_size) ?
+        (UINT32)(Device->BlockDevice.read_batch_bytes / Device->BlockDevice.media.block_size) : 1u,
   };
   Device->BlockIo = (EFI_BLOCK_IO_PROTOCOL) {
     .Revision    = EFI_BLOCK_IO_PROTOCOL_REVISION3,
@@ -4516,6 +4680,7 @@ Fail:
       Device->IoCompletions   = NULL;
       Device->IoTcbs          = NULL;
       Device->Bounce          = NULL;
+      Device->PrpList         = NULL;
     }
 
 #if !defined (APPLE_ANS_QEMU_TEST)
