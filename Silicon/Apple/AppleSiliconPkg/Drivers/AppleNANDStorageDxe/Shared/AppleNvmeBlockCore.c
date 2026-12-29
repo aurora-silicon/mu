@@ -111,6 +111,9 @@ int ntasi_ans_block_identify(struct ntasi_ans_block_device *device,
 
     device->identified = false;
     device->read_batch_bytes = 0;
+    device->prp_list = NULL;
+    device->prp_list_dma = 0;
+    device->prp_list_size = 0;
     memset(device->dma_buffer, 0, NTASI_ANS_IDENTIFY_DATA_SIZE);
     ntasi_ans_cmd_identify_namespace(&command, nsid, device->dma_address);
     status = device->execute(device->opaque, true, &command,
@@ -131,7 +134,7 @@ int ntasi_ans_block_identify(struct ntasi_ans_block_device *device,
 }
 
 int ntasi_ans_block_set_read_batch(struct ntasi_ans_block_device *device,
-                                  size_t batch_bytes)
+                                   size_t batch_bytes)
 {
     uint32_t block_size;
 
@@ -149,8 +152,104 @@ int ntasi_ans_block_set_read_batch(struct ntasi_ans_block_device *device,
     if ((device->dma_address & (NTASI_ANS_DATA_ALIGN - 1u)) != 0 ||
         device->dma_address > UINT64_MAX - (batch_bytes - 1u))
         return NTASI_ANS_BLOCK_ERR_ALIGNMENT;
+    device->prp_list = NULL;
+    device->prp_list_dma = 0;
+    device->prp_list_size = 0;
     device->read_batch_bytes = batch_bytes;
     return NTASI_ANS_BLOCK_OK;
+}
+
+int ntasi_ans_block_set_prp_read_batch(struct ntasi_ans_block_device *device,
+                                       uint64_t *prp_list,
+                                       uint64_t prp_list_dma,
+                                       size_t prp_list_size,
+                                       size_t batch_bytes)
+{
+    uint32_t block_size;
+    size_t pages;
+    size_t page_index;
+
+    if (device == NULL || !device->identified || device->execute == NULL ||
+        device->dma_buffer == NULL || prp_list == NULL)
+        return NTASI_ANS_BLOCK_ERR_ARGUMENT;
+    block_size = device->media.block_size;
+    if (block_size < 512u || block_size > NTASI_ANS_DATA_ALIGN ||
+        (block_size & (block_size - 1u)) != 0 ||
+        batch_bytes == 0 || batch_bytes > NTASI_ANS_PRP_LIST_BATCH_MAX_BYTES ||
+        device->dma_size < batch_bytes ||
+        batch_bytes % NTASI_ANS_DATA_ALIGN != 0 ||
+        batch_bytes % block_size != 0 ||
+        (batch_bytes / block_size) > 65536u)
+        return NTASI_ANS_BLOCK_ERR_BUFFER;
+    if (prp_list_size < NTASI_ANS_DATA_ALIGN || prp_list_dma == 0 ||
+        (prp_list_dma & (NTASI_ANS_DATA_ALIGN - 1u)) != 0 ||
+        (device->dma_address & (NTASI_ANS_DATA_ALIGN - 1u)) != 0 ||
+        UINT64_MAX - device->dma_address < batch_bytes - 1u)
+        return NTASI_ANS_BLOCK_ERR_ALIGNMENT;
+
+    pages = batch_bytes / NTASI_ANS_DATA_ALIGN;
+    if (pages > NTASI_ANS_PRP_ENTRIES_PER_PAGE + 1u ||
+        (pages > 1u && (pages - 1u) > prp_list_size / sizeof(uint64_t)))
+        return NTASI_ANS_BLOCK_ERR_BUFFER;
+
+    memset(prp_list, 0, NTASI_ANS_DATA_ALIGN);
+    for (page_index = 1u; page_index < pages; ++page_index) {
+        prp_list[page_index - 1u] =
+            device->dma_address + (uint64_t)page_index * NTASI_ANS_DATA_ALIGN;
+    }
+
+    device->prp_list = prp_list;
+    device->prp_list_dma = prp_list_dma;
+    device->prp_list_size = prp_list_size;
+    device->read_batch_bytes = batch_bytes;
+    return NTASI_ANS_BLOCK_OK;
+}
+
+static int submit_bounce_read(struct ntasi_ans_block_device *device,
+                              uint64_t lba,
+                              uint64_t blocks)
+{
+    struct ntasi_ans_sqe command;
+    size_t bytes = (size_t)blocks * device->media.block_size;
+    uint64_t prp2;
+
+    if (bytes > 2u * NTASI_ANS_DATA_ALIGN) {
+        if (device->prp_list == NULL || device->prp_list_dma == 0)
+            return NTASI_ANS_BLOCK_ERR_BUFFER;
+        prp2 = device->prp_list_dma;
+    } else {
+        prp2 = bytes > NTASI_ANS_DATA_ALIGN ?
+            device->dma_address + NTASI_ANS_DATA_ALIGN : 0;
+    }
+    /* NVMe NLB is zero-based; PRP2 is direct for 2 pages or a PRP list for >2 pages. */
+    ntasi_ans_cmd_rw(&command, NTASI_ANS_CMD_READ, device->media.nsid,
+                     lba, (uint32_t)(blocks - 1u),
+                     device->dma_address, prp2);
+    return device->execute(device->opaque, false, &command,
+                           NTASI_ANS_DMA_FROM_DEVICE, NULL);
+}
+
+int ntasi_ans_block_read_to_bounce(struct ntasi_ans_block_device *device,
+                                   uint64_t lba,
+                                   uint64_t block_count)
+{
+    uint64_t max_blocks;
+
+    if (device == NULL || device->execute == NULL)
+        return NTASI_ANS_BLOCK_ERR_ARGUMENT;
+    if (!device->identified)
+        return NTASI_ANS_BLOCK_ERR_NOT_IDENTIFIED;
+    if (block_count == 0)
+        return NTASI_ANS_BLOCK_OK;
+    if (lba >= device->media.block_count ||
+        block_count > device->media.block_count - lba)
+        return NTASI_ANS_BLOCK_ERR_RANGE;
+    max_blocks = device->read_batch_bytes == 0 ? 1u :
+        device->read_batch_bytes / device->media.block_size;
+    if (block_count > max_blocks)
+        return NTASI_ANS_BLOCK_ERR_BUFFER;
+
+    return submit_bounce_read(device, lba, block_count);
 }
 
 int ntasi_ans_block_read(struct ntasi_ans_block_device *device,
@@ -179,25 +278,15 @@ int ntasi_ans_block_read(struct ntasi_ans_block_device *device,
         return NTASI_ANS_BLOCK_ERR_RANGE;
 
     for (index = 0; index < block_count;) {
-        struct ntasi_ans_sqe command;
         uint64_t blocks = device->read_batch_bytes == 0 ? 1u :
             device->read_batch_bytes / device->media.block_size;
         size_t bytes;
-        uint64_t prp2;
         int status;
 
         if (blocks > block_count - index)
             blocks = block_count - index;
         bytes = (size_t)blocks * device->media.block_size;
-        prp2 = bytes > NTASI_ANS_DATA_ALIGN ?
-            device->dma_address + NTASI_ANS_DATA_ALIGN : 0;
-        memset(device->dma_buffer, 0, bytes);
-        /* NVMe NLB is zero-based; at most two direct pages, never a PRP list. */
-        ntasi_ans_cmd_rw(&command, NTASI_ANS_CMD_READ, device->media.nsid,
-                         lba + index, (uint32_t)(blocks - 1u),
-                         device->dma_address, prp2);
-        status = device->execute(device->opaque, false, &command,
-                                 NTASI_ANS_DMA_FROM_DEVICE, NULL);
+        status = submit_bounce_read(device, lba + index, blocks);
         if (status != 0)
             return status;
         memcpy(output + (size_t)index * device->media.block_size,
