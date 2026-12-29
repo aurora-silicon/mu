@@ -37,6 +37,10 @@ def prepare(pin, target, guest):
     patch = HERE / "volatile.patch"
     subprocess.run(["git", "apply", "--whitespace=error", patch], cwd=ROOT, check=True)
     if EDITIONS[guest]:
+        # The Win9x display driver uses the virtual VGA registers from
+        # 16-bit protected mode. Preserve the normal I/O bitmap on NT.
+        subprocess.run(["git", "apply", "--whitespace=error", HERE / "win9x/vga.patch"],
+                       cwd=ROOT, check=True)
         from win9x.disk import apply
         apply(ROOT / CSM, EDITIONS[guest])
     verify_rom("Bios", "csm_bios.asm")

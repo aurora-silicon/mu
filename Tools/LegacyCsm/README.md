@@ -12,7 +12,7 @@ of either client works without a checkout of the other.
 | Step | Owner and contract |
 | --- | --- |
 | Base | The client archives this directory, AuroraCsm, AuroraMtpInput.c and DeviceBootManagerLib.c from the same commit. Run the archived `export.py REVISION j516c GUEST` only in that fresh partial export. |
-| Disk | Select `win95` for 504 MiB, `win98` or `winme` for 1008 MiB, or `nt5` for the NT client. The 9x IDE interrupt handler and Me EBDA are installed before building the radio, display or CPU layers. Both ROMs must reassemble exactly. |
+| Disk | Select `win95` for 504 MiB, `win98` or `winme` for 1008 MiB, or `nt5` for the NT client. The 9x IDE interrupt handler and Me EBDA are installed before building the radio, display or CPU layers. Only the Win9x exports allow 16-bit ring-3 access to emulated VGA ports 0x3B0–0x3DF. Stock firmware and NT retain their I/O permission checks. Both ROMs must reassemble exactly. |
 | Desktop | Stage only the copied files. The radio adapter calls `services.radio` for PCnet and restart hooks. Link graphics with `graphics/overlay.py`, add the board adapter, then apply the thermal guard and `services.configure`. The board gate calls `graphics/panel.py` with its validated inputs. |
 | CPU | Use JIT only on single-processor offline boots. The optional NT clock compensates for missed PIT ticks on the Standard PC HAL. The separate NT SMP interpreter profile owns virtual processors and physical worker placement. |
 | Release | Confirm guest exit, parked workers, SMC acknowledgement, verified fan release when acquired, GPU shutdown and return to the proxy. Retain filtered counters and hashes outside the checkout. |
