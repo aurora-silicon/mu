@@ -328,7 +328,7 @@ def _apply_smp_devices(text: str, apic_inc: str, port_inc: str) -> str:
         "  CSM_BOOL         LapicSwEn;\n"
         "  CSM_BOOL         ExtIntAllowed;\n"
         "\n"
-        "  if (!M || VcpuId >= M->NumVcpus) {\n"
+        "  if (!M) {\n"
         "    return -1;\n"
         "  }\n"
         "\n"
@@ -361,7 +361,7 @@ def _apply_smp_devices(text: str, apic_inc: str, port_inc: str) -> str:
         "  CSM_BOOL         LapicSwEn;\n"
         "  CSM_BOOL         ExtIntAllowed;\n"
         "\n"
-        "  if (!M || VcpuId >= M->NumVcpus) {\n"
+        "  if (!M) {\n"
         "    return -1;\n"
         "  }\n"
         "\n"
@@ -464,7 +464,7 @@ def _apply_smp_devices(text: str, apic_inc: str, port_inc: str) -> str:
         "}\n"
         "\n"
         "// ---------------------------------------------------------------------------\n"
-        "// 16550A UART",
+        "// 16550A COM1 UART",
         "    default:\n"
         "      return;\n"
         "  }\n"
@@ -485,7 +485,7 @@ def _apply_smp_devices(text: str, apic_inc: str, port_inc: str) -> str:
         "}\n"
         "\n"
         "// ---------------------------------------------------------------------------\n"
-        "// 16550A UART",
+        "// 16550A COM1 UART",
         "AuroraCsmDevices.c CsmDevicesProcessInput lock wrapper",
     )
 
@@ -496,15 +496,10 @@ def _apply_smp_devices(text: str, apic_inc: str, port_inc: str) -> str:
         "      CSM_U32  Pal16[16];\n"
         "      CSM_BOOL DacSet = CSM_FALSE;\n"
         "      for (CSM_U32 c = 0; c < 16u; c++) {\n"
-        "        CSM_U32  DacIdx = (CSM_U32)(M->Vga.Attr[c] & 0x3Fu);\n"
-        "        if (M->Vga.Attr[0x10] & 0x80u) {\n"
-        "          DacIdx = (DacIdx & 0x0Fu) | ((CSM_U32)(M->Vga.Attr[0x14] & 0x0Fu) << 4);\n"
-        "        } else {\n"
-        "          DacIdx = (DacIdx & 0x3Fu) | ((CSM_U32)(M->Vga.Attr[0x14] & 0x0Cu) << 4);\n"
-        "        }\n"
-        "        CSM_U32  R = M->Vga.Dac[DacIdx * 3u + 0u] & 0x3Fu;\n"
-        "        CSM_U32  G = M->Vga.Dac[DacIdx * 3u + 1u] & 0x3Fu;\n"
-        "        CSM_U32  B = M->Vga.Dac[DacIdx * 3u + 2u] & 0x3Fu;\n"
+        "        CSM_U8   AIdx = M->Vga.Attr[c] & 0x3Fu;\n"
+        "        CSM_U32  R    = (CSM_U32)(M->Vga.Palette[(CSM_U32)AIdx * 3u + 0u] & 0x3Fu);\n"
+        "        CSM_U32  G    = (CSM_U32)(M->Vga.Palette[(CSM_U32)AIdx * 3u + 1u] & 0x3Fu);\n"
+        "        CSM_U32  B    = (CSM_U32)(M->Vga.Palette[(CSM_U32)AIdx * 3u + 2u] & 0x3Fu);\n"
         "        if (R != 0 || G != 0 || B != 0) DacSet = CSM_TRUE;\n"
         "        Pal16[c] = ((R << 2) << 16) | ((G << 2) << 8) | (B << 2);\n"
         "      }\n"
@@ -544,15 +539,10 @@ def _apply_smp_devices(text: str, apic_inc: str, port_inc: str) -> str:
         "      CSM_U32  Pal16[16];\n"
         "      CSM_BOOL DacSet = CSM_FALSE;\n"
         "      for (CSM_U32 c = 0; c < 16u; c++) {\n"
-        "        CSM_U32  DacIdx = (CSM_U32)(M->Vga.Attr[c] & 0x3Fu);\n"
-        "        if (M->Vga.Attr[0x10] & 0x80u) {\n"
-        "          DacIdx = (DacIdx & 0x0Fu) | ((CSM_U32)(M->Vga.Attr[0x14] & 0x0Fu) << 4);\n"
-        "        } else {\n"
-        "          DacIdx = (DacIdx & 0x3Fu) | ((CSM_U32)(M->Vga.Attr[0x14] & 0x0Cu) << 4);\n"
-        "        }\n"
-        "        CSM_U32  R = M->Vga.Dac[DacIdx * 3u + 0u] & 0x3Fu;\n"
-        "        CSM_U32  G = M->Vga.Dac[DacIdx * 3u + 1u] & 0x3Fu;\n"
-        "        CSM_U32  B = M->Vga.Dac[DacIdx * 3u + 2u] & 0x3Fu;\n"
+        "        CSM_U8   AIdx = M->Vga.Attr[c] & 0x3Fu;\n"
+        "        CSM_U32  R    = (CSM_U32)(M->Vga.Palette[(CSM_U32)AIdx * 3u + 0u] & 0x3Fu);\n"
+        "        CSM_U32  G    = (CSM_U32)(M->Vga.Palette[(CSM_U32)AIdx * 3u + 1u] & 0x3Fu);\n"
+        "        CSM_U32  B    = (CSM_U32)(M->Vga.Palette[(CSM_U32)AIdx * 3u + 2u] & 0x3Fu);\n"
         "        if (R != 0 || G != 0 || B != 0) DacSet = CSM_TRUE;\n"
         "        Pal16[c] = ((R << 2) << 16) | ((G << 2) << 8) | (B << 2);\n"
         "      }\n"
@@ -844,26 +834,26 @@ def _apply_smp_host(text: str) -> str:
 
     text = rep(
         text,
-        "      UINT64 StartNs = UefiNowNs (H);\n"
-        "      while (GetInterruptState () &&\n"
-        "             (UefiNowNs (H) - StartNs < H->PowerDelay * 100ULL) &&\n"
-        "             EFI_ERROR (gBS->CheckEvent (H->PowerTimer))) {\n"
+        "      // Recheck after unrelated IRQs and renew the guest input slice.\n"
+        "      UINT64 StartNs = UefiNowNs (H);",
+        "      // Recheck after unrelated IRQs and renew the guest input slice.\n"
+        "      __atomic_store_n (&H->Machine->GxpCooling, 1u, __ATOMIC_RELEASE);\n"
+        "      UINT64 StartNs = UefiNowNs (H);",
+        "AuroraCsmUefiHost.c GxpCooling enter",
+    )
+    text = rep(
+        text,
         "        CpuSleep ();\n"
         "      }\n"
         "      NowNs = UefiNowNs (H);\n"
         "      H->Machine->LastPollNs = NowNs;",
-        "      __atomic_store_n (&H->Machine->GxpCooling, 1u, __ATOMIC_RELEASE);\n"
-        "      UINT64 StartNs = UefiNowNs (H);\n"
-        "      while (GetInterruptState () &&\n"
-        "             (UefiNowNs (H) - StartNs < H->PowerDelay * 100ULL) &&\n"
-        "             EFI_ERROR (gBS->CheckEvent (H->PowerTimer))) {\n"
         "        CpuSleep ();\n"
         "      }\n"
         "      NowNs = UefiNowNs (H);\n"
         "      __atomic_store_n (&H->Machine->GxpCooling, 0u, __ATOMIC_RELEASE);\n"
         "      CsmWakeEvent ();\n"
         "      H->Machine->LastPollNs = NowNs;",
-        "AuroraCsmUefiHost.c GxpCooling sleep gate",
+        "AuroraCsmUefiHost.c GxpCooling exit",
     )
 
     text = rep(
