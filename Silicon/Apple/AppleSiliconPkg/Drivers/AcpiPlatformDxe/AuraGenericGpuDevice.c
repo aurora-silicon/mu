@@ -202,6 +202,16 @@ SelectGenericGpuSocInfo (
       *OasBitsOut = 42U;
       return TRUE;
     case 0x6050U:
+      // T6050 SGX exposes one perf-state table per cluster (Aura kboot_gpu.c).
+      // Some live trees omit gpu-num-clusters. Keep explicit topology first.
+      if (GpuClusters == 0U) {
+        UINT32  Tables;
+
+        if (AuraDtReadU32 ("/arm-io/sgx", "perf-state-table-count", &Tables) &&
+            ((Tables == 2U) || (Tables == 4U) || (Tables == 8U))) {
+          GpuClusters = Tables;
+        }
+      }
       if ((DieCount >= 2U) || (GpuClusters >= 8U)) {
         *CidOut = "AURA6052";
       } else if (GpuClusters >= 4U) {
