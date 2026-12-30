@@ -8,18 +8,75 @@
 #ifndef AURORA_BIOS_CONFIG_READ_H_
 #define AURORA_BIOS_CONFIG_READ_H_
 
+#ifndef AURORA_BIOS_HOST_TEST
 #include <Uefi.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
+#else
+#ifndef EFI_VARIABLE_NON_VOLATILE
+#define EFI_VARIABLE_NON_VOLATILE        0x00000001u
+#define EFI_VARIABLE_BOOTSERVICE_ACCESS  0x00000002u
+#define EFI_VARIABLE_RUNTIME_ACCESS      0x00000004u
+#endif
+#endif
 #include "../Application/AuroraBios/AuroraBiosConfig.h"
 
-STATIC
-UINT32
-AuroraBiosConfigReadCrc32 (
-  IN CONST VOID  *Data,
-  IN UINTN       Length
+#define AURORA_BIOS_CONFIG_NV_ATTRIBUTES \
+  (EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS)
+
+typedef enum {
+  AURORA_BIOS_NVRAM_SYNC_INVALID = 0,
+  AURORA_BIOS_NVRAM_SYNC_UNCHANGED,
+  AURORA_BIOS_NVRAM_SYNC_UPDATED,
+  AURORA_BIOS_NVRAM_SYNC_ERROR
+} AURORA_BIOS_NVRAM_SYNC_RESULT;
+
+typedef struct {
+  BOOLEAN  (*GetVar)(
+    VOID    *Ctx,
+    UINT32  *Attributes,
+    UINTN   *DataSize,
+    VOID    *Data,
+    BOOLEAN *BufferTooSmall
+    );
+  BOOLEAN  (*DeleteVar)(
+    VOID    *Ctx
+    );
+  BOOLEAN  (*SetVar)(
+    VOID        *Ctx,
+    UINT32      Attributes,
+    UINTN       DataSize,
+    const VOID  *Data
+    );
+  VOID     *Ctx;
+} AURORA_BIOS_NVRAM_SYNC_OPS;
+
+static inline BOOLEAN
+AuroraBiosConfigBytesEqual (
+  const VOID  *Left,
+  const VOID  *Right,
+  UINTN       Length
   )
 {
-  CONST UINT8  *Bytes = (CONST UINT8 *)Data;
+  const UINT8  *A = (const UINT8 *)Left;
+  const UINT8  *B = (const UINT8 *)Right;
+  UINTN        I;
+
+  for (I = 0; I < Length; I++) {
+    if (A[I] != B[I]) {
+      return FALSE;
+    }
+  }
+
+  return TRUE;
+}
+
+static inline UINT32
+AuroraBiosConfigReadCrc32 (
+  const VOID  *Data,
+  UINTN       Length
+  )
+{
+  const UINT8  *Bytes = (const UINT8 *)Data;
   UINT32       Crc    = 0xFFFFFFFFu;
   UINTN        I;
   UINTN        Bit;
@@ -38,10 +95,9 @@ AuroraBiosConfigReadCrc32 (
   return ~Crc;
 }
 
-STATIC
-BOOLEAN
+static inline BOOLEAN
 AuroraBiosConfigValidateStruct (
-  IN CONST AURORA_BIOS_CONFIG  *Cfg
+  const AURORA_BIOS_CONFIG  *Cfg
   )
 {
   UINT32  Expected;
@@ -56,7 +112,7 @@ AuroraBiosConfigValidateStruct (
     return FALSE;
   }
 
-  Expected = AuroraBiosConfigReadCrc32 (Cfg, OFFSET_OF (AURORA_BIOS_CONFIG, Crc32));
+  Expected = AuroraBiosConfigReadCrc32 (Cfg, AURORA_OFFSET_OF (AURORA_BIOS_CONFIG, Crc32));
   if (Expected != Cfg->Crc32) {
     return FALSE;
   }
@@ -99,8 +155,50 @@ AuroraBiosConfigValidateStruct (
   return TRUE;
 }
 
-STATIC
-BOOLEAN
+static inline AURORA_BIOS_NVRAM_SYNC_RESULT
+AuroraSyncEspBiosConfigToNvramWithOps (
+  const AURORA_BIOS_CONFIG          *EspCfg,
+  const AURORA_BIOS_NVRAM_SYNC_OPS  *Ops
+  )
+{
+  AURORA_BIOS_CONFIG  NvramCfg;
+  UINT32              NvramAttrs = 0u;
+  UINTN               NvramSize  = sizeof (NvramCfg);
+  BOOLEAN             TooSmall   = FALSE;
+  BOOLEAN             HaveNvram;
+
+  if ((EspCfg == NULL) || !AuroraBiosConfigValidateStruct (EspCfg)) {
+    return AURORA_BIOS_NVRAM_SYNC_INVALID;
+  }
+
+  if ((Ops == NULL) || (Ops->GetVar == NULL) || (Ops->SetVar == NULL)) {
+    return AURORA_BIOS_NVRAM_SYNC_ERROR;
+  }
+
+  HaveNvram = Ops->GetVar (Ops->Ctx, &NvramAttrs, &NvramSize, &NvramCfg, &TooSmall);
+  if (HaveNvram &&
+      (NvramAttrs == AURORA_BIOS_CONFIG_NV_ATTRIBUTES) &&
+      (NvramSize == sizeof (AURORA_BIOS_CONFIG)) &&
+      AuroraBiosConfigBytesEqual (&NvramCfg, EspCfg, sizeof (AURORA_BIOS_CONFIG)))
+  {
+    return AURORA_BIOS_NVRAM_SYNC_UNCHANGED;
+  }
+
+  if (TooSmall || (HaveNvram && (NvramAttrs != AURORA_BIOS_CONFIG_NV_ATTRIBUTES))) {
+    if ((Ops->DeleteVar == NULL) || !Ops->DeleteVar (Ops->Ctx)) {
+      return AURORA_BIOS_NVRAM_SYNC_ERROR;
+    }
+  }
+
+  if (!Ops->SetVar (Ops->Ctx, AURORA_BIOS_CONFIG_NV_ATTRIBUTES, sizeof (AURORA_BIOS_CONFIG), EspCfg)) {
+    return AURORA_BIOS_NVRAM_SYNC_ERROR;
+  }
+
+  return AURORA_BIOS_NVRAM_SYNC_UPDATED;
+}
+
+#ifndef AURORA_BIOS_HOST_TEST
+static inline BOOLEAN
 AuroraReadBiosConfigFromNvram (
   OUT AURORA_BIOS_CONFIG  *OutCfg
   )
@@ -131,5 +229,6 @@ AuroraReadBiosConfigFromNvram (
   *OutCfg = Tmp;
   return TRUE;
 }
+#endif  // !AURORA_BIOS_HOST_TEST
 
 #endif  // AURORA_BIOS_CONFIG_READ_H_
