@@ -161,6 +161,52 @@ typedef struct {
   BOOLEAN  Cacheable;
 } AURA_GEN_WINDOW;
 
+// Match the T6050 SGX compatible list in Glass (AppleAdtGpuIdentityCallback).
+// Bound each token by the property length, including a final unterminated token.
+STATIC
+CHAR8
+T6050GpuVariant (
+  VOID
+  )
+{
+  CONST CHAR8  *List;
+  UINTN        Size;
+  UINTN        Start;
+  UINTN        End;
+  UINTN        Length;
+  CHAR8        Variant;
+
+  Size    = 0U;
+  List    = dt_get_prop ("/arm-io/sgx", "compatible", &Size);
+  Variant = 0;
+  for (Start = 0; (List != NULL) && (Start < Size); Start = End + 1U) {
+    for (End = Start; (End < Size) && (List[End] != 0); ++End) {
+    }
+
+    Length = End - Start;
+    if (((Length == sizeof ("gpu,t6050c") - 1U) &&
+         (CompareMem (List + Start, "gpu,t6050", Length - 1U) == 0)) ||
+        ((Length == sizeof ("gpu,g17c") - 1U) &&
+         (CompareMem (List + Start, "gpu,g17", Length - 1U) == 0))) {
+      switch (List[End - 1U]) {
+        case 'd':
+          return 'd';
+        case 'c':
+          Variant = 'c';
+          break;
+        case 's':
+          if (Variant == 0) {
+            Variant = 's';
+          }
+
+          break;
+      }
+    }
+  }
+
+  return Variant;
+}
+
 STATIC
 BOOLEAN
 SelectGenericGpuSocInfo (
@@ -173,6 +219,7 @@ SelectGenericGpuSocInfo (
 {
   UINT32  DieCount    = 1U;
   UINT32  GpuClusters = 0U;
+  CHAR8   Variant;
 
   (VOID)AuraDtReadU32 ("/arm-io", "die-count", &DieCount);
   (VOID)AuraDtReadU32 ("/arm-io/sgx", "gpu-num-clusters", &GpuClusters);
@@ -202,9 +249,20 @@ SelectGenericGpuSocInfo (
       *OasBitsOut = 42U;
       return TRUE;
     case 0x6050U:
-      if ((DieCount >= 2U) || (GpuClusters >= 8U)) {
+      // T6050 SGX exposes one perf-state table per cluster (Aura kboot_gpu.c).
+      // Some live trees omit gpu-num-clusters. Keep explicit topology first.
+      Variant = T6050GpuVariant ();
+      if ((GpuClusters == 0U) && (Variant == 0)) {
+        UINT32  Tables;
+
+        if (AuraDtReadU32 ("/arm-io/sgx", "perf-state-table-count", &Tables) &&
+            ((Tables == 2U) || (Tables == 4U) || (Tables == 8U))) {
+          GpuClusters = Tables;
+        }
+      }
+      if ((Variant == 'd') || (DieCount >= 2U) || (GpuClusters >= 8U)) {
         *CidOut = "AURA6052";
-      } else if (GpuClusters >= 4U) {
+      } else if ((Variant == 'c') || (GpuClusters >= 4U)) {
         *CidOut = "AURA6051";
       } else {
         *CidOut = "AURA6050";

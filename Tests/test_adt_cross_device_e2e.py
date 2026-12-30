@@ -658,6 +658,9 @@ static struct HOST_DT_NODE n_chosen = {"/chosen"}, n_armio = {"/arm-io"}, n_sgx 
 
 typedef struct {
     UINT32 chip_id;
+    UINT32 dies, clusters, tables;
+    const char *sgx_compat;
+    UINTN sgx_compat_len;
     bool   has_chip;
     UINT32 unified_val;
     size_t unified_len;
@@ -731,7 +734,12 @@ void *dt_prop (dt_node_t *Node, const char *Key, UINTN *Len) {
         if (!strcmp (Key, "aura,windows-unified-display-v1") && ST.has_unified) {
             *Len = ST.unified_len; return &ST.unified_val;
         }
+    } else if (Node == &n_armio && !strcmp (Key, "die-count") && ST.dies) {
+        *Len = sizeof (ST.dies); return &ST.dies;
     } else if (Node == &n_sgx) {
+        if (!strcmp (Key, "gpu-num-clusters") && ST.clusters) { *Len = sizeof (ST.clusters); return &ST.clusters; }
+        if (!strcmp (Key, "perf-state-table-count") && ST.tables) { *Len = sizeof (ST.tables); return &ST.tables; }
+        if (!strcmp (Key, "compatible") && ST.sgx_compat) { *Len = ST.sgx_compat_len; return (void *)ST.sgx_compat; }
         for (int i = 0; i < 6; i++) {
             char b[48], s[48];
             snprintf (b, sizeof (b), "%s-base", kSgxNames[i]);
@@ -878,10 +886,43 @@ int main (void) {
     assert (g_installed == 1 && strcmp (g_last_hid, "AURAAGX0") == 0 && strcmp (g_last_cid, "AURA6020") == 0);
     assert (g_mem_cnt == 16 && g_irq_cnt == 2 && g_irqs[0] == 902 && g_irqs[1] == 935);
 
+    /* Keep the unified resource fixture and vary only the T6050 identity.
+     * Check the published compatible ID, including missing and conflicting hints. */
+    static const struct {
+        UINT32 dies, clusters, tables;
+        const char *compat;
+        UINTN len;
+        const char *cid;
+    } topology[] = {
+        { 1, 0, 2, NULL, 0, "AURA6050" },
+        { 1, 0, 4, NULL, 0, "AURA6051" },
+        { 1, 0, 8, NULL, 0, "AURA6052" },
+        { 1, 0, 5, NULL, 0, "AURA6050" },
+        { 1, 2, 8, NULL, 0, "AURA6050" },
+        { 2, 0, 4, NULL, 0, "AURA6052" },
+        { 1, 0, 0, "sgx\0gpu,t6050c", sizeof ("sgx\0gpu,t6050c"), "AURA6051" },
+        { 1, 0, 4, "gpu,t6050s", sizeof ("gpu,t6050s"), "AURA6050" },
+        { 1, 0, 0, "gpu,g17d", sizeof ("gpu,g17d") - 1, "AURA6052" },
+        { 1, 0, 0, "gpu,g17cx", sizeof ("gpu,g17cx"), "AURA6050" },
+    };
+    for (size_t i = 0; i < sizeof (topology) / sizeof (*topology); ++i) {
+        setup_t6020 (true);
+        ST.chip_id = 0x6050U;
+        ST.dies = topology[i].dies;
+        ST.clusters = topology[i].clusters;
+        ST.tables = topology[i].tables;
+        ST.sgx_compat = topology[i].compat;
+        ST.sgx_compat_len = topology[i].len;
+        assert (AuraInstallGenericGpuTable (&Acpi) == EFI_SUCCESS);
+        assert (g_installed == 1 && strcmp (g_last_hid, "AURAAGX0") == 0);
+        assert (strcmp (g_last_cid, topology[i].cid) == 0);
+    }
+
     /* 2. P1-F2: Legacy T6020 (marker absent, 0, malformed) -> NTAS0024 published, AURAAGX0 withheld */
     setup_t6020 (false);
     assert (NtasiPublishGpuIfEnabled (&Acpi) == EFI_SUCCESS);
     assert (g_installed == 1 && strcmp (g_last_hid, "NTAS0024") == 0 && g_mem_cnt == 16 && g_irq_cnt == 6);
+    assert (strcmp (g_last_cid, "NTAS6020") == 0);
     assert (AuraInstallGenericGpuTable (&Acpi) == EFI_NOT_FOUND);
 
     setup_t6020 (false); ST.has_unified = true; ST.unified_val = 0; ST.unified_len = 4;
@@ -899,6 +940,7 @@ int main (void) {
     ST.dcp_irqs[0] = 842; ST.dcp_irqs[1] = 843; ST.dcp_irqs[2] = 845; ST.dcp_irqs[3] = 844; ST.dcp_irq_bytes = 16;
     assert (NtasiPublishGpuIfEnabled (&Acpi) == EFI_SUCCESS);
     assert (g_installed == 1 && strcmp (g_last_hid, "NTAS0024") == 0 && g_mem_cnt == 16 && g_irq_cnt == 2);
+    assert (strcmp (g_last_cid, "NTAS6000") == 0);
     assert (g_mem_bases[8] == 0x38A000000ULL && g_irqs[0] == 46 && g_irqs[1] == 845);
 
     /* J475d and J180d use the combined WDDM node. A matching live

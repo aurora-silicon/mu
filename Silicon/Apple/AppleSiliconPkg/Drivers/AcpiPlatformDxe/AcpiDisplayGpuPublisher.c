@@ -1847,6 +1847,21 @@ NtasiInstallGpuTable (
     goto Exit;
   }
 
+#if NTASI_GPU_ACPI_HID == 24
+  // Preserve the NTAS0024 instance and legacy resource contract. The AURA
+  // IDs select a different install section, so give legacy WDDM its own
+  // compatible ID derived from the chip in the validated handoff.
+  if (AuraGpuIsLegacyDisplayChip (Handoff->ChipId, TRUE)) {
+    CHAR8  CompatibleId[9];
+
+    AsciiSPrint (CompatibleId, sizeof (CompatibleId), "NTAS%04x", Handoff->ChipId);
+    Status = AmlCodeGenNameString ("_CID", CompatibleId, DeviceNode, NULL);
+    if (EFI_ERROR (Status)) {
+      goto Exit;
+    }
+  }
+#endif
+
   Status = AmlCodeGenNameInteger ("_UID", 0, DeviceNode, NULL);
   if (EFI_ERROR (Status)) {
     goto Exit;
