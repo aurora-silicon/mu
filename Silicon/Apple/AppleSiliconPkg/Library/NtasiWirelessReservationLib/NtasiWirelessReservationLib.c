@@ -67,8 +67,19 @@ NtasiDeriveWirelessReservation (
     return FALSE;
   }
 
-  CandidateBase = (PhysTop - NTASI_WIRELESS_HANDOFF_V2_RESERVATION_SIZE) &
-                  ~(NTASI_WIRELESS_HANDOFF_V2_PAGE_SIZE - 1);
+  if (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x8132) {
+    //
+    // On T8132 (M4), [mem_top, PhysTop) is packed with iBoot carveouts through
+    // region-id-81 at PhysTop - 256 KiB. Aura trims guest_top by 128 KiB and
+    // places the 64-KiB NWH2 v2 window at GuestMemoryTop + 64 KiB in uncarved
+    // DRAM.
+    //
+    CandidateBase = (SystemMemoryTop + NTASI_WIRELESS_HANDOFF_V2_RESERVATION_SIZE) &
+                    ~(NTASI_WIRELESS_HANDOFF_V2_PAGE_SIZE - 1);
+  } else {
+    CandidateBase = (PhysTop - NTASI_WIRELESS_HANDOFF_V2_RESERVATION_SIZE) &
+                    ~(NTASI_WIRELESS_HANDOFF_V2_PAGE_SIZE - 1);
+  }
   GuestTopWithMargin = SystemMemoryTop + SIZE_16KB;
 
   if (CandidateBase < GuestTopWithMargin) {

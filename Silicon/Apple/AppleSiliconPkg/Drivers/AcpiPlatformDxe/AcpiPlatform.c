@@ -1360,6 +1360,7 @@ AcpiPlatformEntryPoint (
   BOOLEAN                        StaticGpuTableSeen;
   BOOLEAN                        StaticGpuTableInstalled;
   BOOLEAN                        Nv2Armed;
+  BOOLEAN                        UseMadtGicV2m;
 
   Instance                 = 0;
   CurrentTable             = NULL;
@@ -1368,6 +1369,7 @@ AcpiPlatformEntryPoint (
   StaticGpuTableSeen       = FALSE;
   StaticGpuTableInstalled  = FALSE;
   Nv2Armed                 = FALSE;
+  UseMadtGicV2m            = FALSE;
 
   DEBUG((DEBUG_ERROR, "%a: AcpiPlatform driver started\n", __FUNCTION__));
 
@@ -1396,7 +1398,8 @@ AcpiPlatformEntryPoint (
   //
   // Read tables from the storage file.
   //
-  Nv2Armed = AuroraNv2IsArmed ();
+  Nv2Armed      = AuroraNv2IsArmed ();
+  UseMadtGicV2m = Nv2Armed || (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x8132);
   UINT64   LiveCpuUidMask = 0ULL;
   BOOLEAN  HasLiveCpuMask = FALSE;
   {
@@ -1424,11 +1427,11 @@ AcpiPlatformEntryPoint (
       // (e.g. J514sBoardPkg/AcpiTables/CSRT.aslc) just like SoC-FV CSRT so
       // Windows does not bind HalExtAppleInterruptController against AIC3.
       //
-      if (Nv2Armed &&
+      if (UseMadtGicV2m &&
           (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
            SIGNATURE_32 ('C', 'S', 'R', 'T')))
       {
-        DEBUG ((DEBUG_ERROR, "%a: FEAT_NV2 armed -> skipping device CSRT (Hyper-V uses MADT GICv3)\n", __FUNCTION__));
+        DEBUG ((DEBUG_ERROR, "%a: MADT GICv3+GICv2m active -> skipping device CSRT\n", __FUNCTION__));
         gBS->FreePool (CurrentTable);
         Instance++;
         CurrentTable = NULL;
@@ -1577,11 +1580,11 @@ AcpiPlatformEntryPoint (
       // does not bind HalExtAppleInterruptController (AicHal) against AIC3.
       // Bare-metal EL1 boots (Nv2Armed == FALSE) keep CSRT unchanged.
       //
-      if (Nv2Armed &&
+      if (UseMadtGicV2m &&
           (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
            SIGNATURE_32 ('C', 'S', 'R', 'T')))
       {
-        DEBUG ((DEBUG_ERROR, "%a: FEAT_NV2 armed -> skipping CSRT (Hyper-V uses MADT GICv3)\n", __FUNCTION__));
+        DEBUG ((DEBUG_ERROR, "%a: MADT GICv3+GICv2m active -> skipping CSRT\n", __FUNCTION__));
         gBS->FreePool (CurrentTable);
         Instance++;
         CurrentTable = NULL;
@@ -1606,7 +1609,7 @@ AcpiPlatformEntryPoint (
           EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_SIGNATURE)
       {
         AppleAcpiTrimMadtToAdt ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, &TableSize);
-        if (!Nv2Armed) {
+        if (!UseMadtGicV2m) {
           AppleAcpiStripMadtGicMsiFrames ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, &TableSize);
         }
       } else if (HasLiveCpuMask &&

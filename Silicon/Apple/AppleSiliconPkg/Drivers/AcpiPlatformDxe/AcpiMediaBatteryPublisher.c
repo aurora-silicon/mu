@@ -264,10 +264,13 @@ NtasiInstallWirelessDartTable (
         AdtBase = 0;
         AdtSize = 0;
         if ((dt_node_reg (DartNode, 0, &AdtBase, &AdtSize) == 0) &&
-            (AdtBase != 0) && (AdtSize != 0))
+            (AdtBase != 0) && (AdtSize >= NTASI_WIRELESS_DART_APERTURE_SIZE))
         {
           DartApertureBase = AdtBase;
-          DartApertureSize = AdtSize;
+          // T8132 /arm-io/dart-apcie0 advertises reg[0] size 0x20000, while
+          // AppleDart.sys validates DRTL strictly against the 16-KiB T8110
+          // register granule (0x4000).
+          DartApertureSize = NTASI_WIRELESS_DART_APERTURE_SIZE;
         }
       }
     }
