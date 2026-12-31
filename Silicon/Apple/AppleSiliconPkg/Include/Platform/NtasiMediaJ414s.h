@@ -38,20 +38,26 @@
 //
 STATIC CONST NTASI_MEDIA_WINDOW  mNtasiMcaWindows[] = {
   //
-  // _CRS order. The seven NTASI_J414S_W_* entries are generated from Asahi's
-  // device tree by Tools/dtwindows.py -- they were hand-transcribed before, and
-  // all seven reproduce byte for byte. The two literals are sub-page slices
+  // _CRS order. The ten NTASI_J414S_W_* entries are generated from Asahi's
+  // device tree by Tools/dtwindows.py. The two literals are sub-page slices
   // that no device-tree node describes, so they stay authored here.
+  //
+  // pmgr_east is sliced to [0x290280208, 0x2902803AB], ps_i2c1 (+0x208) through
+  // ps_mca2 (+0x3A8). That leaves ps_sio (+0x1C0) and ps_fpwm0 (+0x1E8) to KBL0
+  // (KBL.asl); ps_sio is already on, held by KBL0 and the UART.
   //
   NTASI_J414S_W_MCA_CLUSTER,        // 0
   NTASI_J414S_W_MCA_SWITCH,         // 1
   NTASI_J414S_W_ADMAC,              // 2
   NTASI_J414S_W_NCO,                // 3
-  { 0x290280000ULL, 0x1000ULL },    // 4: pmgr_east PS page (overlaps KBL0)
+  { 0x290280208ULL, 0x1A4ULL },     // 4: pmgr_east PS slice (disjoint from KBL0)
   NTASI_J414S_W_I2C1,               // 5
   NTASI_J414S_W_I2C3,               // 6
   NTASI_J414S_W_PINCTRL_AP,         // 7
   { 0x28E03807CULL, 0x18ULL },      // 8: mca-switch clock mux, sub-page by design
+  NTASI_J414S_W_I2C2,               // 9
+  NTASI_J414S_W_PINCTRL_NUB,        // 10
+  NTASI_J414S_W_SIO_DART,           // 11
 };
 
 
@@ -100,7 +106,8 @@ STATIC CONST NTASI_MEDIA_PROPERTY  mNtasiMcaProperties[] = {
   // topology -- the one path on this machine that can physically destroy
   // hardware.  It gets fixed as part of the render work, where it can be
   // tested against a running I/V sense capture, not as a drive-by edit to a
-  // constant nobody consumes.  Until then MCA publication stays off.
+  // constant nobody consumes.  Publishing MCA0 does not wait for that: without
+  // ntasp,mca-allow-render the driver exposes no speaker endpoint.
   //
   { "ntasp,mca-speaker-cluster-left",       0          },
   { "ntasp,mca-speaker-cluster-right",      1          },
@@ -122,7 +129,8 @@ STATIC CONST NTASI_MEDIA_PROPERTY  mNtasiMcaProperties[] = {
   { "ntasp,clk-mux-register-count",         6          },
   { "ntasp,mca-interrupts-published",       5          },
   { "ntasp,mca-csrt-ali2-required",         1          },
-  { "ntasp,mca-capture-windows-published",  0          },
+  { "ntasp,mca-capture-windows-published",  1          },
+  { "ntasp,pmgr-window-offset",             0x208      },
   { "ntasp,mca-clusters-instantiated",      3          },
   { "ntasp,adt-speaker-cluster",            0          },
   { "ntasp,adt-loopback-cluster",           1          },

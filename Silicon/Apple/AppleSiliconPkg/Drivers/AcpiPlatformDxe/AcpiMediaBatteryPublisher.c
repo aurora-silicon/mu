@@ -537,7 +537,9 @@ Exit:
 // MUST carry the "m2-pro-media" CSRT (8 aliases, 296 bytes,
 // sha256 a082eb6c95a12a29...) instead of the ordinary "m2-pro" (3 aliases, 256
 // bytes, sha256 cdee0da81d9c54c1...).  CSRT.aslc selects it on that same
-// NTASI_ENABLE_MCA_PUBLICATION flag, so the two cannot get out of step.
+// NTASI_ENABLE_MCA_PUBLICATION flag, but .aslc files are compiled with
+// ASLCC_FLAGS and never see CC_FLAGS, so a T602x .dsc that turns the flag on
+// has to pass it in ASLCC_FLAGS too.
 //
 // AOP AND ISP TOUCH NO CSRT BYTE, which is the whole reason the three flags are
 // worth separating rather than the split being cosmetic: 631 and 569 are below
@@ -567,13 +569,12 @@ Exit:
 // into a coprocessor control register.  The window tables below are therefore
 // the whole specification; nothing may be inserted, removed or reordered
 // without changing the matching NTASI_*_RES_* indices in the drivers.
-//   MCA0: 9 windows.  AppleMcaMapResources() accepts exactly 8, 9 or 12 and
+//   MCA0: 12 windows.  AppleMcaMapResources() accepts exactly 8, 9 or 12 and
 //         refuses anything between, because a partial capture set would
-//         silently shift every later index.  Nine is the "no capture
-//         resources" shape; the three capture windows (i2c2, pinctrl_nub,
-//         sio_dart) are added all-three-or-none, and are withheld for first
-//         light because they arm code that mutates hardware -- a CS42L84 GPIO
-//         reset and a sio_dart stream programming.
+//         silently shift every later index.  The last three (i2c2,
+//         pinctrl_nub, sio_dart) are all-three-or-none and are what the
+//         headphone jack needs: its CS42L84 codec, the codec's reset pin, and
+//         the DART its playback and microphone DMA go through.
 //   ISP0: 8 windows.  Window 4's length is 0x4034 EXACTLY, not page-rounded:
 //         that is what isp0's own `reg` index 1 publishes in the live ADT and
 //         it is one byte past ps_isp_clr at offset 0x4030.
@@ -585,20 +586,18 @@ Exit:
 // opt-in AND a compile-time authorisation constant that is 0; all three stay
 // closed, and adding that property here would open the first of them.
 //
-// KNOWN RESOURCE OVERLAP, STATED RATHER THAN HIDDEN.  MCA0 window 4 is
-// [0x290280000, 0x290280FFF] and ISP0 window 4 is [0x290280000, 0x290284033].
-// KBL0 (NTAS0051) already claims that page exclusively (KBL.asl).  This is the
-// same defect class as the NTAS2003-vs-KBL0 pmgr_east collision fixed on
-// 2026-07-30 -- see "THE FOUR PMGR WORDS ARE NO LONGER _CRS RESOURCES" below
-// -- and the same fix applies: publish the base as _DSD data, not as a
-// resource claim.  It is NOT applied here because it is not firmware's to
-// make: both drivers index _CRS positionally, so removing window 4 shifts
-// every later window and breaks the contract above.  Expect
-// CM_PROB_NORMAL_CONFLICT (Code 12) on one of KBL0 / MCA0 / ISP0 whenever
-// NTASI_ENABLE_MCA_PUBLICATION or NTASI_ENABLE_ISP_PUBLICATION is on -- both
-// devices claim that page, and KBL0 claims it in every build.  AOPA does not:
-// none of its four windows touches pmgr_east, so an AOP-only build has no
-// overlap at all.  With a flag off its device does not exist.
+// KNOWN RESOURCE OVERLAP, STATED RATHER THAN HIDDEN.  KBL0 (NTAS0051) claims
+// [0x290280000, 0x2902801EB] of pmgr_east (KBL.asl) and MCA0 window 4 claims
+// [0x290280208, 0x2902803AB], so those two start side by side.  ISP0 window 4
+// is [0x290280000, 0x290284033] and overlaps both.  This is the same defect
+// class as the NTAS2003-vs-KBL0 pmgr_east collision fixed on 2026-07-30 -- see
+// "THE FOUR PMGR WORDS ARE NO LONGER _CRS RESOURCES" below.  Removing ISP0's
+// window is not firmware's to do: AppleIsp indexes _CRS positionally, so it
+// would shift every later window and break the contract above.  Expect
+// CM_PROB_NORMAL_CONFLICT (Code 12) on ISP0 or on what it overlaps whenever
+// NTASI_ENABLE_ISP_PUBLICATION is on.  AOPA does not: none of its four windows
+// touches pmgr_east, so an AOP-only build has no overlap at all.  With a flag
+// off its device does not exist.
 //
 // The specification these tables implement is
 // Platform/MacBookProEarly2023Pkg/AcpiTables/Media/{MCA,AOPA,ISP}.asl, which
