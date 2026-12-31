@@ -26,6 +26,7 @@
 #include <Library/ArmHvcLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/AppleDTLib.h>
+#include <AuraT8132Pcie.h>
 #include <Library/AmlLib/AmlLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootServicesTableLib.h>
@@ -1398,8 +1399,10 @@ AcpiPlatformEntryPoint (
   //
   // Read tables from the storage file.
   //
+  // Standalone T8132 uses the virtual MSI frame even without nested EL2.
+  // Keep the board and SoC tables consistent with the later BDS decision.
   Nv2Armed      = AuroraNv2IsArmed ();
-  UseMadtGicV2m = Nv2Armed || (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x8132);
+  UseMadtGicV2m = Nv2Armed || ((AuraT8132PcieFlags () & AURA_PCIE_STANDALONE) != 0);
   UINT64   LiveCpuUidMask = 0ULL;
   BOOLEAN  HasLiveCpuMask = FALSE;
   {
@@ -1422,10 +1425,8 @@ AcpiPlatformEntryPoint (
                       );
     if (!EFI_ERROR (Status)) {
       //
-      // Under FEAT_NV2 Virtual EL2, Hyper-V (hvaa64.exe) owns the MADT GICv3
-      // controller and Aura emulates GICD/GICR/CPUIF. Suppress board-FV CSRT
-      // (e.g. J514sBoardPkg/AcpiTables/CSRT.aslc) just like SoC-FV CSRT so
-      // Windows does not bind HalExtAppleInterruptController against AIC3.
+      // NV2 and standalone T8132 use the MADT interrupt controller.
+      // Skip board CSRT as well as SoC CSRT so Windows cannot bind AIC3.
       //
       if (UseMadtGicV2m &&
           (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
@@ -1575,10 +1576,8 @@ AcpiPlatformEntryPoint (
                       );
     if (!EFI_ERROR (Status)) {
       //
-      // Under FEAT_NV2 Virtual EL2, Hyper-V (hvaa64.exe) owns the MADT GICv3
-      // controller and Aura emulates GICD/GICR/CPUIF. Suppress CSRT so Windows
-      // does not bind HalExtAppleInterruptController (AicHal) against AIC3.
-      // Bare-metal EL1 boots (Nv2Armed == FALSE) keep CSRT unchanged.
+      // When Aura supplies the interrupt controller through MADT, omit
+      // the native AIC3 CSRT just as we did for the board tables.
       //
       if (UseMadtGicV2m &&
           (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==

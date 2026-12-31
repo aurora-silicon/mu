@@ -21,6 +21,7 @@
   AppleSiliconPkg/AppleSiliconPkg.dec
 
 [LibraryClasses]
+  AppleDTLib
   DebugLib
   PcdLib
 

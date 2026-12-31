@@ -263,15 +263,16 @@ NtasiInstallWirelessDartTable (
       if (DartNode != NULL) {
         AdtBase = 0;
         AdtSize = 0;
-        if ((dt_node_reg (DartNode, 0, &AdtBase, &AdtSize) == 0) &&
-            (AdtBase != 0) && (AdtSize >= NTASI_WIRELESS_DART_APERTURE_SIZE))
+        // The ADT can describe a larger block (0x20000 on T8132). Windows
+        // consumes the first 16 KiB. Never substitute a default aperture
+        // for a present node that cannot supply that entire register bank.
+        if ((dt_node_reg (DartNode, 0, &AdtBase, &AdtSize) != 0) ||
+            (AdtBase == 0) || (AdtSize < NTASI_WIRELESS_DART_APERTURE_SIZE))
         {
-          DartApertureBase = AdtBase;
-          // T8132 /arm-io/dart-apcie0 advertises reg[0] size 0x20000, while
-          // AppleDart.sys validates DRTL strictly against the 16-KiB T8110
-          // register granule (0x4000).
-          DartApertureSize = NTASI_WIRELESS_DART_APERTURE_SIZE;
+          DEBUG ((DEBUG_ERROR, "WirelessDART ACPI: invalid dart-apcie0 reg[0], DRT0 withheld\n"));
+          return EFI_NOT_FOUND;
         }
+        DartApertureBase = AdtBase;
       }
     }
 

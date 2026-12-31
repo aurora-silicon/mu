@@ -41,6 +41,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include "../../Application/AuroraBios/AuroraBiosConfig.h"
 
 #include <Library/AppleDTLib.h>
+#include <AuraT8132Pcie.h>
 #include <Library/ArmHvcLib.h>
 #include <Library/AuroraKblHwLib.h>
 #include <Library/BaseMemoryLib.h>
@@ -1646,7 +1647,7 @@ AuroraSyncAcpiCsrt (
   BOOLEAN                      HasCsrt    = FALSE;
   UINTN                        CsrtKey    = 0;
 
-  if (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x8132) {
+  if ((AuraT8132PcieFlags () & AURA_PCIE_STANDALONE) != 0) {
     WantCsrt = FALSE;
   }
 
@@ -1677,7 +1678,7 @@ AuroraSyncAcpiCsrt (
       Status = AcpiTable->UninstallAcpiTable (AcpiTable, CsrtKey);
       DEBUG ((
         DEBUG_ERROR,
-        "[Bds] AuroraBios Virtualization=Enabled -> removed CSRT table for Hyper-V GICv3 (%r)\n",
+        "[Bds] MADT GICv3+GICv2m active -> removed CSRT (%r)\n",
         Status
         ));
     }

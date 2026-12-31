@@ -89,11 +89,12 @@ def minus(labels, *drop):
 
 
 def case(name, marker, expect, modes, *, pool=True, unified_pcd=True, cpufreq=True, chip=None,
-         carveouts='above', ram=None, dcp=True, region=None, hob=None, baseline=False):
+         soc=None, nv2=None, pcie=None, carveouts='above', ram=None, dcp=True, region=None, hob=None, baseline=False):
     """expect: 'published' | 'reserved' (held, not published) | 'none'."""
     return {'name': name, 'marker': marker, 'pool': pool, 'unified_pcd': unified_pcd,
-            'cpufreq': cpufreq, 'chip': chip, 'carveouts': carveouts, 'ram': ram, 'dcp': dcp,
-            'region': region, 'hob': hob, 'baseline': baseline, 'expect': expect, 'modes': modes}
+            'cpufreq': cpufreq, 'chip': chip, 'soc': soc, 'nv2': nv2, 'pcie': pcie, 'carveouts': carveouts,
+            'ram': ram, 'dcp': dcp, 'region': region, 'hob': hob, 'baseline': baseline,
+            'expect': expect, 'modes': modes}
 
 
 CASES = [
@@ -122,17 +123,22 @@ CASES = [
     case('hob/duplicate',          '1', 'reserved', 'G8', hob='duplicate'),
     case('hob/over-system-ram',    '1', 'reserved', 'G1 G9', hob='over-system-ram'),
     case('hob/not-wholly-reserved', '1', 'reserved', 'G1', hob='not-wholly-reserved'),
+    case('pool/nv2-armed',         '1', 'published', 'G6 G8', nv2='armed'),
+    case('pool/t8132',             '1', 'none', 'G8 G9', chip=0x8132, soc=0x8132, pcie=3),
+    case('pool/t8132-proxy',       '1', 'none', 'G8 G9', chip=0x8132, soc=0x8132, pcie=2),
 ]
 
 
 def expected_labels(c):
     """The device tables a case must install (acpi-table-loop.py's rules)."""
     unified = c['marker'] == '1' and c['unified_pcd']
+    chip_id = c['chip'] if c['chip'] is not None else 0x8142
+    soc_id = c['soc'] if c['soc'] is not None else 0x8142
     labels = POOLED if unified and c['pool'] else (UNIFIED if unified else LEGACY)
-    if not c['cpufreq']:
+    if not c['cpufreq'] or chip_id != soc_id:
         labels = minus(labels, 'CPUF')
-    if c['chip'] is not None:
-        labels = minus(labels, 'CPUF', 'DISP', 'GPU', 'GPUF', 'GPUP')
+    if chip_id != 0x8142:
+        labels = minus(labels, 'DISP', 'GPU', 'GPUF', 'GPUP')
     if unified and c['pool'] and c['expect'] != 'published':
         labels = minus(labels, 'GPUP')
     return labels
@@ -313,8 +319,14 @@ def forge(c, pei, gcd, baseline_gcd):
 def run_dxe(binary, work, rows, c, gcd, hobs, region=None):
     flags = ['marker=1' if c['cpufreq'] else 'marker=absent', f'unified={c["marker"]}',
              f'gate={int(c["unified_pcd"])}', f'pool={int(c["pool"])}']
+    if c['soc'] is not None:
+        flags.append(f'soc={c["soc"]:#x}')
     if c['chip'] is not None:
         flags.append(f'chip={c["chip"]:#x}')
+    if c['pcie'] is not None:
+        flags.append(f'pcie={c["pcie"]}')
+    if c['nv2'] is not None:
+        flags.append(f'nv2={c["nv2"]}')
     if not c['dcp']:
         flags.append('dcp=0')
     if region:
@@ -420,6 +432,17 @@ def check_tables(c, got, rows, pool, base_got, problems):
         problems.append(f'DXE harness rc {got["rc"]}, violations {got["violations"]}')
     if got['live_allocations'] or got['loop_status'] != 'EFI_NOT_FOUND':
         problems.append(f'loop ended {got["loop_status"]} with {got["live_allocations"]} live allocations')
+    soc_id = c['soc'] if c['soc'] is not None else 0x8142
+    want_nv2_armed = (c['nv2'] == 'armed')
+    want_use_v2m = want_nv2_armed or (soc_id == 0x8132 and c['pcie'] in (1, 3))
+    if got.get('nv2_hvc_calls') != 1:
+        problems.append(f'DXE nv2_hvc_calls {got.get("nv2_hvc_calls")} != 1')
+    if got.get('nv2_armed') != want_nv2_armed:
+        problems.append(f'DXE nv2_armed {got.get("nv2_armed")} != {want_nv2_armed}')
+    if got.get('use_madt_gic_v2m') != want_use_v2m:
+        problems.append(f'DXE use_madt_gic_v2m {got.get("use_madt_gic_v2m")} != {want_use_v2m}')
+    if base_got is not None and base_got.get('nv2_hvc_calls') != 0:
+        problems.append(f'baseline 094f1e5 nv2_hvc_calls {base_got.get("nv2_hvc_calls")} != 0')
     installed = [bytes.fromhex(h) for h in got['installed']]
     labels = [label_of(t) for t in installed]
     want = expected_labels(c)
@@ -513,6 +536,8 @@ def main():
     for name in [PEI_SOURCE, PEI_HOST, E2E / 'memory-peim-host.h', E2E / 'acpi-table-loop-host.c',
                  E2E / 'acpi-table-loop-host.h', E2E / 'acpi-table-loop.py', E2E / 'j813-gpu-pool.py',
                  pathlib.Path('Silicon/Apple/AppleSiliconPkg/Include/IndustryStandard/AuraJ813GpuPool.h'),
+                 pathlib.Path('Silicon/Apple/AppleSiliconPkg/Include/AuroraNv2Ctl.h'),
+                 pathlib.Path('Silicon/Apple/AppleSiliconPkg/Include/AuraT8132Pcie.h'),
                  pathlib.Path('Platform/J813BoardPkg/AcpiTables/GPUP.asl')] + \
             [LOOP.DXE / n for n in LOOP.UNITS.values()]:
         if (ROOT / name).exists():
