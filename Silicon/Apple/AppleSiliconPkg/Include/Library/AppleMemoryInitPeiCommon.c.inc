@@ -623,7 +623,26 @@ ReserveBootHandoff (
     return EFI_COMPROMISED_DATA;
   }
 
-  Top  = ALIGN_VALUE (AdtBase + BootArgs->devtree_size, EFI_PAGE_SIZE);
+  Top = ALIGN_VALUE (AdtBase + BootArgs->devtree_size, EFI_PAGE_SIZE);
+#ifdef APPLE_MEMINIT_FIXED_ADT_WINDOW_SIZE
+  // Reserve the full 4 MiB ADT contract window (when it fits below SystemMemoryTop
+  // and does not collide with the FD or UEFI region) so a 4 KiB devtree_size change
+  // across cold boots does not shift the EfiReservedMemoryType descriptor (S4).
+  {
+    if ((AdtBase <= MAX_UINT64 - APPLE_MEMINIT_FIXED_ADT_WINDOW_SIZE) &&
+        (UefiMemorySize <= MAX_UINT64 - UefiMemoryBase))
+    {
+      EFI_PHYSICAL_ADDRESS  FixedTop = AdtBase + APPLE_MEMINIT_FIXED_ADT_WINDOW_SIZE;
+      if ((FixedTop >= Top) && (FixedTop <= SystemMemoryTop) &&
+          ((FixedTop - Base) <= MAX_UINT32) &&
+          !((Base < FdTop) && (PcdGet64 (PcdFdBaseAddress) < FixedTop)) &&
+          !((Base < UefiMemoryBase + UefiMemorySize) && (UefiMemoryBase < FixedTop)))
+      {
+        Top = FixedTop;
+      }
+    }
+  }
+#endif
   Size = Top - Base;
   if ((Top > SystemMemoryTop) || (Size > MAX_UINT32) ||
       ((Base < FdTop) && (PcdGet64 (PcdFdBaseAddress) < Top)) ||
