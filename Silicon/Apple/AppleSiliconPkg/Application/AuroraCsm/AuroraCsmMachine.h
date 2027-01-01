@@ -41,6 +41,12 @@
 #define CSM_GPA_LFB_BASE       0xE0000000ULL  // 16 MiB VBE/GOP Linear FB
 #define CSM_GPA_LFB_SIZE       0x01000000ULL
 #define CSM_GPA_DISPI_BASE     0xFEBC0000u    // VGA BAR2, 4 KiB
+#define CSM_IRQ_VGA            10u            // 00:02.0 INTA# -> APIC GSI 10 (PIC LNKB)
+#define CSM_IRQ_SRC_VGA        6u             // Distinct CsmIrqSetSource slot (0..5 used)
+#define CSM_VGA_WDDM_ID        0x47375731u    // 'G7W1'
+#define CSM_VGA_WDDM_IRQ_FENCE (1u << 0)
+#define CSM_VGA_WDDM_IRQ_VSYNC (1u << 1)
+#define CSM_VGA_WDDM_IRQ_MASK  (CSM_VGA_WDDM_IRQ_FENCE | CSM_VGA_WDDM_IRQ_VSYNC)
 #define CSM_GPA_AHCI_ABAR      0xFEBF0000ULL  // 16 KiB AHCI 1.3 ABAR
 #define CSM_GPA_AHCI_SIZE      0x00004000ULL
 #define CSM_GPA_IOAPIC_BASE    0xFEC00000ULL  // I/O APIC MMIO
@@ -573,6 +579,10 @@ typedef struct {
   CSM_BOOL LfbTlbMapped;    // True once LFB (0xE0000000) is cached directly in TlbWrite
   CSM_U32  *RenderBuf;      // Width * Height XRGB8888 output for PresentFb
   CSM_U32  RenderCapPixels;
+  CSM_U32  WddmIrqPending;      // BAR2 +0x604: bit0=fence, bit1=vsync (W1C)
+  CSM_U32  WddmIrqEnable;       // BAR2 +0x608: bit0=fence, bit1=vsync mask
+  CSM_U32  WddmCompletedFence;  // BAR2 +0x60C: last completed fence doorbell
+  CSM_U64  WddmVsyncNextNs;     // Next virtual 60 Hz VSync timestamp when bit1 enabled
 } CSM_VGA_STATE;
 
 // AHCI 1.3 Port State (Port 0 = ATAPI CD-ROM, Port 1 = SATA HDD)
@@ -1145,6 +1155,7 @@ void     CsmIoApicWrite(CSM_MACHINE *M, CSM_U32 Off, CSM_U32 Val);
 CSM_U64  CsmHpetRead(CSM_MACHINE *M, CSM_U32 Off, CSM_U32 Size);
 void     CsmHpetWrite(CSM_MACHINE *M, CSM_U32 Off, CSM_U32 Size, CSM_U64 Val);
 CSM_BOOL CsmVgaDispiMmio(CSM_MACHINE *M, CSM_U64 Addr, CSM_U8 *Read, const CSM_U8 *Write);
+CSM_BOOL CsmVgaWddmMmio(CSM_MACHINE *M, CSM_U64 Addr, CSM_U8 *Read, const CSM_U8 *Write);
 void     CsmVgaPresentIfDirty(CSM_MACHINE *M);
 void     CsmVgaSetMode(CSM_MACHINE *M, CSM_U32 Width, CSM_U32 Height, CSM_U32 Bpp, CSM_BOOL Vbe);
 CSM_U8   CsmVgaPlanarRead(CSM_MACHINE *M, CSM_U32 Offset);
