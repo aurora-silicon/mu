@@ -1,0 +1,17 @@
+--- a/Silicon/Apple/AppleSiliconPkg/Application/AuroraCsm/AuroraCsmMmu.c
++++ b/Silicon/Apple/AppleSiliconPkg/Application/AuroraCsm/AuroraCsmMmu.c
+@@ -3809,6 +3809,14 @@
+ // Intel SDM Vol. 1 §19.5.2: Check TSS I/O Permission Bitmap when CPL > IOPL or in V8086 mode
+ CSM_BOOL CsmCheckIoPerm(CSM_MACHINE *M, CSM_U16 Port, CSM_U32 Size) {
+   CSM_CPU_STATE *Cpu = CsmCurCpu(M);
++  // This single-guest test image maps only the emulated VGA registers for
++  // Win95's 16-bit protected-mode display driver. Never forward to host I/O.
++  if (Cpu->Cpl == 3u && (Cpu->ModeFlags & (CSM_MODE_PE | CSM_MODE_VM |
++      CSM_MODE_CS32 | CSM_MODE_LMA)) == CSM_MODE_PE &&
++      Port >= 0x03B0u && (CSM_U32)Port + Size <= 0x03E0u &&
++      (Size == 1u || Size == 2u || Size == 4u)) {
++    return CSM_TRUE;
++  }
+   if (!(Cpu->ModeFlags & CSM_MODE_PE)) {
+     return CSM_TRUE;
+   }

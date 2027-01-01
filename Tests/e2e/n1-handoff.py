@@ -95,7 +95,7 @@ def main():
     assert "AE_" not in output, "AML evaluation error"
     resource_bytes = bytes.fromhex(" ".join(re.findall(
         r"^\s+[0-9A-F]{4}: ((?:[0-9A-F]{2} )+)", output, flags=re.MULTILINE)))
-    assert len(resource_bytes) == 6 * 46 + 2, "unexpected resource count or type"
+    assert len(resource_bytes) == 6 * 46 + 9 + 2, "unexpected resource count or type"
     assert resource_bytes[-2:] == b"\x79\x00", "missing EndTag"
     expected = [(0x1CB0000000, 0x200000), (0x488000000, 0x20000),
                 (0x488028000, 0x4000), (0x48F010000, 0x1000),
@@ -107,6 +107,13 @@ def main():
         assert desc[:6] == b"\x8a\x2b\x00\x00\x0d\x01", desc.hex()
         assert struct.unpack_from("<5Q", desc, 6) == (0, base, base + length - 1, 0, length)
         resources.append({"base": hex(base), "length": hex(length)})
+    irq_desc = resource_bytes[6 * 46:6 * 46 + 9]
+    # Extended Interrupt: ResourceConsumer, Edge-Triggered, ActiveHigh, Exclusive, 1 GSIV.
+    assert irq_desc[:5] == b"\x89\x06\x00\x03\x01", irq_desc.hex()
+    (irq_gsiv,) = struct.unpack_from("<I", irq_desc, 5)
+    assert irq_gsiv == 950, f"unexpected N1 Wi-Fi GSIV {irq_gsiv}"
+    assert 32 <= irq_gsiv < 1020, f"N1 Wi-Fi GSIV {irq_gsiv} outside Windows arbiter range"
+    interrupt = {"gsiv": irq_gsiv, "trigger": "edge", "polarity": "active-high", "sharing": "exclusive"}
     run(["git", "diff", "--binary", "HEAD"], "tracked.patch")
     submodules = run(["git", "submodule", "status", "--recursive"], "submodules.txt")
     receipt = {
@@ -115,6 +122,7 @@ def main():
         "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         "sources": {str(p): sha256(out / "sources" / p) for p in SOURCES},
         "commands": commands, "cases": cases, "acpi_resources": resources,
+        "acpi_interrupt": interrupt,
         "submodules": submodules.splitlines(),
         "artifacts": {str(p.relative_to(out)): sha256(p) for p in sorted(out.glob("*")) if p.is_file()},
         "limits": ["Host register model only; no MMIO was issued.",

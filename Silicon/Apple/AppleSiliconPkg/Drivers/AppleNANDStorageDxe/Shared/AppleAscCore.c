@@ -103,7 +103,10 @@ bool ntasi_asc_i2a_enable(struct ntasi_asc_transport *transport)
 {
     uint32_t value;
 
-    if (transport == NULL || transport->ops.mailbox_write32 == NULL)
+    if (transport == NULL || transport->hw == NULL ||
+        transport->hw->paired_128bit ||
+        transport->ops.mailbox_read32 == NULL ||
+        transport->ops.mailbox_write32 == NULL)
         return false;
     value = transport->ops.mailbox_read32(transport->opaque,
                                           transport->hw->i2a_control);

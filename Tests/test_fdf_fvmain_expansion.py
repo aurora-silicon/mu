@@ -50,10 +50,9 @@ SYMBOLIC = ("PLATFORM_PKG", "PLATFORM_BOARD_PKG", "PLATFORM_FAMILY_PKG",
             "PLATFORM_SOC_PKG")
 
 #
-# T8152 desktop platform that still carries its own FvMain list (bring-up
-# profile selected by BLD_*_ flags, not yet on the shared include).
+# All platforms are now unified onto AppleSiliconFvMain.fdf.inc.
 #
-STANDALONE = ("MacMini2026.fdf",)
+STANDALONE: tuple[str, ...] = ()
 
 
 def platform_fdfs() -> list[Path]:

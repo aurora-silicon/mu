@@ -100,12 +100,29 @@ def compile_asl(out):
     aml = {}
     # GPUP (the unified table with the GPU pool, AURA817P) joins the storage
     # file when the tree has it; every case here builds with its gate off.
+    # CPUF, DISP, and GPU are retired from the live tree and loaded from QUIET
+    # so historical regressions and current fail-closed withholding both run
+    # against real compiled AML.
     names = ['CPUF', 'DISP', 'GPU', 'GPUF', 'MTP', 'N1', 'SMCG']
     if (ROOT / ASL / 'GPUP.asl').exists():
         names.insert(names.index('GPUF') + 1, 'GPUP')
+    inc_dir = ROOT / 'Silicon/Apple/AppleSiliconPkg/Include'
     for name in names:
         src = ROOT / ASL / f'{name}.asl'
-        result = subprocess.run(['iasl', '-vw', '6035', '-p', str(out / name), str(src)], text=True, capture_output=True)
+        if not src.exists():
+            got = subprocess.run(
+                ['git', '-C', str(ROOT), 'show', f'{QUIET}:{ASL / f"{name}.asl"}'],
+                text=True, capture_output=True, check=True,
+            )
+            src = out / f'{name}.asl'
+            src.write_text(got.stdout)
+        pre = out / f'{name}.i'
+        pp = subprocess.run(
+            ['clang', '-E', '-P', '-x', 'c', f'-I{inc_dir}', f'-I{src.parent}', str(src), '-o', str(pre)],
+            text=True, capture_output=True,
+        )
+        assert pp.returncode == 0, f'clang -E failed for {src}: {pp.stderr}'
+        result = subprocess.run(['iasl', '-vw', '6035', '-p', str(out / name), str(pre)], text=True, capture_output=True)
         (out / f'{name}.iasl.log').write_text(result.stdout + result.stderr)
         assert result.returncode == 0, f'iasl failed for {src}'
         aml[name] = (out / f'{name}.aml').read_bytes()
@@ -376,8 +393,11 @@ def verify_lps0_aml(out, label, name, aml_bytes):
     return problems
 
 
-def run_case(binary, out, label, name, rows, unified_aware, has_lps0=False, has_static_gpu_seen=False):
+def run_case(binary, out, label, name, rows, unified_aware, has_lps0=False, has_static_gpu_seen=False,
+             retired_legacy=False):
     cpuf_last, flags, expected, log_kind, modes = CASES[name]
+    if retired_legacy:
+        expected = minus(expected, 'CPUF', 'DISP', 'GPU')
     if name in FADT_PRESET:
         rows = preset_fadt_rows(rows)
     if cpuf_last:
@@ -470,17 +490,21 @@ def run_case(binary, out, label, name, rows, unified_aware, has_lps0=False, has_
     if unified_aware:
         log = got['log']
         unified_warn = [t for lvl, t in log if lvl & 0x2 and 'unified' in t]
-        want_reads = 0 if 'no-chosen' in flags else 1
+        # When legacy split DISP (AURA818D) is retired, usb-fail aborts at DSDT
+        # before the loop reaches any unified GPU table (GPUF/GPUP).
+        aborted_before_gpu = retired_legacy and (name == 'usb-fail')
+        want_reads = 0 if ('no-chosen' in flags or aborted_before_gpu) else 1
         if got['marker_reads'] != want_reads:
             problems.append(f'unified marker read {got["marker_reads"]} times, expected {want_reads} (U4)')
         if any('Missing DeviceTree prop: aura,windows-unified-display-v1' in t for _, t in log):
             problems.append('absent unified marker printed a Missing DeviceTree warning (U10)')
-        if log_kind == 'off' and (unified_warn or not any('no unified marker' in t for lvl, t in log if lvl & 0x1)):
-            problems.append('default boot did not log exactly the no-marker milestone (U10)')
-        if log_kind == 'warn' and len(unified_warn) != 1:
-            problems.append(f'malformed/ignored marker logged {len(unified_warn)} warnings, not 1 (U3)')
-        if log_kind == 'on' and not any('unified marker set' in t for lvl, t in log if lvl & 0x1):
-            problems.append('unified selection not logged as a milestone')
+        if not aborted_before_gpu:
+            if log_kind == 'off' and (unified_warn or not any('no unified marker' in t for lvl, t in log if lvl & 0x1)):
+                problems.append('default boot did not log exactly the no-marker milestone (U10)')
+            if log_kind == 'warn' and len(unified_warn) != 1:
+                problems.append(f'malformed/ignored marker logged {len(unified_warn)} warnings, not 1 (U3)')
+            if log_kind == 'on' and not any('unified marker set' in t for lvl, t in log if lvl & 0x1):
+                problems.append('unified selection not logged as a milestone')
     record['verdict'] = 'FAIL' if problems else 'PASS'
     record.update({k: got[k] for k in ('outcome', 'loop_status', 'read_calls', 'live_allocations',
                                        'marker_reads', 'violations')})
@@ -535,10 +559,12 @@ def main():
         binary, command, loop_sha, units = build(out, label, sources, override)
         has_lps0 = 'AuraLps0Publisher.c' in sources
         has_static_gpu_seen = 'StaticGpuTableSeen' in sources['AcpiPlatform.c']
+        retired_legacy = (label == 'current') or label.startswith('mutation-')
         results = []
         for name in case_names:
             record, hexes = run_case(binary, out, label, name, table_rows, aware,
-                                     has_lps0=has_lps0, has_static_gpu_seen=has_static_gpu_seen)
+                                     has_lps0=has_lps0, has_static_gpu_seen=has_static_gpu_seen,
+                                     retired_legacy=retired_legacy)
             results.append(record)
             installs[(label, name)] = hexes
         summary['runs'][label] = {'loop_sha256': loop_sha, 'units': [pathlib.Path(u).name for u in units],
@@ -546,11 +572,18 @@ def main():
 
     cur = summary['runs']['current']['cases']
     summary['current_pass'] = all(r['verdict'] == 'PASS' for r in cur)
-    # Default boot: the merged loop over the merged storage installs exactly
-    # what the quiet image's loop installs over the quiet storage.
+    # Default boot: every surviving table installed by the merged loop equals
+    # the quiet image's installed bytes verbatim, and retired CPUF/DISP/GPU
+    # tables are never installed.
+    retired_ids = {b'J813CPUF', b'AURA818D', b'AURA817G'}
+    def drop_retired(hex_list):
+        if hex_list is None:
+            return None
+        return [h for h in hex_list if bytes.fromhex(h)[16:24] not in retired_ids]
     summary['key_off_equals_quiet'] = {
         name: installs[('current', name)] is not None and
-        installs[('current', name)] == installs[('quiet-7ad68eb', name)] for name in KEY_OFF}
+        len(installs[('current', name)]) == len(drop_retired(installs[('current', name)])) and
+        installs[('current', name)] == drop_retired(installs[('quiet-7ad68eb', name)]) for name in KEY_OFF}
     summary['quiet_runs_pass'] = all(r['verdict'] == 'PASS' for r in summary['runs']['quiet-7ad68eb']['cases'])
     base = summary['runs']['baseline-45087b59']['cases']
     boot145 = {'marker-absent', 'marker-zero', 'marker-short', 'wrong-chip',

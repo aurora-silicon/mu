@@ -7,7 +7,7 @@
 
 #include <Library/T8122FamilyVirtualMemoryMapDefines.h>
 
-#define MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS  11
+#define MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS  14
 #define APPLE_MEMINIT_SOC_NAME              "T8122"
 
 #define APPLE_MEMINIT_MAP_MMIO_RANGES() \

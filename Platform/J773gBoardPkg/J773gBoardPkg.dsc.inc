@@ -7,20 +7,20 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 #
 
+!include GenericBoardPkg/GenericBoardPkg.dsc.inc
+
 [PcdsFixedAtBuild.common]
   # Four Type-C DWC3 controllers (usb-drd0..3: 3 rear TB4 + front USB-C) behind eight DARTs.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Controllers|4
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Darts|8
 
-  # /arm-io/ans interrupts[4] = 1018 (< 1020, identity-mapped without ALI2 alias).
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPublishedInterrupt|0
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsExpectedPhysicalInterrupt|0
+  # /arm-io/ans interrupts[4] = 1018 (< 1020, identity-mapped without ALI2 alias;
+  # ANS interrupt and APCIE_SYS_ST1 bases inherit GenericBoardPkg's 0 defaults).
 
   # PMGR power-state registers resolved from live J773g ADT & t8132-pmgr.dtsi.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrResetBase|0x380700538
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieStBase|0x380700540
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieStSysBase|0x380700548
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieSt1SysBase|0
 
   # J773g DSDT (AUSD/X*EN/PCEN) participates in Aura runtime policies.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsbDisabledAcpiPolicy|TRUE

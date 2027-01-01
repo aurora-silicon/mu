@@ -104,9 +104,13 @@ typedef struct { UINT64 PhysicalBase, VirtualBase, Length; ARM_MEMORY_REGION_ATT
 #define ARM_MEMORY_REGION_ATTRIBUTE_DEVICE 3
 extern UINT64 PcdSystemMemoryBase, PcdSystemMemorySize, PcdFdBaseAddress, PcdFdSize;
 extern UINT64 PcdBootArgsPointer, PcdAdtPointer, PcdFrameBufferAddress, PcdFrameBufferSize;
+extern UINT64 PcdAppleWirelessDartPageTableBase;
+extern UINT32 PcdAppleWirelessDartPageTableSize;
 extern UINT32 PcdCoreCount;
 #define PcdGet64(x) (x)
 #define PcdGet32(x) (x)
+#define PatchPcdSet64(x, v) ((x) = (UINT64)(v))
+#define PatchPcdSet32(x, v) ((x) = (UINT32)(v))
 #define FixedPcdGet64(x) (x)
 #define FixedPcdGet32(x) (x)
 #define FeaturePcdGet(x) false

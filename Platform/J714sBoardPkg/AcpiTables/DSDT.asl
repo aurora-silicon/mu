@@ -5,6 +5,7 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent OR MIT
 **/
 #include <IndustryStandard/Acpi65.h>
+#include <Acpi/AppleDsdtCommon.asi>
 
 DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", "J714s", 0x6050) {
   Scope (\_SB) {
@@ -15,96 +16,19 @@ DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", "J714s", 0x6050) {
     Name (X1EN, One)
     Name (X2EN, One)
 
-    Device (PWRB) {
-      Name (_HID, EisaId ("PNP0C0C"))
-      Name (_UID, 0)
-      Name (_STA, 0x0F)
-    }
+    APPLE_DSDT_PWRB_DEVICE (0)
 
 #define APPLE_LPI_INCLUDE_CLPI_FFH  1
 #include <Acpi/AppleLpiStates.asi>
 #undef APPLE_LPI_INCLUDE_CLPI_FFH
 
-    // usb-drd0 (0x2A2280000+0x11800, AIC 1419 -> GSIV 997)
-    Device (XHC0) {
-      Name (_HID, "PNP0D15")
-      Name (_UID, Zero)
-      Name (_CCA, One)
-      Method (_CRS, 0, Serialized) {
-        Name (RBUF, ResourceTemplate () {
-          QWordMemory (
-            ResourceConsumer, PosDecode, MinFixed, MaxFixed, NonCacheable, ReadWrite,
-            0, 0x2A2280000, 0x2A22917FF, 0, 0x11800
-            )
-          Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 997 }
-        })
-        Return (RBUF)
-      }
-      Method (_STA) {
-        If (AUSD) { Return (Zero) }
-        If (LNot (X0EN)) { Return (Zero) }
-        Return (0xF)
-      }
-    }
-
-    // usb-drd1 (0x2AA280000+0x11800, AIC 1451 -> GSIV 998)
-    Device (XHC1) {
-      Name (_HID, "PNP0D15")
-      Name (_UID, One)
-      Name (_CCA, One)
-      Method (_CRS, 0, Serialized) {
-        Name (RBUF, ResourceTemplate () {
-          QWordMemory (
-            ResourceConsumer, PosDecode, MinFixed, MaxFixed, NonCacheable, ReadWrite,
-            0, 0x2AA280000, 0x2AA2917FF, 0, 0x11800
-            )
-          Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 998 }
-        })
-        Return (RBUF)
-      }
-      Method (_STA) {
-        If (AUSD) { Return (Zero) }
-        If (LNot (X1EN)) { Return (Zero) }
-        Return (0xF)
-      }
-    }
-
-    // usb-drd2 (0x382280000+0x11800, AIC 1483 -> GSIV 999)
-    Device (XHC2) {
-      Name (_HID, "PNP0D15")
-      Name (_UID, 2)
-      Name (_CCA, One)
-      Method (_CRS, 0, Serialized) {
-        Name (RBUF, ResourceTemplate () {
-          QWordMemory (
-            ResourceConsumer, PosDecode, MinFixed, MaxFixed, NonCacheable, ReadWrite,
-            0, 0x382280000, 0x3822917FF, 0, 0x11800
-            )
-          Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 999 }
-        })
-        Return (RBUF)
-      }
-      Method (_STA) {
-        If (AUSD) { Return (Zero) }
-        If (LNot (X2EN)) { Return (Zero) }
-        Return (0xF)
-      }
-    }
+    // usb-drd0..2 (GSIV 997/998/999)
+    APPLE_DSDT_XHC_GATED_DEVICE (XHC0, Zero, 0x2A2280000, 0x2A22917FF, 0x11800, 997, X0EN)
+    APPLE_DSDT_XHC_GATED_DEVICE (XHC1, One,  0x2AA280000, 0x2AA2917FF, 0x11800, 998, X1EN)
+    APPLE_DSDT_XHC_GATED_DEVICE (XHC2, 2,    0x382280000, 0x3822917FF, 0x11800, 999, X2EN)
 
     // Polled Samsung UART0 (vUART under Aura HV).
-    Device (COM0) {
-      Name (_HID, "APPL8900")
-      Name (_UID, Zero)
-      Name (_CRS, ResourceTemplate () {
-        QWordMemory (
-          ResourceConsumer, PosDecode, MinFixed, MaxFixed, NonCacheable, ReadWrite,
-          0, 0x505200000, 0x505200FFF, 0, 0x1000
-          )
-      })
-      Method (_STA) {
-        Return (0xF)
-      }
-    }
+    APPLE_DSDT_COM0_DEVICE (0x505200000, 0x505200FFF, 0x1000)
 
     // 18-slot T6050 die topology (3 clusters x 6 cores); matches MADT and PPTT.
     Device (SOC) {

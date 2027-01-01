@@ -9,7 +9,7 @@ M6, 2026 — `J804` / `T8152` / `Mac18,1`, Board-ID `0x22`).
   (`CSRT.aslc` `T815AIC3`, `MADT_Static.aslc`, `GTDT.aslc`, `PPTT.aslc`)
 - **Board tier**: `Platform/J804BoardPkg/AcpiTables/DeviceAcpiTables.inf`
   (`DSDT.asl`, `FADT.aslc`, `DBG2.aslc`, `SMCG.asl`, `KBL.asl`, `SENS.asl`,
-  `MTP.asl`, `N1.asl`, `CPUF.asl`, `GPUF.asl`, plus `J8MEDCAP`-gated
+  `MTP.asl`, `N1.asl`, `GPUF.asl`, plus `J8MEDCAP`-gated
   `AUDIO.asl`, `ISP.asl`, `ANE.asl`)
 - **Chassis family tier**: `Platform/MacBookProFamilyPkg/`
 - **Machine tier**: `Platform/MacBookPro2026Pkg/` (built via `Tools/mu-build j804`)

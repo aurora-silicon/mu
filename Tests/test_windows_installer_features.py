@@ -161,6 +161,7 @@ class WindowsInstallerFeaturesContractTest(unittest.TestCase):
             ("Platform/MacBookAir15M5Pkg/MacBookAir15M5.dsc", "J815BoardPkg"),
         ):
             dsc = (REPO / rel).read_text(encoding="utf-8")
+            dsc_all = _read_with_includes(REPO / rel)
             self.assertRegex(
                 dsc,
                 r"(?m)^\s*DEFINE\s+NTASI_AURA_WINDOWS\s*=\s*TRUE\s*$",
@@ -171,7 +172,8 @@ class WindowsInstallerFeaturesContractTest(unittest.TestCase):
                 r"(?m)^\s*DEFINE\s+NTASI_J813_DISPLAY_DEVICE\s*=\s*FALSE\s*$",
                 f"{rel}: expected DEFINE NTASI_J813_DISPLAY_DEVICE = FALSE",
             )
-            self.assertIn("-DNTASI_J813_AUDIO=1", dsc, f"{rel}: missing ASLPP NTASI_J813_AUDIO forwarding")
+            self.assertIn("-DNTASI_J813_AUDIO=1", dsc_all, f"{rel}: missing ASLPP NTASI_J813_AUDIO forwarding")
+            self.assertIn("AuraArmExceptionLib/AuraArmExceptionLib.inf", dsc_all, f"{rel}: missing AuraArmExceptionLib")
 
             audio_asl = (REPO / "Platform" / board / "AcpiTables" / "AUDIO.asl").read_text(encoding="utf-8")
             sens_asl = (REPO / "Platform" / board / "AcpiTables" / "SENS.asl").read_text(encoding="utf-8")
@@ -187,7 +189,8 @@ class WindowsInstallerFeaturesContractTest(unittest.TestCase):
             "PcdAppleJ813DisplayDevice|$(NTASI_J813_DISPLAY_DEVICE)",
             "PcdAppleJ813UnifiedDisplay|$(NTASI_J813_UNIFIED_DISPLAY)",
             "PcdAppleJ813GpuLocalPool|$(NTASI_J813_GPU_LOCAL_POOL)",
-            "AuraArmExceptionLib/AuraArmExceptionLib.inf",
+            "-DNTASI_J813_AUDIO=1",
+            "!include ApplePlatformDefaults.post.dsc.inc",
         ):
             self.assertIn(line, inc, f"T8142MacBookAir.dsc.inc missing {line}")
 
@@ -285,13 +288,25 @@ class WindowsInstallerFeaturesContractTest(unittest.TestCase):
             if "wireless" in on:
                 m_soc = re.search(r"(?m)^\s*DEFINE\s+PLATFORM_SOC_PKG\s*=\s*(\S+)", fdf_text)
                 self.assertIsNotNone(m_soc, f"{dev}: missing PLATFORM_SOC_PKG in FDF")
-                memlib = REPO / "Silicon" / "Apple" / m_soc.group(1) / "Library" / "MemoryInitPeiLib" / "MemoryInitPeiLib.c"
+                soc_mem_dir = REPO / "Silicon" / "Apple" / m_soc.group(1) / "Library" / "MemoryInitPeiLib"
+                memlib = soc_mem_dir / "MemoryInitPeiLib.c"
+                meminf = soc_mem_dir / "MemoryInitPeiLib.inf"
+                common_inc = REPO / "Silicon/Apple/AppleSiliconPkg/Include/Library/AppleMemoryInitPeiCommon.c.inc"
                 self.assertTrue(memlib.is_file(), f"{dev}: missing {memlib}")
+                self.assertTrue(meminf.is_file(), f"{dev}: missing {meminf}")
                 self.assertIn(
-                    "NTASI_ENABLE_WIRELESS_DART_HANDOFF",
+                    "#include <Library/AppleMemoryInitPeiCommon.c.inc>",
                     memlib.read_text(encoding="utf-8"),
-                    f"{dev}: SoC {m_soc.group(1)} MemoryInitPeiLib lacks NTASI_ENABLE_WIRELESS_DART_HANDOFF",
+                    f"{dev}: SoC {m_soc.group(1)} MemoryInitPeiLib does not include AppleMemoryInitPeiCommon.c.inc",
                 )
+                common_text = common_inc.read_text(encoding="utf-8")
+                self.assertIn("NtasiDeriveWirelessReservation", common_text)
+                self.assertIn("NtasiValidateWirelessHandoffV2ForDart", common_text)
+                self.assertNotIn("APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF", common_text)
+                inf_text = meminf.read_text(encoding="utf-8")
+                self.assertIn("NtasiWirelessReservationLib", inf_text, f"{dev}: {meminf} lacks NtasiWirelessReservationLib")
+                self.assertIn("PcdAppleWirelessDartPageTableBase", inf_text, f"{dev}: {meminf} lacks PcdAppleWirelessDartPageTableBase")
+                self.assertIn("PcdAppleWirelessDartPageTableSize", inf_text, f"{dev}: {meminf} lacks PcdAppleWirelessDartPageTableSize")
 
     def test_features_cli_lists_and_resolves_t8142_windows(self):
         proc = subprocess.run(

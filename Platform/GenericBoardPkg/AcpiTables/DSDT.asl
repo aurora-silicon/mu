@@ -33,6 +33,8 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent OR MIT
 **/
 
+#include <Acpi/AppleDsdtCommon.asi>
+
 DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", "GENBOARD", 0x00000001) {
     Scope (\_SB) {
         //
@@ -41,68 +43,10 @@ DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", "GENBOARD", 0x00000001) {
         // so this is the same description the hardware gives of itself.
         //
         // Declared only when the SoC family package actually found a root
-        // complex. Asahi's tree describes none for T8132 (M4) -- its /soc has
-        // fifteen children, none of them a pcie node -- so the PCDs are zero
-        // there, and a root bridge whose window is zero-length is both a lie
-        // and an iasl error. A machine without it boots and runs from its
-        // internal NVMe, because AppleNANDStorageDxe reads the live ADT; what
-        // it loses is PCIe enumeration, which there is nothing to enumerate
-        // without an address for the config space.
-        //
-        // The test cannot be on the PCD itself: the ASL toolchain substitutes
-        // PCD references after the preprocessor has already run, so a #if on
-        // one is evaluated against the unsubstituted text and is always true.
-        // NTASI_SOC_HAS_PCIE arrives through ASLPP_FLAGS, which is how
-        // NTASI_ENABLE_XHC2 already reaches ASL.
+        // complex (NTASI_SOC_HAS_PCIE arrives through ASLPP_FLAGS).
         //
 #if NTASI_SOC_HAS_PCIE
-        Device (PCI0) {
-            Name (_HID, EISAID ("PNP0A08"))
-            Name (_CID, EISAID ("PNP0A03"))
-            Name (_SEG, Zero)
-            Name (_BBN, Zero)
-            Name (_UID, "PCI0")
-            Name (_CCA, One)
-
-            Method (_CBA, 0, NotSerialized) {
-                Return (FixedPcdGet64 (PcdPciExpressBaseAddress))
-            }
-
-            Name (_CRS, ResourceTemplate () {
-                WordBusNumber (ResourceProducer, MinFixed, MaxFixed, PosDecode,
-                    0,
-                    FixedPcdGet32 (PcdPciBusMin),
-                    FixedPcdGet32 (PcdPciBusMax),
-                    0,
-                    FixedPcdGet32 (PcdPciBusCount))
-
-                //
-                // 32-bit window, not prefetchable. Translation is what gets
-                // added to a bus address to reach the CPU-physical one, which
-                // is exactly the AddressTranslation field.
-                //
-                QWordMemory (ResourceProducer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    FixedPcdGet64 (PcdPciMmio32Base),
-                    FixedPcdGet64 (PcdPciMmio32Limit),
-                    FixedPcdGet64 (PcdPciMmio32Translation),
-                    FixedPcdGet64 (PcdPciMmio32Size))
-
-                //
-                // 64-bit window, prefetchable, mapped 1:1.
-                //
-                QWordMemory (ResourceProducer, PosDecode, MinFixed, MaxFixed,
-                    Prefetchable, ReadWrite, 0,
-                    FixedPcdGet64 (PcdPciMmio64Base),
-                    FixedPcdGet64 (PcdPciMmio64Limit),
-                    FixedPcdGet64 (PcdPciMmio64Translation),
-                    FixedPcdGet64 (PcdPciMmio64Size))
-            })
-
-            Method (_STA) {
-                Return (0xF)
-            }
-        }
+        APPLE_DSDT_PCI0_PCD_DEVICE ()
 #endif
 
         //

@@ -7,7 +7,7 @@
 
 #include <Library/T810XFamilyVirtualMemoryMapDefines.h>
 
-#define MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS  18
+#define MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS  20
 #define APPLE_MEMINIT_SOC_NAME              "T810X"
 
 #define APPLE_MEMINIT_MAP_MMIO_RANGES() \

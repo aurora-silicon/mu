@@ -101,7 +101,7 @@ void ntasi_asc_cpu_start(struct ntasi_asc_transport *transport);
 void ntasi_asc_cpu_start_exclusive(struct ntasi_asc_transport *transport);
 void ntasi_asc_cpu_stop(struct ntasi_asc_transport *transport);
 bool ntasi_asc_cpu_running(struct ntasi_asc_transport *transport);
-/* Sets I2A_CONTROL.ENABLE; false when the transport cannot write it. */
+/* Sets I2A_CONTROL.ENABLE; false on ASCWrap-v8 (paired_128bit) or when unwritable. */
 bool ntasi_asc_i2a_enable(struct ntasi_asc_transport *transport);
 bool ntasi_asc_can_send(struct ntasi_asc_transport *transport);
 bool ntasi_asc_can_receive(struct ntasi_asc_transport *transport);

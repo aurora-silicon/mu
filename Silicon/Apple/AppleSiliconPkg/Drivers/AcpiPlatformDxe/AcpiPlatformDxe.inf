@@ -53,10 +53,12 @@
   AuraRtcPublisher.h
   AuraMesaPublisher.c
   AuraMesaPublisher.h
-  AuraMediaPublisher.c
-  AuraMediaPublisher.h
   AuraDcpExtAcpiPublisher.c
   AuraDcpExtAcpiPublisher.h
+  AuraMediaPublisher.c
+  AuraMediaPublisher.h
+  AuraTpmCrbPublisher.c
+  AuraTpmCrbPublisher.h
 
 [Packages]
   MdePkg/MdePkg.dec

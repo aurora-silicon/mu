@@ -19,6 +19,8 @@ unpowered root complex, or J516s reporting J514s's interrupt aliases.
 
 from pathlib import Path
 import re
+import subprocess
+import tempfile
 import unittest
 
 
@@ -28,6 +30,7 @@ BOARD_DSC_INC = BOARD / "J514sBoardPkg.dsc.inc"
 BOARD_TABLES_INF = BOARD / "AcpiTables/DeviceAcpiTables.inf"
 BOARD_DSDT = BOARD / "AcpiTables/DSDT.asl"
 PLATFORM_DSC = ROOT / "Platform/MacBookPro14M3ProPkg/MacBookPro14M3Pro.dsc"
+T6030_DSC_INC = ROOT / "Silicon/Apple/T6030FamilyPkg/T6030FamilyPkg.dsc.inc"
 T6030_TABLES_INF = ROOT / "Silicon/Apple/T6030FamilyPkg/AcpiTables/CPUAcpiTables.inf"
 TYPEC_DRIVER = ROOT / (
     "Silicon/Apple/AppleSiliconPkg/Drivers/AppleUsbTypeCBringupDxe/AppleUsbTypeCBringupDxe.c"
@@ -58,6 +61,19 @@ def pcd_value(dsc: Path, pcd: str) -> str | None:
     return value
 
 
+def preprocess_dsdt(dsdt: Path) -> str:
+    inc = ROOT / "Silicon/Apple/AppleSiliconPkg/Include"
+    with tempfile.TemporaryDirectory() as td:
+        fake_inc = Path(td)
+        (fake_inc / "IndustryStandard").mkdir(parents=True, exist_ok=True)
+        (fake_inc / "IndustryStandard/Acpi65.h").write_text("", encoding="utf-8")
+        return subprocess.run(
+            ["clang", "-E", "-P", "-x", "c", f"-I{inc}", f"-I{fake_inc}", f"-I{dsdt.parent}",
+             "-DNTASI_SOC_HAS_PCIE=1", str(dsdt)],
+            capture_output=True, text=True, check=True,
+        ).stdout
+
+
 class J514sPackagingContract(unittest.TestCase):
     def test_board_carries_no_fadt(self) -> None:
         self.assertNotIn("FADT.aslc", sources(BOARD_TABLES_INF))
@@ -75,7 +91,7 @@ class J514sPackagingContract(unittest.TestCase):
         self.assertEqual(pcd_value(BOARD_DSC_INC, PCIE_PCD), "TRUE")
         self.assertRegex(PLATFORM_DSC.read_text(),
                          r"DEFINE NTASI_ENABLE_WIRELESS_DART_HANDOFF = 1\b")
-        dsdt = BOARD_DSDT.read_text()
+        dsdt = preprocess_dsdt(BOARD_DSDT)
         self.assertRegex(dsdt, r"Name \(PCEN, Zero\)")
         pci0 = dsdt[dsdt.index("Device (PCI0)"):]
         pci0 = pci0[:pci0.index("Device (", len("Device (PCI0)"))]
@@ -88,11 +104,7 @@ class J514sPackagingContract(unittest.TestCase):
                 continue
             with self.subTest(board=dsc_inc.parent.name):
                 dsdt = dsc_inc.parent / "AcpiTables/DSDT.asl"
-                text = dsdt.read_text()
-                for inc in re.findall(r'(?m)^\s*#include\s+"([^"]+)"', text):
-                    target = (dsdt.parent / inc).resolve()
-                    if target.is_file():
-                        text += "\n" + target.read_text()
+                text = preprocess_dsdt(dsdt)
                 self.assertRegex(text, r"Name \(PCEN, Zero\)")
 
     def test_typec_quirks_are_board_pcds(self) -> None:
@@ -113,6 +125,20 @@ class J514sPackagingContract(unittest.TestCase):
         match = re.fullmatch(r'"([ -~]*)"', value)
         self.assertIsNotNone(match, value)
         self.assertTrue(0 < len(match.group(1)) <= 11, value)
+
+    def test_t6030_s4_memory_type_bins_hardened(self) -> None:
+        expected_min = {
+            "gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiRuntimeServicesData": 600,
+            "gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiRuntimeServicesCode": 300,
+            "gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiACPIReclaimMemory": 512,
+            "gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiACPIMemoryNVS": 256,
+            "gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiReservedMemoryType": 2048,
+        }
+        for pcd, minimum in expected_min.items():
+            with self.subTest(pcd=pcd):
+                raw = pcd_value(T6030_DSC_INC, pcd)
+                self.assertIsNotNone(raw, f"{pcd} missing from {T6030_DSC_INC}")
+                self.assertGreaterEqual(int(raw, 0), minimum)
 
 
 if __name__ == "__main__":

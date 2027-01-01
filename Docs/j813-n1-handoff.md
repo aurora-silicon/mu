@@ -18,9 +18,11 @@ or proof of firmware authenticity.
 - Any present function with bus mastering enabled, active ROM firmware, a
   protected/live DART stream, unsupported translation geometry or failed MMIO
   read must withhold the device. Mu must never reset or repair these states.
-- Six exclusive, fixed resources must be emitted exactly as the Windows bus
-  expects, with no translated addresses, seventh resource or generic PCI root.
-  A generic PCI root/MCFG must not describe the same controller.
+- Six exclusive, fixed memory resources plus the single exclusive
+  edge-triggered Wi-Fi MSI interrupt (GSIV 950, mapped by Aura from AIC line
+  1741) must be emitted exactly as the Windows bus expects, with no translated
+  addresses, extra memory resource, or generic PCI root. A generic PCI
+  root/MCFG must not describe the same controller.
 - The normal profile must retain its previous ACPI inventory. The handoff gate
   applies only to the SSDT with the dedicated OEM table ID, not to unrelated
   ACPI tables or boot devices.
@@ -93,7 +95,8 @@ validator with address/undefined-behavior sanitizers, exercises 21 handoff and
 register-census scenarios, compiles the real SSDT twice, and evaluates its HID,
 status, cache-coherency and resource objects in ACPICA. It independently checks
 all six binary QWord resource descriptors, including fixed/exclusive flags,
-zero translation, ranges and the final EndTag. Its JSON receipt records source
+zero translation and ranges, the single exclusive edge-triggered Extended
+Interrupt descriptor (GSIV 950), and the final EndTag. Its JSON receipt records source
 copies and hashes, commands, per-case MMIO traces, submodule revisions, compiled
 AML, and interpreter logs. ACPICA 20260408 may report outstanding interpreter
 cache allocations at process exit; the runner checks the evaluated values and

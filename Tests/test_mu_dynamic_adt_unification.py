@@ -929,6 +929,8 @@ static const char *g_target_type = NULL;
 static const char *g_ipd_pwr_seq_node = NULL;
 static size_t      g_ipd_pwr_seq_len = 0;
 static bool        g_has_afe_reset = false;
+static UINT32      g_afe_reset_offer = 0;
+static size_t      g_afe_reset_offer_len = 0;
 
 static dt_node_t *dt_get(const char *Name) {
   if (!strcmp(Name, "/")) return &n_root;
@@ -956,6 +958,10 @@ static void *dt_prop(dt_node_t *Node, const char *Key, UINTN *Len) {
     if (Len) *Len = g_ipd_pwr_seq_len;
     return dummy_fn;
   }
+  if (Node == &n_chosen && !strcmp(Key, "aura,mtp-afe-reset-hvc-v1") && g_afe_reset_offer_len) {
+    if (Len) *Len = g_afe_reset_offer_len;
+    return &g_afe_reset_offer;
+  }
   if (!strcmp(Key, "function-afe-reset") && g_has_afe_reset && Node == &n_dcmt) {
     if (Len) *Len = sizeof(dummy_fn);
     return dummy_fn;
@@ -963,6 +969,7 @@ static void *dt_prop(dt_node_t *Node, const char *Key, UINTN *Len) {
   return NULL;
 }
 static void *dt_node_prop(dt_node_t *N, const char *K, UINTN *L) { return dt_prop(N, K, L); }
+#include "IndustryStandard/AuraMtpAfeReset.h"
 static int dt_node_reg(dt_node_t *N, UINT32 I, UINT64 *B, UINT64 *S) { (void)N; (void)I; (void)B; (void)S; return 1; }
 
 #include "mtp_unit.inc"
@@ -1011,6 +1018,20 @@ int main(void) {
     g_ipd_pwr_seq_len = 0;
     assert(!MtpBoardRequiresSmcGpioReset());
   }
+
+  /* M3: only Aura's own flag offers the AFE reset call, never the ADT line alone */
+  reset_mtp();
+  g_has_afe_reset = true;
+  assert(!AuraMtpAfeResetOffered());
+  g_afe_reset_offer = 1;
+  g_afe_reset_offer_len = 4;
+  assert(AuraMtpAfeResetOffered());
+  g_afe_reset_offer = 0;
+  assert(!AuraMtpAfeResetOffered());
+  g_afe_reset_offer = 1;
+  g_afe_reset_offer_len = 2;
+  assert(!AuraMtpAfeResetOffered());
+  g_afe_reset_offer_len = 0;
 
   printf("{\"suite\":\"mtp-dynamic-adt\",\"result\":\"passed\"}\n");
   return 0;

@@ -35,6 +35,7 @@
   HobLib
   ArmMmuLib
   AppleDTLib
+  NtasiWirelessReservationLib
   PrintLib
 
 [Guids]
@@ -71,5 +72,10 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferAddress
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferSize
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount
+
+[PatchPcd]
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleWirelessDartPageTableBase
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleWirelessDartPageTableSize
+
 [Depex]
   TRUE

@@ -24,6 +24,9 @@ DefinitionBlock ("N1.aml", "SSDT", 2, "AURORA", "AURA813N", 1)
                     NonCacheable, ReadWrite, 0, 0x39A000300, 0x39A000303, 0, 4)
                 QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
                     NonCacheable, ReadWrite, 0, 0xB80000000, 0xB805FFFFF, 0, 0x600000)
+                // Port 0, MSI vector 0 (AIC line 1741, which Aura maps to 950). The bus
+                // driver turns every vector of the Wi-Fi function into this one edge.
+                Interrupt (ResourceConsumer, Edge, ActiveHigh, Exclusive) { 950 }
             })
         }
     }

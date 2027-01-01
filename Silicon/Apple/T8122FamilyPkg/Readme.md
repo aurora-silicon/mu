@@ -34,9 +34,9 @@ public m1n1 boot log of a 16GB J613 (Board-ID 0x30) and "ADT" the public macOS
 
 1. **CSRT.** J613's is in `Platform/J613BoardPkg`, and Windows runs with it.
    The other boards have none: each needs its own board ID and USB aliases.
-2. **Boot-args, ADT and SEC stack.** At the offsets the proven families use,
-   which need more than 12GB of DRAM and work on a 16GB J613. 8GB machines need
-   different ones.
+2. **Boot-args, ADT and SEC stack.** Placed inside the first 8 GiB of DRAM
+   (`0x10120000000`, `0x10120004000`, `0x10140000000`, matching T811X/T8140)
+   so both 8 GiB and >= 16 GiB M3 SKUs boot without faulting in SEC/PrePi.
 3. **SART version.** The J613 ADT says 3. `PcdAppleSartVersion` is still the
    generated 2; no module reads it.
 4. **The bin.** The core count above is the die. `AcpiPlatformDxe` trims the

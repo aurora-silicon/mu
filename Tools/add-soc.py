@@ -243,7 +243,7 @@ def gen_dsc_inc(name, facts, socs):
   #
   gArmTokenSpaceGuid.PcdArmArchTimerSecIntrNum|19
   gArmTokenSpaceGuid.PcdArmArchTimerIntrNum|17
-  gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum|20
+  gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum|26
   gArmTokenSpaceGuid.PcdArmArchTimerVirtIntrNum|18
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSartVersion|2
 
@@ -488,7 +488,8 @@ def gen_topology_header(name, facts, socs, boot_uid=0):
 #define {p}_GTDT_SECURE_EL1_GSIV    19
 #define {p}_GTDT_NONSECURE_EL1_GSIV 17
 #define {p}_GTDT_VIRTUAL_EL1_GSIV   18
-#define {p}_GTDT_NONSECURE_EL2_GSIV 20
+#define {p}_GTDT_NONSECURE_EL2_GSIV 26
+#define {p}_GTDT_VIRTUAL_EL2_GSIV   28
 
 //
 // Interrupt controller base, from the device tree. The geometry that goes with
@@ -631,7 +632,7 @@ def gen_madt(name, facts, socs, boot_uid=0):
         return (f"    EFI_ACPI_6_3_GICC_STRUCTURE_INIT( // {e['label']}\n"
                 f"        {e['uid']}, {e['uid']}, GET_MPIDR({e['aff'][0]}, {e['aff'][1]}, "
                 f"{e['aff'][2]}, {e['aff'][3]}), EFI_ACPI_6_3_GIC_ENABLED,\n"
-                f"        {p}_PMU_IRQ_UNKNOWN, 0, 0, 0, 25, 0 /* GicRBase */, {e['eff']}, 0),")
+                f"        {p}_PMU_IRQ, 0, 0, 0, 25, 0 /* GicRBase */, {e['eff']}, 0),")
 
     return f"""/**
  * Multiple APIC Description Table for the Apple {', '.join(s.upper() for s in socs)} family.
@@ -649,12 +650,9 @@ def gen_madt(name, facts, socs, boot_uid=0):
 #include "{p}Topology.h"
 
 //
-// PMU interrupt indices. Asahi's tree expresses these as AIC_CPU_PMU_E /
-// AIC_CPU_PMU_P fiq-index affinities rather than plain GSIVs, so there is no
-// number here to copy. 0 means "no PMU interrupt", which is the honest
-// representation. Do not import the values from another SoC package.
+// Standard ARMv8 PMU PPI (GSIV 23); Windows hvaa64.exe requires a PPI in [16..31].
 //
-#define {p}_PMU_IRQ_UNKNOWN 0
+#define {p}_PMU_IRQ 23
 
 #define MADT_GICR_INIT()  {{                                                    \\
    EFI_ACPI_6_4_GICR,                        /* Type */                       \\
@@ -1141,6 +1139,7 @@ def gen_memory_init_inf(name: str) -> str:
   HobLib
   ArmMmuLib
   AppleDTLib
+  NtasiWirelessReservationLib
   PrintLib
 
 [Guids]
@@ -1174,6 +1173,10 @@ def gen_memory_init_inf(name: str) -> str:
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferSize
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount
 
+[PatchPcd]
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleWirelessDartPageTableBase
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleWirelessDartPageTableSize
+
 [Depex]
   TRUE
 """
@@ -1183,9 +1186,9 @@ def emit_shared_wrappers(name, facts):
     """Emit thin MemoryInitPeiLib and GTDT wrappers without copying a template.
 
     MsPlatformDevicesLib is shared directly from AppleSiliconPkg, GTDT uses the
-    shared AppleGtdtTable.h header defaults (no J813 EL2-28 leak), and
-    MemoryInitPeiLib wraps AppleMemoryInitPeiCommon.c.inc with a clean INF
-    (no J813 GPU-pool PCD leak).
+    shared AppleGtdtTable.h header defaults (including Virtual EL2 Timer GSIV
+    28 for nested Hyper-V), and MemoryInitPeiLib wraps
+    AppleMemoryInitPeiCommon.c.inc with a clean INF (no J813 GPU-pool PCD leak).
     """
     dst = SILICON / f"{name}FamilyPkg"
     mem_dir = dst / "Library/MemoryInitPeiLib"

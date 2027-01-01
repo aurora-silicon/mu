@@ -13,4 +13,5 @@ VOID AuroraBiosHandleKey (AURORA_BIOS_STATE *State, AURORA_BIOS_KEY Key) { (void
 VOID AuroraBiosHandleMouseDelta (AURORA_BIOS_STATE *State, INT32 Dx, INT32 Dy, BOOLEAN LeftDown) { (void)State; (void)Dx; (void)Dy; (void)LeftDown; }
 VOID AuroraBiosHandleMouseMove (AURORA_BIOS_STATE *State, INT32 NewX, INT32 NewY, BOOLEAN LeftDown) { (void)State; (void)NewX; (void)NewY; (void)LeftDown; }
 
+#define AURORA_CSM_MTP_PM2_RESET
 #include "../AuroraBios/AuroraMtpInput.c"

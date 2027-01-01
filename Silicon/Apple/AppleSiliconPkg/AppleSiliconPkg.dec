@@ -17,6 +17,8 @@
   gAppleMtpConsoleDevicePathGuid = { 0x73c9e2d4, 0x84a1, 0x4f2b, { 0x9e, 0x3a, 0x1d, 0x5c, 0x6f, 0x8a, 0x20, 0xb4 } }
   gAppleSpi3HidDevicePathGuid = { 0xee44d04a, 0xa14f, 0x4ec4, { 0x9b, 0xbb, 0xb0, 0x5a, 0x44, 0x94, 0x7b, 0xc0 } }
   gAuroraSecBootStateGuid = { 0x8a3d5f12, 0x4b7e, 0x4c91, { 0x92, 0x15, 0x6e, 0x3a, 0x7c, 0x0b, 0x44, 0xd9 } }
+  # Volatile variables that tell the OS what this boot supports: AuroraHibernation.
+  gAuroraPlatformStateGuid = { 0x2517050c, 0x308e, 0x4e4f, { 0x94, 0x96, 0xc4, 0x6c, 0xa1, 0x87, 0x15, 0x10 } }
   
 [Protocols]
   # Private read-only view of AppleANS' EFI_BLOCK_IO_PROTOCOL implementation.
@@ -189,7 +191,8 @@
   # The board DSDT defines \_SB.PCEN and gates PCI0 on it: AcpiPlatformDxe sets
   # PCEN, and publishes MCFG, only when PEI published the wireless DART
   # reservation HOB, i.e. it authenticated the NWH2 descriptor Aura writes after
-  # powering the PCIe root complex. Needs NTASI_ENABLE_WIRELESS_DART_HANDOFF.
+  # powering the PCIe root complex. PEI validates NWH2 unconditionally across
+  # all SoCs (failing closed when absent or unmapped).
   gAppleSiliconPkgTokenSpaceGuid.PcdApplePcieHandoffAcpiPolicy|FALSE|BOOLEAN|0x00004794
   # USB2 PHY host-mode bring-up on ATC ports with a USB2 event block, for boards
   # whose USB2 goes through an eUSB2 repeater (J514s). The defaults keep the
@@ -324,10 +327,11 @@
   # PcdFrameBufferAddress above: MemoryInitPeiLib.c derives both values at
   # boot from boot-args (mem_size_actual) and PcdSystemMemoryBase/Size,
   # the same live inputs SystemMemoryTop already comes from, and
-  # AcpiPlatformDxe reads the result back to publish DRT0. Zero/zero means
-  # "not derived this boot" (NTASI_ENABLE_WIRELESS_DART_HANDOFF built out,
-  # or the boot-args inputs did not clear m1n1's own reservation
-  # validator) -- never a signal to fall back to a guessed address.
+  # AcpiPlatformDxe reads the result back via the reservation HOB to publish
+  # DRT0. Zero/zero means "not derived or authenticated this boot" (e.g., no
+  # NWH2 descriptor installed, standalone HV without mapped RAM-HIGH, or the
+  # boot-args/carveout inputs did not clear validation) -- never a signal to
+  # fall back to a guessed address.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleWirelessDartPageTableBase|0x0|UINT64|0x00003910
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleWirelessDartPageTableSize|0x0|UINT32|0x00003911
 

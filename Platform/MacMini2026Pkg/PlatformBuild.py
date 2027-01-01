@@ -5,7 +5,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from PlatformBuildCommon import make_platform, stuart_main
 
 PLATFORM = "MacMini2026"
-DEVICE = None
+DEVICE = "j873"
 SettingsManager, PlatformBuilder = make_platform(PLATFORM, DEVICE)
 
 if __name__ == "__main__":

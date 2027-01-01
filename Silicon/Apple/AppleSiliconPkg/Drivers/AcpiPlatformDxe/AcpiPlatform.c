@@ -63,8 +63,9 @@
 #include "AuraLps0Publisher.h"
 #include "AuraRtcPublisher.h"
 #include "AuraMesaPublisher.h"
-#include "AuraMediaPublisher.h"
 #include "AuraDcpExtAcpiPublisher.h"
+#include "AuraMediaPublisher.h"
+#include "AuraTpmCrbPublisher.h"
 
 #include <AuroraNv2Ctl.h>
 
@@ -1036,8 +1037,10 @@ Done:
   return Status;
 }
 
-// The manual-DVFS owner SSDT is absent unless Aura explicitly transfers
-// ownership. Legacy and malformed markers never enable it.
+// Retired manual-DVFS owner SSDTs (*CPUF: legacy AURA8142 / NTAS0031) are
+// always withheld fail-closed. AppleCpuFreqPep is a boot-start Windows PEP
+// (PoFxRegisterPlugin) that reads CPU cluster topology directly from Aura's
+// live ADT and accepts only ACPI0007 processor nodes.
 STATIC
 BOOLEAN
 AppleCpuFreqTableAdmitted (
@@ -1045,36 +1048,15 @@ AppleCpuFreqTableAdmitted (
   IN UINTN                              Size
   )
 {
-  CONST VOID  *Property;
-  UINTN       Length;
-  UINT32       Value;
-
   if (Size < sizeof (*Table)) {
     return FALSE;
   }
-  if ((Table->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')) ||
-      !FixedPcdGetBool (PcdAppleCpuFreqAcpiPolicy) ||
-      (CompareMem ((CONST CHAR8 *)&Table->OemTableId + 4, "CPUF", 4) != 0))
+  if ((Table->Signature == SIGNATURE_32 ('S', 'S', 'D', 'T')) &&
+      (CompareMem ((CONST CHAR8 *)&Table->OemTableId + 4, "CPUF", 4) == 0))
   {
-    return TRUE;
-  }
-  Property = dt_get_prop ("/chosen", "aura,windows-cpufreq-v1", &Length);
-  if ((Property == NULL) || (Length != sizeof (Value))) {
+    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura CPU frequency: withholding retired CPUF SSDT (handled by boot-start PEP)\n"));
     return FALSE;
   }
-  CopyMem (&Value, Property, sizeof (Value));
-  if (Value != 1) {
-    return FALSE;
-  }
-  Property = dt_get_prop ("/chosen", "chip-id", &Length);
-  if ((Property == NULL) || (Length != sizeof (Value))) {
-    return FALSE;
-  }
-  CopyMem (&Value, Property, sizeof (Value));
-  if (Value != FixedPcdGet32 (PcdAppleSocIdentifier)) {
-    return FALSE;
-  }
-  DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura CPU frequency: SoC 0x%x manual ownership; publishing AURA8142\n", Value));
   return TRUE;
 }
 
@@ -1306,7 +1288,10 @@ AppleJ804MediaTableAdmitted (
       EFI_ACPI_6_5_PCI_EXPRESS_MEMORY_MAPPED_CONFIGURATION_SPACE_BASE_ADDRESS_DESCRIPTION_TABLE_SIGNATURE)
   {
     if (CompareMem (&Table->OemTableId, "J714SDXC", 8) == 0) {
-      RequiredCap = J804_MEDIA_CAP_SDXC;
+      RequiredCap = J804_MEDIA_CAP_SDXC |
+                    J804_MEDIA_CAP_TBT0 |
+                    J804_MEDIA_CAP_TBT1 |
+                    J804_MEDIA_CAP_TBT2;
     } else {
       return TRUE;
     }
@@ -1784,19 +1769,6 @@ AcpiPlatformEntryPoint (
     }
   }
 
-#if NTASI_ENABLE_DISPLAY_ACPI_PUBLICATION && (NTASI_GPU_ACPI_HID != 24)
-  // NTAS0070 must be generated from the live boot framebuffer. dxgkrnl marks
-  // a POST display PDO only when one translated memory resource contains the
-  // boot framebuffer interval; a static ASL table cannot satisfy that rule.
-  if (AuraGpuDynamicFallbackAllowed (StaticGpuTableSeen, StaticGpuTableInstalled)) {
-    Status = NtasiInstallDisplayTable (AcpiTable);
-    if (EFI_ERROR (Status) && (Status != EFI_NOT_FOUND)) {
-      DEBUG ((DEBUG_ERROR, "AppleDisplay ACPI: SSDT installation failed: %r\n", Status));
-      return EFI_ABORTED;
-    }
-  }
-#endif
-
   // Publish ANS after the static namespace has been installed.  Failure is
   // fatal when the ADT contains ANS: silently omitting the boot controller
   // would make the Windows storage driver impossible to bind.
@@ -1909,6 +1881,14 @@ AcpiPlatformEntryPoint (
     DEBUG ((DEBUG_ERROR, "Aura LPS0 ACPI: SSDT installation failed: %r\n", Lps0AcpiStatus));
   }
 
+  // Publish the TPM 2.0 CRB (TPM2 table + \_SB.TPM0, _HID "MSFT0101") only
+  // when the host announced /chosen/aura,tpm-base for an attached CRB.
+  // Non-fatal by construction: a boot without a TPM is unchanged.
+  EFI_STATUS  TpmAcpiStatus = AuraInstallTpmTables (AcpiTable);
+  if (EFI_ERROR (TpmAcpiStatus) && (TpmAcpiStatus != EFI_NOT_FOUND)) {
+    DEBUG ((DEBUG_ERROR, "Aura TPM ACPI: TPM2/MSFT0101 installation failed: %r\n", TpmAcpiStatus));
+  }
+
   // Publish universal ACPI Time and Alarm Device (\_SB.AWAC, _HID ACPI000E)
   // SSDT only when Aura advertises /chosen/aura,rtc-tad-v1 == 1.
   EFI_STATUS  RtcAcpiStatus = AuraInstallRtcTable (AcpiTable);
@@ -1924,19 +1904,19 @@ AcpiPlatformEntryPoint (
     DEBUG ((DEBUG_ERROR, "Aura MESA ACPI: SSDT installation failed: %r\n", MesaAcpiStatus));
   }
 
-  // Publish resourceless AVD (\_SB.AVD0, _HID "AURAAVD0") and AVE (\_SB.AVE0,
-  // _HID "AURAAVE0") SSDTs when live ADT exposes /arm-io/avd* or /arm-io/ave*.
-  // Non-fatal by construction (empty _CRS, no IRQ).
+  // Publish the external DisplayPort (DPE0 / AURA8181) and its audio (DPAU /
+  // AURA8183) SSDTs when the dcpext/admac-dispext nodes are present in the ADT.
+  EFI_STATUS  DcpExtStatus = AuraInstallDcpExtTables (AcpiTable);
+  if (EFI_ERROR (DcpExtStatus) && (DcpExtStatus != EFI_NOT_FOUND)) {
+    DEBUG ((DEBUG_ERROR, "Aura DcpExt/DpAudio ACPI: SSDT installation failed: %r\n", DcpExtStatus));
+  }
+
+  // Publish resourceless media engine SSDTs (AURAAVD0, AURAAVE0, AURAJPG0,
+  // AURAPRS0, AURASCL0) when live ADT exposes enabled /arm-io/{avd,ave,jpeg,
+  // prores/apr,scaler}* nodes. Non-fatal by construction (empty _CRS, no IRQ).
   EFI_STATUS  MediaAcpiStatus = AuraInstallMediaTables (AcpiTable);
   if (EFI_ERROR (MediaAcpiStatus) && (MediaAcpiStatus != EFI_NOT_FOUND)) {
     DEBUG ((DEBUG_ERROR, "Aura Media ACPI: SSDT installation failed: %r\n", MediaAcpiStatus));
-  }
-
-  // Publish external DisplayPort/HDMI audio (\_SB.DPAU, _HID "AURA8183") SSDT
-  // from live ADT /arm-io/admac-dispext* discovery. Non-fatal by construction.
-  EFI_STATUS  DpauAcpiStatus = AuraInstallDcpExtAudioTable (AcpiTable);
-  if (EFI_ERROR (DpauAcpiStatus) && (DpauAcpiStatus != EFI_NOT_FOUND)) {
-    DEBUG ((DEBUG_ERROR, "Aura DPAU ACPI: SSDT installation failed: %r\n", DpauAcpiStatus));
   }
 
   //

@@ -6,6 +6,8 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 #
 
+!include GenericBoardPkg/GenericBoardPkg.dsc.inc
+
 [PcdsFixedAtBuild.common]
   # Three Type-C / Thunderbolt DWC3 controllers (usb-drd0..2) behind six DARTs.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Controllers|3
@@ -48,7 +50,6 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrResetBase|0x350700510
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieStBase|0x350700568
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieStSysBase|0x3507005b0
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieSt1SysBase|0x0
 
   # J514s DSDT (AUSD/X*EN) and MTP SSDT participate in Aura runtime policies.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsbDisabledAcpiPolicy|TRUE

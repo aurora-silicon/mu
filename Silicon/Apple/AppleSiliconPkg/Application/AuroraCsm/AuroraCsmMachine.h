@@ -14,6 +14,25 @@
 #define AURORA_CSM_MACHINE_H_
 
 #include "AuroraCsmTypes.h"
+#ifdef G7_ACCEL2D
+typedef struct {
+  volatile CSM_U32 Status;        // BAR2 +0x618: G7_2D_STATUS_*
+  CSM_U32          Caps;          // BAR2 +0x614: G7_2D_CAP_*
+  CSM_U32          DescLo;        // BAR2 +0x61C: 64 KiB desc page GPA [31:0]
+  CSM_U32          DescHi;        // BAR2 +0x620: 64 KiB desc page GPA [63:32]
+  CSM_U64          DescGpa;       // Combined 64-bit guest physical address
+  CSM_U32          SubmittedSeq;  // BAR2 +0x624: last accepted submit seq
+  volatile CSM_U32 DoneSeq;       // BAR2 +0x628: last retired batch seq
+  volatile CSM_U32 LastErr;       // BAR2 +0x62C: last G7_2D_ERR_*
+  CSM_U32          SyncArg;       // BAR2 +0x634: surf_id argument for SYNC_OP
+  CSM_U32          LastSyncOp;    // BAR2 +0x630: last sync opcode
+  CSM_U32          PendingKind;   // 0=none, 1=submit, 2=sync
+  CSM_U32          PendingSeq;    // Snapshot of submit seq
+  CSM_U32          PendingSyncOp; // Snapshot of sync opcode
+  CSM_U32          PendingSyncArg;// Snapshot of sync arg
+  CSM_U64          PendingDescGpa;// Snapshot of desc GPA
+} G7_ACCEL2D_STATE;
+#endif
 #include "AuroraCsmNetPxe.h"
 #ifdef AURORA_CSM_ENABLE_PCNET
 #include "AuroraCsmPcnet.h"
@@ -40,6 +59,13 @@
 #define CSM_GPA_PCI_HOLE_BASE  0xC0000000ULL  // 3 GiB PCI MMIO hole
 #define CSM_GPA_LFB_BASE       0xE0000000ULL  // 16 MiB VBE/GOP Linear FB
 #define CSM_GPA_LFB_SIZE       0x01000000ULL
+#define CSM_GPA_DISPI_BASE     0xFEBC0000u    // VGA BAR2, 4 KiB
+#define CSM_IRQ_VGA            10u            // 00:02.0 INTA# -> APIC GSI 10 (PIC LNKB)
+#define CSM_IRQ_SRC_VGA        6u             // Distinct CsmIrqSetSource slot (0..5 used)
+#define CSM_VGA_WDDM_ID        0x47375731u    // 'G7W1'
+#define CSM_VGA_WDDM_IRQ_FENCE (1u << 0)
+#define CSM_VGA_WDDM_IRQ_VSYNC (1u << 1)
+#define CSM_VGA_WDDM_IRQ_MASK  (CSM_VGA_WDDM_IRQ_FENCE | CSM_VGA_WDDM_IRQ_VSYNC)
 #define CSM_GPA_AHCI_ABAR      0xFEBF0000ULL  // 16 KiB AHCI 1.3 ABAR
 #define CSM_GPA_AHCI_SIZE      0x00004000ULL
 #define CSM_GPA_IOAPIC_BASE    0xFEC00000ULL  // I/O APIC MMIO
@@ -383,6 +409,7 @@ typedef struct {
 #ifdef AURORA_CSM_ENABLE_PCNET
   CSM_U8             UsePcnet;         // 0=default (e1000 unless AURORA_CSM_PCNET_DEFAULT), 1=PCnet, 2=e1000
 #endif
+  CSM_U32            IdeIrqDelayUs;    // 0=assert legacy IDE INTRQ synchronously (default); else delay in microseconds
 } CSM_HOST_OPS;
 
 #define CSM_MAX_VCPUS 4u
@@ -535,6 +562,7 @@ typedef struct {
   CSM_BOOL MouseReporting;
   CSM_U8   MouseId;
   CSM_U8   MouseSampleRate;
+  CSM_U8   MouseResolution;
   CSM_U8   MouseExpectData;
   CSM_U8   MouseMagicIdx;
   CSM_U8   OutBuf[CSM_PS2_QSIZE];
@@ -571,6 +599,13 @@ typedef struct {
   CSM_BOOL LfbTlbMapped;    // True once LFB (0xE0000000) is cached directly in TlbWrite
   CSM_U32  *RenderBuf;      // Width * Height XRGB8888 output for PresentFb
   CSM_U32  RenderCapPixels;
+  CSM_U32  WddmIrqPending;      // BAR2 +0x604: bit0=fence, bit1=vsync (W1C)
+  CSM_U32  WddmIrqEnable;       // BAR2 +0x608: bit0=fence, bit1=vsync mask
+  CSM_U32  WddmCompletedFence;  // BAR2 +0x60C: last completed fence doorbell
+  CSM_U64  WddmVsyncNextNs;     // Next virtual 60 Hz VSync timestamp when bit1 enabled
+#ifdef G7_ACCEL2D
+  G7_ACCEL2D_STATE G7Accel2d;
+#endif
 } CSM_VGA_STATE;
 
 // AHCI 1.3 Port State (Port 0 = ATAPI CD-ROM, Port 1 = SATA HDD)
@@ -617,6 +652,8 @@ typedef struct {
   CSM_U32  AtapiCmdPos;
   CSM_U8   AtapiDma;
   CSM_U8   SenseKey, Asc, Ascq;
+  CSM_BOOL IrqDeferred;       // INTRQ assertion scheduled for IrqDeadlineNs
+  CSM_U64  IrqDeadlineNs;
 } CSM_IDE_CHAN;
 
 typedef struct {
@@ -795,6 +832,7 @@ typedef struct CSM_MACHINE {
   CSM_PXE_STATE    Pxe;
   CSM_HDA_STATE    Hda;
   CSM_SB16_STATE   Sb16;
+  CSM_ISA_DMA_STATE IsaDma;
   CSM_XHCI_STATE   Xhci;
   CSM_UHCI_STATE   Uhci;
   CSM_BIOS_STATE   Bios;
@@ -957,6 +995,8 @@ void     CsmPhysWrite64(CSM_MACHINE *M, CSM_U64 PhysAddr, CSM_U64 Val);
 // Linear memory access (checks segmentation/canonical + paging + TLB, latches #PF/#GP on fault)
 CSM_BOOL CsmLinearTranslate(CSM_MACHINE *M, CSM_U64 LinearAddr, CSM_BOOL IsWrite,
                             CSM_BOOL IsExec, CSM_BOOL IsUser, CSM_U64 *PhysOut);
+CSM_BOOL CsmBiosRead(CSM_MACHINE *M, CSM_U64 Address, CSM_U32 Size, void *Out);
+CSM_BOOL CsmBiosWrite(CSM_MACHINE *M, CSM_U64 Address, CSM_U32 Size, const void *In);
 CSM_BOOL CsmMemRead(CSM_MACHINE *M, X86_SEG_ID Seg, CSM_U64 Offset, CSM_U32 Size, void *Out);
 CSM_BOOL CsmMemWrite(CSM_MACHINE *M, X86_SEG_ID Seg, CSM_U64 Offset, CSM_U32 Size, const void *In);
 CSM_BOOL CsmFetchBytes(CSM_MACHINE *M, CSM_U64 Rip, CSM_U32 Size, CSM_U8 *Out);
@@ -1137,6 +1177,8 @@ CSM_U32  CsmIoApicRead(CSM_MACHINE *M, CSM_U32 Off);
 void     CsmIoApicWrite(CSM_MACHINE *M, CSM_U32 Off, CSM_U32 Val);
 CSM_U64  CsmHpetRead(CSM_MACHINE *M, CSM_U32 Off, CSM_U32 Size);
 void     CsmHpetWrite(CSM_MACHINE *M, CSM_U32 Off, CSM_U32 Size, CSM_U64 Val);
+CSM_BOOL CsmVgaDispiMmio(CSM_MACHINE *M, CSM_U64 Addr, CSM_U8 *Read, const CSM_U8 *Write);
+CSM_BOOL CsmVgaWddmMmio(CSM_MACHINE *M, CSM_U64 Addr, CSM_U8 *Read, const CSM_U8 *Write);
 void     CsmVgaPresentIfDirty(CSM_MACHINE *M);
 void     CsmVgaSetMode(CSM_MACHINE *M, CSM_U32 Width, CSM_U32 Height, CSM_U32 Bpp, CSM_BOOL Vbe);
 CSM_U8   CsmVgaPlanarRead(CSM_MACHINE *M, CSM_U32 Offset);
@@ -1147,6 +1189,7 @@ void     CsmStorageInit(CSM_MACHINE *M);
 CSM_U32  CsmAhciRead(CSM_MACHINE *M, CSM_U32 Off);
 void     CsmAhciWrite(CSM_MACHINE *M, CSM_U32 Off, CSM_U32 Val);
 void     CsmAhciTick(CSM_MACHINE *M, CSM_U64 NowNs);
+void     CsmIdeTick(CSM_MACHINE *M, CSM_U64 NowNs);
 CSM_U32  CsmIdeIoRead(CSM_MACHINE *M, CSM_U16 Port, CSM_U32 Size);
 void     CsmIdeIoWrite(CSM_MACHINE *M, CSM_U16 Port, CSM_U32 Size, CSM_U32 Val);
 CSM_U32  CsmIdeBmRead(CSM_MACHINE *M, CSM_U16 Off, CSM_U32 Size);

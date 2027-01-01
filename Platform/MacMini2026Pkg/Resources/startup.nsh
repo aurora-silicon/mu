@@ -1,6 +1,8 @@
 @echo -off
-echo J873_MU_FIRMWARE_READY
-J873BootProbe.efi
-ver
+
+echo ==================== J873-STARTUP-NSH BEGIN ====================
 map -r
-echo Native Mu firmware qualification. Windows PE has not started.
+dir FS1:
+dir FS1:\EFI\BOOT
+FS1:\EFI\BOOT\BOOTAA64.EFI
+echo ==================== J873-STARTUP-NSH END ====================

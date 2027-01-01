@@ -20,12 +20,10 @@
  DefinitionBlock("DSDT.aml", "DSDT", 0x02, "Apple", "J293", 0x8103) {
     Scope(\_SB) {
         //
-        // Cluster low power states. On T8101/T8103, there are only 2 clusters, the P and E core clusters,
-        // so should be easier to track
+        // Processor containers (\_SB.DIE0.CL00..CL01.C000..C007) and \_SB.PLPI
+        // are emitted by T810XFamilyPkg/AcpiTables/Cpus.asl; do not duplicate
+        // them here.
         //
-#define APPLE_LPI_INCLUDE_CLPI_LEGACY  1
-#include <Acpi/AppleLpiStates.asi>
-#undef APPLE_LPI_INCLUDE_CLPI_LEGACY
 
         /*
         Device (XHC0) {
@@ -119,112 +117,5 @@
             }
         }
 
-        //
-        // T8101/T8103 *only* have 1 CPU die, ever, so everything in this node will comprise
-        // most of the SoC.
-        //
-        Device(SOC) {
-            Name(_HID, "ACPI0010") // all "processor containers" must have this HID
-            Name(_UID, Zero) // unique identifier of the container
-
-            //
-            // E-core cluster, typically bootstrap core is here
-            //
-            Device(CLU0) {
-                Name(_HID, "ACPI0010") // all "processor containers" must have this HID
-                Name(_UID, 0x1) // unique identifier of the container
-
-                Device(CPU0) {
-                    Name(_HID, "ACPI0007")
-                    Name(_UID, 0)
-                    Method (_LPI, 0, NotSerialized) {
-                        Return (PLPI)
-                    }
-                    Method (_STA) {
-                        Return (0xF)
-                    }
-                }
-
-                Device(CPU1) {
-                    Name(_HID, "ACPI0007")
-                    Name(_UID, 1)
-                    Method (_LPI, 0, NotSerialized) {
-                        Return (PLPI)
-                    }
-                    Method (_STA) {
-                        Return (0xF)
-                    }
-                }
-                Device(CPU2) {
-                    Name(_HID, "ACPI0007")
-                    Name(_UID, 2)
-                    Method (_LPI, 0, NotSerialized) {
-                        Return (PLPI)
-                    }
-                    Method (_STA) {
-                        Return (0xF)
-                    }
-                }
-                Device(CPU3) {
-                    Name(_HID, "ACPI0007")
-                    Name(_UID, 3)
-                    Method (_LPI, 0, NotSerialized) {
-                        Return (PLPI)
-                    }
-                    Method (_STA) {
-                        Return (0xF)
-                    }
-                }
-            }
-
-            //
-            // P-core cluster.
-            //
-            Device(CLU1) {
-                Name(_HID, "ACPI0010") // all "processor containers" must have this HID
-                Name(_UID, 0x2) // unique identifier of the container
-                Device(CPU4) {
-                    Name(_HID, "ACPI0007")
-                    Name(_UID, 4)
-                    Method (_LPI, 0, NotSerialized) {
-                        Return (PLPI)
-                    }
-                    Method (_STA) {
-                        Return (0xF)
-                    }
-                }
-
-                Device(CPU5) {
-                    Name(_HID, "ACPI0007")
-                    Name(_UID, 5)
-                    Method (_LPI, 0, NotSerialized) {
-                        Return (PLPI)
-                    }
-                    Method (_STA) {
-                        Return (0xF)
-                    }
-                }
-                Device(CPU6) {
-                    Name(_HID, "ACPI0007")
-                    Name(_UID, 6)
-                    Method (_LPI, 0, NotSerialized) {
-                        Return (PLPI)
-                    }
-                    Method (_STA) {
-                        Return (0xF)
-                    }
-                }
-                Device(CPU7) {
-                    Name(_HID, "ACPI0007")
-                    Name(_UID, 7)
-                    Method (_LPI, 0, NotSerialized) {
-                        Return (PLPI)
-                    }
-                    Method (_STA) {
-                        Return (0xF)
-                    }
-                }
-            }
-        }
     }
  }

@@ -1432,7 +1432,7 @@ STATIC CSM_BOOL UefiReadDiskDirect (UEFI_CSM_HOST_CTX *H, CSM_U32 DriveId, CSM_U
       Tmp.BounceSize = H->UsbHddBounceSize;
       return NtfsBlockIoReadAdapter (&Tmp, Off, Len, (UINT8 *)OutBuf) ? CSM_TRUE : CSM_FALSE;
     }
-    if (H->RamDiskHdd != NULL && Off + Len <= H->RamDiskHddSize) {
+    if (H->RamDiskHdd != NULL && Off <= H->RamDiskHddSize && Len <= H->RamDiskHddSize - Off) {
       CopyMem (OutBuf, H->RamDiskHdd + (UINTN)Off, Len);
       return CSM_TRUE;
     }
@@ -1442,7 +1442,7 @@ STATIC CSM_BOOL UefiReadDiskDirect (UEFI_CSM_HOST_CTX *H, CSM_U32 DriveId, CSM_U
 
 STATIC CSM_BOOL UefiWriteDiskDirect (UEFI_CSM_HOST_CTX *H, CSM_U32 DriveId, CSM_U64 Off, CSM_U32 Len, const void *InBuf) {
   if (DriveId == CSM_DRIVE_HDD) {
-    if (H->UsbHddBlk == NULL && H->RamDiskHdd != NULL && Off + Len <= H->RamDiskHddSize) {
+    if (H->UsbHddBlk == NULL && H->RamDiskHdd != NULL && Off <= H->RamDiskHddSize && Len <= H->RamDiskHddSize - Off) {
       CopyMem (H->RamDiskHdd + (UINTN)Off, InBuf, Len);
       return CSM_TRUE;
     }
@@ -1475,6 +1475,11 @@ STATIC void UefiBspService (void *Ctx) {
     }
     __atomic_store_n (&H->BspDiskReq.State, 2u, __ATOMIC_RELEASE);
   }
+#ifdef G7_ACCEL2D
+  if (H->Machine != NULL) {
+    G7Accel2dService (H->Machine);
+  }
+#endif
 }
 
 STATIC CSM_BOOL UefiProxyDiskToBsp (UEFI_CSM_HOST_CTX *H, CSM_U32 DriveId, CSM_U64 Off, CSM_U32 Len, void *Buf, BOOLEAN IsWrite) {

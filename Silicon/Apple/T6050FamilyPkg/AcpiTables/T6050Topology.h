@@ -26,7 +26,8 @@
 #define T6050_GTDT_SECURE_EL1_GSIV      19
 #define T6050_GTDT_NONSECURE_EL1_GSIV   17
 #define T6050_GTDT_VIRTUAL_EL1_GSIV     18
-#define T6050_GTDT_NONSECURE_EL2_GSIV   20
+#define T6050_GTDT_NONSECURE_EL2_GSIV   26
+#define T6050_GTDT_VIRTUAL_EL2_GSIV     28
 
 // Native AIC3 geometry (verified from live J714s ADT).
 #define T6050_AIC3_CHIP_ID              0x6050U
