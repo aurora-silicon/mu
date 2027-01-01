@@ -63,6 +63,7 @@
 #include "AuraLps0Publisher.h"
 #include "AuraRtcPublisher.h"
 #include "AuraMesaPublisher.h"
+#include "AuraDcpExtAcpiPublisher.h"
 #include "AuraMediaPublisher.h"
 #include "AuraTpmCrbPublisher.h"
 
@@ -1909,6 +1910,13 @@ AcpiPlatformEntryPoint (
   EFI_STATUS  MesaAcpiStatus = AuraInstallMesaTable (AcpiTable);
   if (EFI_ERROR (MesaAcpiStatus) && (MesaAcpiStatus != EFI_NOT_FOUND)) {
     DEBUG ((DEBUG_ERROR, "Aura MESA ACPI: SSDT installation failed: %r\n", MesaAcpiStatus));
+  }
+
+  // Publish the external DisplayPort (DPE0 / AURA8181) and its audio (DPAU /
+  // AURA8183) SSDTs when the dcpext/admac-dispext nodes are present in the ADT.
+  EFI_STATUS  DcpExtStatus = AuraInstallDcpExtTables (AcpiTable);
+  if (EFI_ERROR (DcpExtStatus) && (DcpExtStatus != EFI_NOT_FOUND)) {
+    DEBUG ((DEBUG_ERROR, "Aura DcpExt/DpAudio ACPI: SSDT installation failed: %r\n", DcpExtStatus));
   }
 
   // Publish resourceless media engine SSDTs (AURAAVD0, AURAAVE0, AURAJPG0,

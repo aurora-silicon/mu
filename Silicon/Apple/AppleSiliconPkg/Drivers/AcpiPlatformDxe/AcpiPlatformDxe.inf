@@ -53,6 +53,8 @@
   AuraRtcPublisher.h
   AuraMesaPublisher.c
   AuraMesaPublisher.h
+  AuraDcpExtAcpiPublisher.c
+  AuraDcpExtAcpiPublisher.h
   AuraMediaPublisher.c
   AuraMediaPublisher.h
   AuraTpmCrbPublisher.c
