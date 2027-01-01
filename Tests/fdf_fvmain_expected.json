@@ -118,7 +118,8 @@
         "MacBookPro16M5Pro.fdf",
         "MacBookPro2026.fdf",
         "MacBookProLate2025.fdf",
-        "MacMini2024.fdf"
+        "MacMini2024.fdf",
+        "MacMini2026.fdf"
       ],
       "modules": [
         "INF AppleSiliconPkg/Override/Generated/MdeModulePkg/Core/Dxe/DxeMain.inf",

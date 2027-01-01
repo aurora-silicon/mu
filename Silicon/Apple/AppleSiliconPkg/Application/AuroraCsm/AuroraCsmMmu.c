@@ -811,6 +811,12 @@ CSM_BOOL CsmPhysRead(CSM_MACHINE *M, CSM_U64 PhysAddr, CSM_U32 Size, void *Out) 
         CsmSetMem(Dst, 0xFFu, Chunk);
       }
     }
+    else if (Rem == 2u && CsmVgaDispiMmio(M, Addr, Dst, NULL)) {
+      Chunk = 2u;
+    }
+    else if (Rem == 4u && CsmVgaWddmMmio(M, Addr, Dst, NULL)) {
+      Chunk = 4u;
+    }
     // 8. AHCI ABAR MMIO
     else if (Addr >= CSM_GPA_AHCI_ABAR &&
              Addr < (CSM_GPA_AHCI_ABAR + CSM_GPA_AHCI_SIZE)) {
@@ -972,6 +978,12 @@ CSM_BOOL CsmPhysWrite(CSM_MACHINE *M, CSM_U64 PhysAddr, CSM_U32 Size, const void
         CsmCopyMem(M->Vram + (Addr - CSM_GPA_LFB_BASE), Src, Chunk);
         M->Vga.Dirty = CSM_TRUE;
       }
+    }
+    else if (Rem == 2u && CsmVgaDispiMmio(M, Addr, NULL, Src)) {
+      Chunk = 2u;
+    }
+    else if (Rem == 4u && CsmVgaWddmMmio(M, Addr, NULL, Src)) {
+      Chunk = 4u;
     }
     // 8. AHCI ABAR MMIO
     else if (Addr >= CSM_GPA_AHCI_ABAR &&

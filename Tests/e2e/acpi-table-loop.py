@@ -212,12 +212,29 @@ def compile_asl(out):
     aml = {}
     # GPUP (the unified table with the GPU pool, AURA817P) joins the storage
     # file when the tree has it; every case here builds with its gate off.
+    # CPUF, DISP, and GPU are retired from the live tree and loaded from QUIET
+    # so historical regressions and current fail-closed withholding both run
+    # against real compiled AML.
     names = ['CPUF', 'DISP', 'GPU', 'GPUF', 'MTP', 'N1', 'SMCG']
     if (ROOT / ASL / 'GPUP.asl').exists():
         names.insert(names.index('GPUF') + 1, 'GPUP')
+    inc_dir = ROOT / 'Silicon/Apple/AppleSiliconPkg/Include'
     for name in names:
         src = ROOT / ASL / f'{name}.asl'
-        result = subprocess.run(['iasl', '-vw', '6035', '-p', str(out / name), str(src)], text=True, capture_output=True)
+        if not src.exists():
+            got = subprocess.run(
+                ['git', '-C', str(ROOT), 'show', f'{QUIET}:{ASL / f"{name}.asl"}'],
+                text=True, capture_output=True, check=True,
+            )
+            src = out / f'{name}.asl'
+            src.write_text(got.stdout)
+        pre = out / f'{name}.i'
+        pp = subprocess.run(
+            ['clang', '-E', '-P', '-x', 'c', f'-I{inc_dir}', f'-I{src.parent}', str(src), '-o', str(pre)],
+            text=True, capture_output=True,
+        )
+        assert pp.returncode == 0, f'clang -E failed for {src}: {pp.stderr}'
+        result = subprocess.run(['iasl', '-vw', '6035', '-p', str(out / name), str(pre)], text=True, capture_output=True)
         (out / f'{name}.iasl.log').write_text(result.stdout + result.stderr)
         assert result.returncode == 0, f'iasl failed for {src}'
         aml[name] = (out / f'{name}.aml').read_bytes()
@@ -674,7 +691,7 @@ def with_device_csrt(rows, position):
 
 
 def run_case(binary, out, label, name, rows, unified_aware, has_lps0=False,
-             has_static_gpu_seen=False, era='pr132'):
+             has_static_gpu_seen=False, era='pr132', retired_legacy=False):
     is_gicv2m = name in GICV2M_CASES
     soc_rows = None
     dev_csrt_pos = None
@@ -684,6 +701,8 @@ def run_case(binary, out, label, name, rows, unified_aware, has_lps0=False,
         soc_rows = SOC_FIXTURES[soc_kind]
         policy = gicv2m_policy(era, flags)
         expected = list(base_expected)
+        if retired_legacy:
+            expected = minus(expected, 'CPUF', 'DISP', 'GPU')
         # Historical pre-NV2 quiet-7ad68eb hardcoded chip-id == 0x8142 in CPUF.
         if era == 'pre-nv2' and int(flag_value(flags, 'chip=', '0x8142'), 0) != 0x8142:
             expected = minus(expected, 'CPUF')
@@ -695,6 +714,8 @@ def run_case(binary, out, label, name, rows, unified_aware, has_lps0=False,
                 expected.append('CSRT')
     else:
         cpuf_last, flags, expected, log_kind, modes = CASES[name]
+        if retired_legacy:
+            expected = minus(expected, 'CPUF', 'DISP', 'GPU')
         policy = gicv2m_policy(era, flags)
         if name in FADT_PRESET:
             rows = preset_fadt_rows(rows)
@@ -852,17 +873,21 @@ def run_case(binary, out, label, name, rows, unified_aware, has_lps0=False,
     if unified_aware:
         log = got['log']
         unified_warn = [t for lvl, t in log if lvl & 0x2 and 'unified' in t]
-        want_reads = 0 if 'no-chosen' in flags else 1
+        # When legacy split DISP (AURA818D) is retired, usb-fail aborts at DSDT
+        # before the loop reaches any unified GPU table (GPUF/GPUP).
+        aborted_before_gpu = retired_legacy and (name == 'usb-fail')
+        want_reads = 0 if ('no-chosen' in flags or aborted_before_gpu) else 1
         if got['marker_reads'] != want_reads:
             problems.append(f'unified marker read {got["marker_reads"]} times, expected {want_reads} (U4)')
         if any('Missing DeviceTree prop: aura,windows-unified-display-v1' in t for _, t in log):
             problems.append('absent unified marker printed a Missing DeviceTree warning (U10)')
-        if log_kind == 'off' and (unified_warn or not any('no unified marker' in t for lvl, t in log if lvl & 0x1)):
-            problems.append('default boot did not log exactly the no-marker milestone (U10)')
-        if log_kind == 'warn' and len(unified_warn) != 1:
-            problems.append(f'malformed/ignored marker logged {len(unified_warn)} warnings, not 1 (U3)')
-        if log_kind == 'on' and not any('unified marker set' in t for lvl, t in log if lvl & 0x1):
-            problems.append('unified selection not logged as a milestone')
+        if not aborted_before_gpu:
+            if log_kind == 'off' and (unified_warn or not any('no unified marker' in t for lvl, t in log if lvl & 0x1)):
+                problems.append('default boot did not log exactly the no-marker milestone (U10)')
+            if log_kind == 'warn' and len(unified_warn) != 1:
+                problems.append(f'malformed/ignored marker logged {len(unified_warn)} warnings, not 1 (U3)')
+            if log_kind == 'on' and not any('unified marker set' in t for lvl, t in log if lvl & 0x1):
+                problems.append('unified selection not logged as a milestone')
     record['verdict'] = 'FAIL' if problems else 'PASS'
     record.update({k: got[k] for k in ('outcome', 'loop_status', 'read_calls', 'live_allocations',
                                        'marker_reads', 'nv2_hvc_calls', 'nv2_armed', 'use_madt_gic_v2m',
@@ -930,11 +955,12 @@ def main():
         binary, command, loop_sha, units = build(out, label, sources, override)
         has_lps0 = 'AuraLps0Publisher.c' in sources
         has_static_gpu_seen = 'StaticGpuTableSeen' in sources['AcpiPlatform.c']
+        retired_legacy = (label == 'current') or label.startswith('mutation-')
         results = []
         for name in case_names:
             record, hexes = run_case(binary, out, label, name, table_rows, aware,
                                      has_lps0=has_lps0, has_static_gpu_seen=has_static_gpu_seen,
-                                     era=era)
+                                     era=era, retired_legacy=retired_legacy)
             results.append(record)
             installs[(label, name)] = hexes
         summary['runs'][label] = {'era': era, 'loop_sha256': loop_sha,
@@ -943,22 +969,33 @@ def main():
 
     cur = summary['runs']['current']['cases']
     summary['current_pass'] = all(r['verdict'] == 'PASS' for r in cur)
-    # Default boot: the merged loop over the merged storage installs exactly
-    # what the quiet image's loop installs over the quiet storage.
+    # Default boot: every surviving table installed by the merged loop equals
+    # the quiet image's installed bytes verbatim, and retired CPUF/DISP/GPU
+    # tables are never installed.
+    retired_ids = {b'J813CPUF', b'AURA818D', b'AURA817G'}
+    def drop_retired(hex_list):
+        if hex_list is None:
+            return None
+        return [h for h in hex_list if bytes.fromhex(h)[16:24] not in retired_ids]
+    def drop_retired_pair(pair):
+        if pair is None:
+            return None
+        return (drop_retired(pair[0]), pair[1])
     summary['key_off_equals_quiet'] = {
         name: installs[('current', name)] is not None and
-        installs[('current', name)][0] == installs[('quiet-7ad68eb', name)][0] for name in KEY_OFF}
+        len(installs[('current', name)][0]) == len(drop_retired(installs[('current', name)][0])) and
+        installs[('current', name)][0] == drop_retired(installs[('quiet-7ad68eb', name)][0]) for name in KEY_OFF}
     summary['quiet_runs_pass'] = all(r['verdict'] == 'PASS' for r in summary['runs']['quiet-7ad68eb']['cases'])
     summary['pre_mu132_pass'] = all(r['verdict'] == 'PASS' for r in summary['runs']['pre-mu132-449acad']['cases'])
     summary['pre_mu132_delta'] = {
         't8132_nv2_off_dev_differs': (installs[('current', 'gicv2m/t8132-nv2-off')][0] !=
-                                      installs[('pre-mu132-449acad', 'gicv2m/t8132-nv2-off')][0]),
+                                      drop_retired(installs[('pre-mu132-449acad', 'gicv2m/t8132-nv2-off')][0])),
         't8132_nv2_off_soc_differs': (installs[('current', 'gicv2m/t8132-nv2-off')][1] !=
                                       installs[('pre-mu132-449acad', 'gicv2m/t8132-nv2-off')][1]),
         't8142_nv2_off_equals': (installs[('current', 'gicv2m/t8142-nv2-off')] ==
-                                 installs[('pre-mu132-449acad', 'gicv2m/t8142-nv2-off')]),
+                                 drop_retired_pair(installs[('pre-mu132-449acad', 'gicv2m/t8142-nv2-off')])),
         't8142_nv2_armed_equals': (installs[('current', 'gicv2m/t8142-nv2-armed')] ==
-                                   installs[('pre-mu132-449acad', 'gicv2m/t8142-nv2-armed')]),
+                                   drop_retired_pair(installs[('pre-mu132-449acad', 'gicv2m/t8142-nv2-armed')])),
     }
     base = summary['runs']['baseline-45087b59']['cases']
     boot145 = {'marker-absent', 'marker-zero', 'marker-short', 'wrong-chip',

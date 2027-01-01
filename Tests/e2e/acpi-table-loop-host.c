@@ -518,6 +518,13 @@ dt_get (const char *Name)
 void *
 dt_prop (dt_node_t *Node, const char *Key, size_t *Length)
 {
+  if ((Node == &ChosenNode) && (strcmp (Key, "aura,windows-pcie-v1") == 0)) {
+    if (PcieSize == 0) {
+      return NULL;
+    }
+    *Length = PcieSize;
+    return &PcieFlags;
+  }
   if ((Node == &ChosenNode) && (strcmp (Key, "aura,windows-psci-suspend-v1") == 0)) {
     if (strcmp (PsciMode, "absent") == 0) {
       return NULL;

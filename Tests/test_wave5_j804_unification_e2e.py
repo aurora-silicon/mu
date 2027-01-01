@@ -747,8 +747,11 @@ typedef union {
 #define EFIAPI
 #define TRUE true
 #define FALSE false
+#define SIZE_16KB 0x4000ULL
 #define SIZE_1GB 0x40000000ULL
 #define SIZE_2GB 0x80000000ULL
+#define SIZE_4GB 0x100000000ULL
+#define BIT0 (1U << 0)
 #define EFI_PAGE_SIZE 0x1000ULL
 #define EFI_PAGE_MASK 0xFFFULL
 #define MAX_UINT32 0xFFFFFFFFU
@@ -783,6 +786,7 @@ typedef union {
 #define EFI_RESOURCE_ATTRIBUTE_WRITE_THROUGH_CACHEABLE 8
 #define EFI_RESOURCE_ATTRIBUTE_WRITE_BACK_CACHEABLE 16
 #define EFI_RESOURCE_ATTRIBUTE_TESTED 32
+#define EfiReservedMemoryType 0
 #define EfiBootServicesData 4
 #define GET_NEXT_HOB(h) ((void *)((h).ResourceDescriptor + 1))
 
@@ -795,12 +799,17 @@ extern UINT64 Host_PcdAdtPointer;
 extern UINT64 Host_PcdAppleMtpStagingBase;
 extern UINT64 Host_PcdFrameBufferAddress;
 extern UINT64 Host_PcdFrameBufferSize;
+extern UINT64 Host_PcdAppleWirelessDartPageTableBase;
+extern UINT32 Host_PcdAppleWirelessDartPageTableSize;
 extern UINT32 Host_PcdCoreCount;
+extern UINT32 Host_PcdAppleSocIdentifier;
 
 #define PcdGet64(x)        (Host_##x)
 #define FixedPcdGet64(x)   (Host_##x)
 #define PcdGet32(x)        (Host_##x)
 #define FixedPcdGet32(x)   (Host_##x)
+#define PatchPcdSet64(x,v) ((Host_##x) = (UINT64)(v))
+#define PatchPcdSet32(x,v) ((Host_##x) = (UINT32)(v))
 #define FeaturePcdGet(x)   FALSE
 
 void *GetHobList(void);
@@ -830,7 +839,10 @@ UINT64 Host_PcdSystemMemoryBase, Host_PcdSystemMemorySize, Host_PcdFdBaseAddress
 UINT32 Host_PcdFdSize;
 UINT64 Host_PcdBootArgsPointer, Host_PcdAdtPointer, Host_PcdAppleMtpStagingBase;
 UINT64 Host_PcdFrameBufferAddress, Host_PcdFrameBufferSize;
+UINT64 Host_PcdAppleWirelessDartPageTableBase;
+UINT32 Host_PcdAppleWirelessDartPageTableSize;
 UINT32 Host_PcdCoreCount;
+UINT32 Host_PcdAppleSocIdentifier = 0x8152U;
 
 static dt_node_t g_chosen, g_mtp, g_cpu0, g_carveouts;
 static bool g_has_chosen, g_has_mtp, g_has_mtp_prop, g_has_cpu0_cpm, g_has_carveouts;
@@ -914,6 +926,14 @@ void *dt_node_prop(dt_node_t *node, const char *name, size_t *length) {
     return g_cpm_reg;
   }
   return NULL;
+}
+void *dt_prop(dt_node_t *node, const char *key, UINTN *length) {
+  (void)node; (void)key; (void)length;
+  return NULL;
+}
+int dt_node_reg(dt_node_t *node, UINT32 idx, UINT64 *paddr, UINT64 *psize) {
+  (void)node; (void)idx; (void)paddr; (void)psize;
+  return -1;
 }
 void BuildMemoryTypeInformationHob(void) { abort(); }
 
@@ -1403,6 +1423,7 @@ class Wave5J804UnificationE2ETests(unittest.TestCase):
             for hdr in (
                 "PiPei.h",
                 "Base.h",
+                "Uefi/UefiBaseType.h",
                 "Library/ArmMmuLib.h",
                 "Library/ArmPlatformLib.h",
                 "Library/BaseLib.h",
@@ -1427,7 +1448,9 @@ class Wave5J804UnificationE2ETests(unittest.TestCase):
                     f"-I{inc}", f"-I{tdp}",
                     f"-I{MU_ROOT / 'Silicon/Apple/AppleSiliconPkg/Include'}",
                     "-include", str(tdp / "t8152_host.h"),
-                    str(src), str(host_c), "-o", str(exe),
+                    str(src),
+                    str(MU_ROOT / "Silicon/Apple/AppleSiliconPkg/Library/NtasiWirelessReservationLib/NtasiWirelessReservationLib.c"),
+                    str(host_c), "-o", str(exe),
                 ],
                 check=True,
             )
@@ -1572,13 +1595,16 @@ class Wave5J804UnificationE2ETests(unittest.TestCase):
         self.assertNotIn("0x0000000F7002C000", ane_asl)
         self.assertNotIn("0x0000000F70034000", ane_asl)
 
-        # 8. T8152 MemoryInitPeiLib reserves /chosen/carveout-memory-map entries
-        # overlapping RAM (e.g. MTE tag storage region-id-218) while skipping
-        # whole-DRAM region-id-24.
+        # 8. Shared AppleMemoryInitPeiCommon.c.inc (included by T8152 and all
+        # other SoCs) reserves /chosen/carveout-memory-map entries overlapping
+        # RAM (e.g. MTE tag storage region-id-218) while skipping whole-DRAM
+        # region-id-24.
         mem_c = (MU_ROOT / "Silicon/Apple/T8152FamilyPkg/Library/MemoryInitPeiLib/MemoryInitPeiLib.c").read_text(encoding="utf-8")
-        self.assertIn("/chosen/carveout-memory-map", mem_c)
-        self.assertIn("region-id-24", mem_c)
-        self.assertIn("ReserveAdtCarveouts", mem_c)
+        common_inc = (MU_ROOT / "Silicon/Apple/AppleSiliconPkg/Include/Library/AppleMemoryInitPeiCommon.c.inc").read_text(encoding="utf-8")
+        self.assertIn("#include <Library/AppleMemoryInitPeiCommon.c.inc>", mem_c)
+        self.assertIn("/chosen/carveout-memory-map", common_inc)
+        self.assertIn("region-id-24", common_inc)
+        self.assertIn("ReserveAdtCarveouts", common_inc)
 
 
 def write_receipt(out_dir: Path) -> None:

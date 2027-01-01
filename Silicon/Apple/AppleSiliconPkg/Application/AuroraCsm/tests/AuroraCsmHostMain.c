@@ -68,13 +68,56 @@ typedef struct {
   CSM_U32      PxeNbpLen;
   CSM_U64      AudioFramesOut;
   CSM_MACHINE  *Machine;
+  int          CtlFd;
+  char         CtlLine[1024];
+  CSM_U32      CtlLineLen;
+  CSM_INPUT_EVENT CtlQueue[4096];
+  CSM_U32      CtlHead;
+  CSM_U32      CtlTail;
+  CSM_U64      CtlNextNs;
+  CSM_BOOL     CtlQuit;
+  FILE        *AudioWav;       // --audio-wav capture of the guest PCM stream
+  CSM_U32      AudioRateHz;
+  CSM_U32      AudioChannels;
 } HOST_CTX;
 
 static void HostAudioOutPcm(void *Ctx, const CSM_S16 *Samples, CSM_U32 FrameCount,
                             CSM_U32 SampleRateHz, CSM_U32 Channels) {
   HOST_CTX *H = (HOST_CTX *)Ctx;
-  (void)Samples; (void)SampleRateHz; (void)Channels;
-  if (H) H->AudioFramesOut += FrameCount;
+  if (!H) return;
+  H->AudioFramesOut += FrameCount;
+  if (H->AudioRateHz == 0) {
+    H->AudioRateHz   = SampleRateHz;
+    H->AudioChannels = Channels;
+  }
+  // The WAV header records the first format. A later format change is kept as raw frames.
+  if (H->AudioWav && Samples && Channels != 0) {
+    fwrite(Samples, sizeof(CSM_S16) * Channels, FrameCount, H->AudioWav);
+  }
+}
+
+static void HostPutLe(unsigned char *P, unsigned long V, int Bytes) {
+  for (int i = 0; i < Bytes; i++) P[i] = (unsigned char)(V >> (8 * i));
+}
+
+// Write (or rewrite, once the length is known) the 44-byte PCM WAV header.
+static void HostWavHeader(HOST_CTX *H) {
+  unsigned char Hdr[44];
+  long          End;
+  unsigned long Data, Rate = H->AudioRateHz ? H->AudioRateHz : 44100u, Ch = H->AudioChannels ? H->AudioChannels : 2u;
+  if (!H->AudioWav) return;
+  fseek(H->AudioWav, 0, SEEK_END);
+  End  = ftell(H->AudioWav);
+  Data = (End > 44) ? (unsigned long)(End - 44) : 0;
+  memcpy(Hdr, "RIFF", 4);      HostPutLe(Hdr + 4, 36 + Data, 4);
+  memcpy(Hdr + 8, "WAVEfmt ", 8); HostPutLe(Hdr + 16, 16, 4);
+  HostPutLe(Hdr + 20, 1, 2);   HostPutLe(Hdr + 22, Ch, 2);
+  HostPutLe(Hdr + 24, Rate, 4); HostPutLe(Hdr + 28, Rate * Ch * 2, 4);
+  HostPutLe(Hdr + 32, Ch * 2, 2); HostPutLe(Hdr + 34, 16, 2);
+  memcpy(Hdr + 36, "data", 4); HostPutLe(Hdr + 40, Data, 4);
+  fseek(H->AudioWav, 0, SEEK_SET);
+  fwrite(Hdr, 1, sizeof(Hdr), H->AudioWav);
+  fseek(H->AudioWav, 0, SEEK_END);
 }
 
 static void HostDumpVgaText(const CSM_MACHINE *M, const char *Tag) {
@@ -240,6 +283,146 @@ static CSM_U16 HostAsciiToPs2(char Ch) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Runtime control channel (--ctl <fifo>): one command per line.
+//   key NAME[+NAME...]   press a key or chord (enter, esc, f8, alt+n, ctrl+alt+del)
+//   down NAME / up NAME  hold or release one key
+//   type TEXT            type text (\n = Enter); Shift is added where needed
+//   mouse DX DY BUTTONS  relative pointer motion and button mask
+//   shot PATH            write the last presented frame as PPM
+//   text PATH            write the 80x25 VGA text page
+//   quit                 request a clean exit
+// ---------------------------------------------------------------------------
+static CSM_U16 HostAsciiToPs2(char Ch);
+
+static void HostCtlPush(HOST_CTX *H, CSM_INPUT_KIND Kind, CSM_S32 P1, CSM_S32 P2, CSM_S32 P3) {
+  CSM_U32 Next = (H->CtlTail + 1u) % 4096u;
+  if (Next == H->CtlHead) return;
+  CSM_INPUT_EVENT *E = &H->CtlQueue[H->CtlTail];
+  memset(E, 0, sizeof(*E));
+  E->Kind = Kind; E->Param1 = P1; E->Param2 = P2; E->Param3 = P3;
+  H->CtlTail = Next;
+}
+
+static CSM_U16 HostKeyNameToPs2(const char *Name, char *AsciiOut) {
+  static const struct { const char *Name; CSM_U16 Sc; char Ascii; } kKeys[] = {
+    {"enter",0x1C,'\r'},{"esc",0x01,0x1B},{"tab",0x0F,'\t'},{"space",0x39,' '},{"bksp",0x0E,'\b'},
+    {"shift",0x2A,0},{"ctrl",0x1D,0},{"alt",0x38,0},{"caps",0x3A,0},
+    {"f1",0x3B,0},{"f2",0x3C,0},{"f3",0x3D,0},{"f4",0x3E,0},{"f5",0x3F,0},{"f6",0x40,0},
+    {"f7",0x41,0},{"f8",0x42,0},{"f9",0x43,0},{"f10",0x44,0},{"f11",0x57,0},{"f12",0x58,0},
+    {"up",0x148,0},{"down",0x150,0},{"left",0x14B,0},{"right",0x14D,0},
+    {"home",0x147,0},{"end",0x14F,0},{"pgup",0x149,0},{"pgdn",0x151,0},
+    {"ins",0x152,0},{"del",0x153,0},{"win",0x15B,0},{"menu",0x15D,0},
+  };
+  *AsciiOut = 0;
+  for (size_t i = 0; i < sizeof(kKeys) / sizeof(kKeys[0]); i++) {
+    if (strcmp(Name, kKeys[i].Name) == 0) { *AsciiOut = kKeys[i].Ascii; return kKeys[i].Sc; }
+  }
+  if (Name[0] != '\0' && Name[1] == '\0') { *AsciiOut = Name[0]; return HostAsciiToPs2(Name[0]); }
+  if (strncmp(Name, "sc", 2) == 0) return (CSM_U16)strtoul(Name + 2, NULL, 16);
+  return 0;
+}
+
+static void HostCtlTypeChar(HOST_CTX *H, char Ch) {
+  static const char kShifted[]   = "!@#$%^&*()_+{}|:\"<>?~";
+  static const char kUnshifted[] = "1234567890-=[]\\;',./`";
+  CSM_BOOL Shift = (Ch >= 'A' && Ch <= 'Z');
+  char Base = Ch;
+  const char *P = (Ch != '\0') ? strchr(kShifted, Ch) : NULL;
+  if (P) { Shift = CSM_TRUE; Base = kUnshifted[P - kShifted]; }
+  CSM_U16 Sc;
+  switch (Base) {
+    case '[':  Sc = 0x1A; break;
+    case ']':  Sc = 0x1B; break;
+    case ';':  Sc = 0x27; break;
+    case '\'': Sc = 0x28; break;
+    case '`':  Sc = 0x29; break;
+    default:   Sc = HostAsciiToPs2(Base); break;
+  }
+  if (Ch == ':') { Sc = 0x27; Shift = CSM_TRUE; }
+  if (Sc == 0) return;
+  if (Shift) HostCtlPush(H, CSM_INPUT_KEY_DOWN, 0x2A, 0, 0);
+  HostCtlPush(H, CSM_INPUT_KEY_DOWN, Sc, (CSM_U8)Ch, 0);
+  HostCtlPush(H, CSM_INPUT_KEY_UP, Sc, 0, 0);
+  if (Shift) HostCtlPush(H, CSM_INPUT_KEY_UP, 0x2A, 0, 0);
+}
+
+static void HostCtlWriteText(HOST_CTX *H, const char *Path) {
+  CSM_MACHINE *M = H->Machine;
+  FILE *F = fopen(Path, "w");
+  if (!F) return;
+  if (M && M->Ram && !M->Vga.VbeEnabled) {
+    for (CSM_U32 r = 0; r < 25; r++) {
+      char Line[81];
+      int Last = -1;
+      for (CSM_U32 c = 0; c < 80; c++) {
+        CSM_U8 Ch = M->Ram[0xB8000u + (r * 80u + c) * 2u];
+        Line[c] = (Ch >= 0x20 && Ch <= 0x7E) ? (char)Ch : ' ';
+        if (Line[c] != ' ') Last = (int)c;
+      }
+      Line[Last + 1] = '\0';
+      fprintf(F, "%s\n", Line);
+    }
+  }
+  fclose(F);
+}
+
+static void HostCtlCommand(HOST_CTX *H, char *Line) {
+  char *Arg = strchr(Line, ' ');
+  if (Arg) { *Arg++ = '\0'; }
+  else { Arg = Line + strlen(Line); }
+  if (strcmp(Line, "key") == 0) {
+    CSM_U16 Scs[8]; char Asc[8]; CSM_U32 N = 0;
+    for (char *Tok = strtok(Arg, "+"); Tok && N < 8u; Tok = strtok(NULL, "+")) {
+      Scs[N] = HostKeyNameToPs2(Tok, &Asc[N]);
+      if (Scs[N] != 0) N++;
+    }
+    for (CSM_U32 i = 0; i < N; i++) HostCtlPush(H, CSM_INPUT_KEY_DOWN, Scs[i], (CSM_U8)Asc[i], 0);
+    for (CSM_U32 i = N; i > 0; i--) HostCtlPush(H, CSM_INPUT_KEY_UP, Scs[i - 1u], 0, 0);
+  } else if (strcmp(Line, "down") == 0 || strcmp(Line, "up") == 0) {
+    char A; CSM_U16 Sc = HostKeyNameToPs2(Arg, &A);
+    if (Sc != 0) HostCtlPush(H, Line[0] == 'd' ? CSM_INPUT_KEY_DOWN : CSM_INPUT_KEY_UP, Sc, Line[0] == 'd' ? (CSM_U8)A : 0, 0);
+  } else if (strcmp(Line, "type") == 0) {
+    for (char *P = Arg; *P; P++) {
+      if (P[0] == '\\' && P[1] == 'n') { HostCtlPush(H, CSM_INPUT_KEY_DOWN, 0x1C, '\r', 0); HostCtlPush(H, CSM_INPUT_KEY_UP, 0x1C, 0, 0); P++; }
+      else if (P[0] == '\\' && P[1] == 't') { HostCtlPush(H, CSM_INPUT_KEY_DOWN, 0x0F, '\t', 0); HostCtlPush(H, CSM_INPUT_KEY_UP, 0x0F, 0, 0); P++; }
+      else HostCtlTypeChar(H, *P);
+    }
+  } else if (strcmp(Line, "mouse") == 0) {
+    int Dx = 0, Dy = 0, Btn = 0;
+    sscanf(Arg, "%d %d %d", &Dx, &Dy, &Btn);
+    HostCtlPush(H, CSM_INPUT_MOUSE_MOVE, Dx, Dy, Btn);
+  } else if (strcmp(Line, "shot") == 0) {
+    if (H->Machine) CsmVgaPresentIfDirty(H->Machine);
+    if (H->LastFb && H->LastW > 0 && H->LastH > 0) WritePpm(Arg, H->LastFb, H->LastW, H->LastH);
+  } else if (strcmp(Line, "text") == 0) {
+    HostCtlWriteText(H, Arg);
+  } else if (strcmp(Line, "quit") == 0) {
+    H->CtlQuit = CSM_TRUE;
+  }
+  // Typed text can be a product key or a password. Log its length only.
+  if (strcmp(Line, "type") == 0) {
+    fprintf(stderr, "[CTL] type <%u chars>\n", (unsigned)strlen(Arg));
+  } else {
+    fprintf(stderr, "[CTL] %s %s\n", Line, Arg);
+  }
+}
+
+static void HostCtlPoll(HOST_CTX *H) {
+  if (H->CtlFd < 0) return;
+  char Buf[512];
+  ssize_t N = read(H->CtlFd, Buf, sizeof(Buf));
+  for (ssize_t i = 0; i < N; i++) {
+    if (Buf[i] == '\n') {
+      H->CtlLine[H->CtlLineLen] = '\0';
+      if (H->CtlLineLen > 0) HostCtlCommand(H, H->CtlLine);
+      H->CtlLineLen = 0;
+    } else if (H->CtlLineLen + 1u < sizeof(H->CtlLine)) {
+      H->CtlLine[H->CtlLineLen++] = Buf[i];
+    }
+  }
+}
+
 static CSM_U32 HostPollInput(void *Ctx, CSM_INPUT_EVENT *Events, CSM_U32 MaxEvents) {
   HOST_CTX *H = (HOST_CTX *)Ctx;
   CSM_U32 Count = 0;
@@ -279,6 +462,16 @@ static CSM_U32 HostPollInput(void *Ctx, CSM_INPUT_EVENT *Events, CSM_U32 MaxEven
       }
       H->TypeNextNs = NowNs + 150000000ULL;
     }
+  }
+
+  HostCtlPoll(H);
+  if (H->CtlHead != H->CtlTail && NowNs >= H->CtlNextNs && Count < MaxEvents) {
+    Events[Count++] = H->CtlQueue[H->CtlHead];
+    H->CtlHead = (H->CtlHead + 1u) % 4096u;
+    H->CtlNextNs = NowNs + 30000000ULL;
+  }
+  if (H->CtlQuit && Count < MaxEvents) {
+    Events[Count++].Kind = CSM_INPUT_EXIT_REQUEST;
   }
 
   if (H->Machine && NowNs - H->LastStatNs >= 3000000000ULL) {
@@ -444,6 +637,9 @@ int main(int argc, char **argv) {
   CSM_BOOL UsePcnet  = CSM_FALSE;
 #endif
   CSM_U64  FbIntervalMs = 0;
+  const char *CtlPath = NULL;
+  CSM_U32 IdeIrqDelayUs = 0;
+  const char *AudioWavPath = NULL;
 
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--iso") == 0 && i + 1 < argc) IsoPath = argv[++i];
@@ -460,6 +656,9 @@ int main(int argc, char **argv) {
     else if (strcmp(argv[i], "--hdd-cow") == 0 && i + 1 < argc) { HddPath = argv[++i]; HddCow = CSM_TRUE; }
     else if (strcmp(argv[i], "--hdd-mib") == 0 && i + 1 < argc) HddRamMiB = (CSM_U64)strtoull(argv[++i], NULL, 0);
     else if (strcmp(argv[i], "--fb") == 0 && i + 1 < argc) FbPath = argv[++i];
+    else if (strcmp(argv[i], "--ctl") == 0 && i + 1 < argc) CtlPath = argv[++i];
+    else if (strcmp(argv[i], "--ide-irq-delay-us") == 0 && i + 1 < argc) IdeIrqDelayUs = (CSM_U32)strtoul(argv[++i], NULL, 0);
+    else if (strcmp(argv[i], "--audio-wav") == 0 && i + 1 < argc) AudioWavPath = argv[++i];
     else if (strcmp(argv[i], "--fb-interval-ms") == 0 && i + 1 < argc) FbIntervalMs = (CSM_U64)strtoull(argv[++i], NULL, 0);
     else if (strcmp(argv[i], "--serial") == 0 && i + 1 < argc) SerialPath = argv[++i];
     else if (strcmp(argv[i], "--ram") == 0 && i + 1 < argc) RamMiB = (CSM_U64)strtoull(argv[++i], NULL, 0);
@@ -485,7 +684,7 @@ int main(int argc, char **argv) {
     else if (strcmp(argv[i], "--pcnet") == 0) UsePcnet = CSM_TRUE;
 #endif
     else {
-      fprintf(stderr, "Usage: %s [--iso <path>] [--hdd|--hdd-cow <path>] [--hdd-mib N] [--cpus 1..4] [--mode auto|bios|uefi64|uefi32] [--ram MiB] [--max-steps N] [--max-secs N] [--key-enter-at S] [--fb out.ppm] [--serial out.log] [--no-jit]\n", argv[0]);
+      fprintf(stderr, "Usage: %s [--iso <path>] [--hdd|--hdd-cow <path>] [--hdd-mib N] [--cpus 1..4] [--mode auto|bios|uefi64|uefi32] [--ram MiB] [--max-steps N] [--max-secs N] [--key-enter-at S] [--fb out.ppm] [--serial out.log] [--no-jit] [--ide-irq-delay-us N] [--audio-wav out.wav] [--ctl fifo]\n", argv[0]);
       return 2;
     }
   }
@@ -494,6 +693,16 @@ int main(int argc, char **argv) {
   memset(&H, 0, sizeof(H));
   H.CdFd = -1;
   H.HddFd = -1;
+  H.CtlFd = -1;
+  if (AudioWavPath) {
+    H.AudioWav = fopen(AudioWavPath, "wb+");
+    if (!H.AudioWav) { fprintf(stderr, "Cannot open %s: %s\n", AudioWavPath, strerror(errno)); return 1; }
+    HostWavHeader(&H);
+  }
+  if (CtlPath) {
+    H.CtlFd = open(CtlPath, O_RDWR | O_NONBLOCK);
+    if (H.CtlFd < 0) { fprintf(stderr, "Cannot open control channel %s: %s\n", CtlPath, strerror(errno)); return 1; }
+  }
   H.MaxSecs = MaxSecs;
   H.FbIntervalNs = FbIntervalMs * 1000000ULL;
   H.AllowHostTso = (NumCpus <= 1u); // macOS EL0 lacks ACTLR_EL1.EnTSO; SMP must emit DMB ISHLD/ISHST
@@ -579,6 +788,7 @@ int main(int argc, char **argv) {
   Ops.JitWriteProtect = HostJitWriteProtect;
   Ops.NumVcpus = NumCpus;
   Ops.BootDeviceOrder = BootDeviceOrder;
+  Ops.IdeIrqDelayUs = IdeIrqDelayUs;
 #ifdef AURORA_CSM_ENABLE_PCNET
   if (UsePcnet) {
     Ops.UsePcnet = 1u;
@@ -863,6 +1073,13 @@ int main(int argc, char **argv) {
           M->E1000.Rctl, M->E1000.Tctl, M->E1000.StatTpt, M->E1000.StatTpr,
           M->Hda.Gctl, (unsigned long long)M->Hda.TotalPcmFramesOut,
           M->Xhci.UsbCmd, M->Xhci.UsbSts, M->Uhci.UsbCmd);
+  fprintf(stderr, "  [AUDIO] frames=%llu rate=%u channels=%u\n",
+          (unsigned long long)H.AudioFramesOut, H.AudioRateHz, H.AudioChannels);
+  if (H.AudioWav) {
+    HostWavHeader(&H);
+    fclose(H.AudioWav);
+    H.AudioWav = NULL;
+  }
   if (H.FbOutPath[0] && H.LastFb && H.LastW > 0 && H.LastH > 0) {
     WritePpm(H.FbOutPath, H.LastFb, H.LastW, H.LastH);
     fprintf(stderr, "[AURORA-CSM-HOST] Saved framebuffer %ux%u to %s\n", H.LastW, H.LastH, H.FbOutPath);

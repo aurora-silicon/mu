@@ -1,40 +1,22 @@
 /** @file
-  J773g (Mac16,10 / T8132 / M4 Mac mini) AOP Audio & Sensor Broker ACPI Table.
+  J773g (Mac16,10 / T8132 / M4 Mac mini) AOP Audio & Sensor Broker SSDT (NTAS0081).
 
   Copyright (c) 2026 Aurora Silicon
   SPDX-License-Identifier: MIT
 **/
 
-DefinitionBlock ("AOPA.aml", "SSDT", 2, "AURORA", "J773AOPA", 0x00000001)
-{
-    Scope (\_SB)
-    {
-        Device (AOPA)
-        {
-            Name (_HID, "NTAS0081")
-            Name (_UID, Zero)
-            Name (_CCA, One)
+#define APPLE_AOPA_OEM_TABLE_ID  "J773AOPA"
+#define APPLE_AOPA_ASC_BASE      0x0000000390600000
+#define APPLE_AOPA_ASC_LIMIT     0x000000039066BFFF
+#define APPLE_AOPA_ASC_SIZE      0x0006C000
+#define APPLE_AOPA_SRAM_BASE     0x0000000390C00000
+#define APPLE_AOPA_SRAM_LIMIT    0x0000000390DDFFFF
+#define APPLE_AOPA_SRAM_SIZE     0x001E0000
+#define APPLE_AOPA_DART_BASE     0x0000000390F00000
+#define APPLE_AOPA_DART_LIMIT    0x0000000390F0BFFF
+#define APPLE_AOPA_DART_SIZE     0x0000C000
+#define APPLE_AOPA_ADMAC_BASE    0x0000000393300000
+#define APPLE_AOPA_ADMAC_LIMIT   0x0000000393333FFF
+#define APPLE_AOPA_ADMAC_SIZE    0x00034000
 
-            Name (_CRS, ResourceTemplate ()
-            {
-                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    0x0000000390600000, 0x000000039066BFFF, 0, 0x0006C000)
-                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    0x0000000390C00000, 0x0000000390DDFFFF, 0, 0x001E0000)
-                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    0x0000000390F00000, 0x0000000390F0BFFF, 0, 0x0000C000)
-                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    0x0000000393300000, 0x0000000393333FFF, 0, 0x00034000)
-            })
-
-            Method (_STA, 0, NotSerialized)
-            {
-                Return (0x0F)
-            }
-        }
-    }
-}
+#include <Acpi/AppleAopaSsdt.asi>

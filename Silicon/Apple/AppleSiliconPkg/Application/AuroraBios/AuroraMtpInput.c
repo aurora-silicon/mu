@@ -23,8 +23,13 @@
 #include <Guid/FileInfo.h>
 #include <IndustryStandard/AuraMtpHandoff.h>
 #include <Library/AppleDTLib.h>
+#if defined(AURORA_CSM_MTP_PM2_RESET) && !defined(AURORA_BIOS_HOST_TEST)
+#include <Library/ArmHvcLib.h>
+#include <AuroraCsmCtl.h>
+#endif
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
+#include <IndustryStandard/AuraMtpAfeReset.h>
 #include <Library/CacheMaintenanceLib.h>
 #include <Library/DebugLib.h>
 #include <Library/DxeServicesTableLib.h>
@@ -1104,6 +1109,65 @@ UefiBlkIoReadBytes (
   return TRUE;
 }
 
+// Format "\EFI\Aurora\tpmtfw-<target-type>.bin" from live ADT root "target-type"
+// (ASCII-lowercased, strictly alphanumeric/'-'/'_' to prevent traversal).
+static BOOLEAN
+AuroraFormatEspBoardMtpPath (
+  OUT CHAR16       *OutPath,
+  IN  UINTN        OutCap,
+  IN  CONST CHAR8  *TargetType,
+  IN  UINTN        TargetLen
+  )
+{
+  static const CHAR16  Prefix[] = L"\\EFI\\Aurora\\tpmtfw-";
+  static const CHAR16  Suffix[] = L".bin";
+  UINTN                Pos      = 0u;
+  UINTN                Idx;
+  UINTN                Added    = 0u;
+
+  if ((OutPath != NULL) && (OutCap > 0u)) {
+    OutPath[0] = L'\0';
+  }
+
+  // Prefix (19) + max 24 board chars + Suffix (4) + NUL (1) = 48 CHAR16s.
+  if ((OutPath == NULL) || (OutCap < 48u) || (TargetType == NULL) || (TargetLen == 0u)) {
+    return FALSE;
+  }
+
+  for (Idx = 0u; Prefix[Idx] != L'\0'; Idx++) {
+    OutPath[Pos++] = Prefix[Idx];
+  }
+
+  for (Idx = 0u; (Idx < TargetLen) && (TargetType[Idx] != '\0'); Idx++) {
+    CHAR8  Ch = TargetType[Idx];
+    if (Added >= 24u) {
+      OutPath[0] = L'\0';
+      return FALSE;
+    }
+    if ((Ch >= 'A') && (Ch <= 'Z')) {
+      Ch = (CHAR8)(Ch - 'A' + 'a');
+    }
+    if (((Ch >= 'a') && (Ch <= 'z')) || ((Ch >= '0') && (Ch <= '9')) || (Ch == '-') || (Ch == '_')) {
+      OutPath[Pos++] = (CHAR16)(UINT8)Ch;
+      Added++;
+    } else {
+      OutPath[0] = L'\0';
+      return FALSE;
+    }
+  }
+
+  if (Added == 0u) {
+    OutPath[0] = L'\0';
+    return FALSE;
+  }
+
+  for (Idx = 0u; Suffix[Idx] != L'\0'; Idx++) {
+    OutPath[Pos++] = Suffix[Idx];
+  }
+  OutPath[Pos] = L'\0';
+  return TRUE;
+}
+
 // Try loading trackpad firmware (HIDF) from FAT ESP first, then Windows NTFS partition!
 static BOOLEAN
 LoadTrackpadFirmwareContainer (
@@ -1122,7 +1186,8 @@ LoadTrackpadFirmwareContainer (
   *OutLen = 0;
   AsciiStrCpyS (SourceOut, SourceCap, "NONE");
 
-  // 1. Check FAT ESP volumes (\EFI\Aurora\tpmtfw.bin)
+  // 1. Check FAT ESP volumes (\EFI\Aurora\tpmtfw-<target>.bin, then \EFI\Aurora\tpmtfw.bin).
+  //    Never cross-load another board's suffixed blob on a shared ESP.
   Status = gBS->LocateHandleBuffer (
                   ByProtocol,
                   &gEfiSimpleFileSystemProtocolGuid,
@@ -1131,34 +1196,34 @@ LoadTrackpadFirmwareContainer (
                   &Handles
                   );
   if (!EFI_ERROR (Status) && Handles != NULL) {
-    for (I = 0; I < Count; I++) {
-      EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs   = NULL;
-      EFI_FILE_PROTOCOL                *Root = NULL;
-      EFI_FILE_PROTOCOL                *File = NULL;
-      UINTN                            ReadSz;
+    CHAR16        BoardPath[64];
+    CONST CHAR16  *EspPaths[2];
+    UINTN         PathCount = 0u;
+    dt_node_t     *DtRoot   = dt_get ("/");
 
-      if (EFI_ERROR (gBS->HandleProtocol (Handles[I], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs)) || Fs == NULL) {
-        continue;
+    if (DtRoot != NULL) {
+      UINTN        TargetLen = 0u;
+      CONST CHAR8  *Target   = (CONST CHAR8 *)dt_node_prop (DtRoot, "target-type", &TargetLen);
+      if (AuroraFormatEspBoardMtpPath (BoardPath, ARRAY_SIZE (BoardPath), Target, TargetLen)) {
+        EspPaths[PathCount++] = BoardPath;
       }
-      if (EFI_ERROR (Fs->OpenVolume (Fs, &Root)) || Root == NULL) {
-        continue;
-      }
-      if (!EFI_ERROR (Root->Open (Root, &File, L"\\EFI\\Aurora\\tpmtfw.bin", EFI_FILE_MODE_READ, 0)) && File != NULL) {
-        ReadSz = MaxBytes;
-        if (!EFI_ERROR (File->Read (File, &ReadSz, OutBuf)) &&
-            ReadSz >= AURORA_MTP_FW_HDR_SIZE &&
-            MtpRdLe32 (OutBuf) == AURORA_MTP_FW_MAGIC) {
-          *OutLen = ReadSz;
-          AsciiStrCpyS (SourceOut, SourceCap, "ESP");
-          File->Close (File);
-          Root->Close (Root);
-          FreePool (Handles);
-          return TRUE;
+    }
+    EspPaths[PathCount++] = L"\\EFI\\Aurora\\tpmtfw.bin";
+
+    for (UINTN P = 0u; P < PathCount; P++) {
+      for (I = 0; I < Count; I++) {
+        EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs   = NULL;
+        EFI_FILE_PROTOCOL                *Root = NULL;
+        EFI_FILE_PROTOCOL                *File = NULL;
+        UINTN                            ReadSz;
+
+        if (EFI_ERROR (gBS->HandleProtocol (Handles[I], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs)) || Fs == NULL) {
+          continue;
         }
-        File->Close (File);
-      }
-      if (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x6030u) {
-        if (!EFI_ERROR (Root->Open (Root, &File, L"\\EFI\\Aurora\\tpmtfw-j514s.bin", EFI_FILE_MODE_READ, 0)) && File != NULL) {
+        if (EFI_ERROR (Fs->OpenVolume (Fs, &Root)) || Root == NULL) {
+          continue;
+        }
+        if (!EFI_ERROR (Root->Open (Root, &File, (CHAR16 *)EspPaths[P], EFI_FILE_MODE_READ, 0)) && File != NULL) {
           ReadSz = MaxBytes;
           if (!EFI_ERROR (File->Read (File, &ReadSz, OutBuf)) &&
               ReadSz >= AURORA_MTP_FW_HDR_SIZE &&
@@ -1172,22 +1237,8 @@ LoadTrackpadFirmwareContainer (
           }
           File->Close (File);
         }
+        Root->Close (Root);
       }
-      if (!EFI_ERROR (Root->Open (Root, &File, L"\\EFI\\Aurora\\tpmtfw-j516c.bin", EFI_FILE_MODE_READ, 0)) && File != NULL) {
-        ReadSz = MaxBytes;
-        if (!EFI_ERROR (File->Read (File, &ReadSz, OutBuf)) &&
-            ReadSz >= AURORA_MTP_FW_HDR_SIZE &&
-            MtpRdLe32 (OutBuf) == AURORA_MTP_FW_MAGIC) {
-          *OutLen = ReadSz;
-          AsciiStrCpyS (SourceOut, SourceCap, "ESP");
-          File->Close (File);
-          Root->Close (Root);
-          FreePool (Handles);
-          return TRUE;
-        }
-        File->Close (File);
-      }
-      Root->Close (Root);
     }
     FreePool (Handles);
   }
@@ -1701,6 +1752,36 @@ MtpSendResetInterface (
   return MtpSendCommCmdAndWaitAck (Ctx, Cmd, 9u, 800u);
 }
 
+#if defined(AURORA_CSM_MTP_PM2_RESET) && !defined(AURORA_BIOS_HOST_TEST)
+// Paired with aura-j516c-trackpad.patch. The prepared J516c BSP is
+// the only caller permitted to request a single off/on cycle at EL2.
+#define G7_CSM_CTL_CAP_MTP_AFE  (1ULL << 5)
+#define G7_CSM_CTL_OP_MTP_AFE   6ULL
+
+static BOOLEAN
+G7HasTrackpadReset (VOID)
+{
+  ARM_HVC_ARGS Args = { 0 };
+  Args.Arg0 = AURORA_CSM_CTL_MAGIC;
+  Args.Arg1 = AURORA_CSM_CTL_OP_QUERY;
+  ArmCallHvc (&Args);
+  return Args.Arg0 == AURORA_CSM_CTL_ACK && (Args.Arg1 & G7_CSM_CTL_CAP_MTP_AFE) != 0;
+}
+
+static BOOLEAN
+G7TrackpadReset (BOOLEAN Release)
+{
+  ARM_HVC_ARGS Args = { 0 };
+  Args.Arg0 = AURORA_CSM_CTL_MAGIC;
+  Args.Arg1 = G7_CSM_CTL_OP_MTP_AFE;
+  Args.Arg2 = Release ? 1 : 0;
+  ArmCallHvc (&Args);
+  BOOLEAN Ok = Args.Arg0 == AURORA_CSM_CTL_ACK && Args.Arg1 == 0;
+  DEBUG ((DEBUG_ERROR, "[G7] trackpad AFE release=%u ok=%u\r\n", Release, Ok));
+  return Ok;
+}
+#endif
+
 static BOOLEAN
 MtpQuerySensorDimensions (
   IN OUT AURORA_MTP_CONTEXT  *Ctx,
@@ -1751,6 +1832,19 @@ MtpQuerySensorDimensions (
   }
   Ctx->AckWaiting = FALSE;
   return FALSE;
+}
+
+static VOID
+MtpSettle (
+  IN OUT AURORA_MTP_CONTEXT  *Ctx
+  )
+{
+  UINT32  Start = UefiNowMs ();
+
+  while ((UefiNowMs () - Start) < AURORA_MTP_POWER_SETTLE_MS) {
+    MtpDrainRx (Ctx, UefiNowMs (), NULL);
+    MicroSecondDelay (2000);
+  }
 }
 
 static VOID
@@ -1846,6 +1940,62 @@ MtpTryAdoptPrebootHandoff (
   return Adopted;
 }
 
+static UINT64
+MtpResolveStagingVa (
+  IN UINT64  StagingPa,
+  IN UINT32  StagingSize
+  )
+{
+#ifdef AURORA_BIOS_HOST_TEST
+  (VOID)StagingSize;
+  return StagingPa;
+#else
+  EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Desc;
+  UINT64                           Window;
+  EFI_STATUS                       Status;
+
+  if ((StagingPa == 0ULL) || (StagingSize == 0u) || (gDS == NULL)) {
+    return 0ULL;
+  }
+  Status = gDS->GetMemorySpaceDescriptor (StagingPa, &Desc);
+  if (!EFI_ERROR (Status) && Desc.GcdMemoryType != EfiGcdMemoryTypeNonExistent) {
+    return StagingPa;
+  }
+  Window = PcdGet64 (PcdAppleMtpStagingDva);
+  if ((Window == 0ULL) || (Window > MAX_UINT64 - StagingSize)) {
+    return 0ULL;
+  }
+  Status = gDS->GetMemorySpaceDescriptor (Window, &Desc);
+  if (EFI_ERROR (Status)) {
+    return 0ULL;
+  }
+  if (Desc.GcdMemoryType == EfiGcdMemoryTypeNonExistent) {
+    Status = gDS->AddMemorySpace (
+                    EfiGcdMemoryTypeMemoryMappedIo,
+                    Window,
+                    StagingSize,
+                    EFI_MEMORY_UC | EFI_MEMORY_WC | EFI_MEMORY_WT | EFI_MEMORY_WB | EFI_MEMORY_XP
+                    );
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_ERROR, "[AURORA MTP] cannot add staging window 0x%Lx: %r\r\n", Window, Status));
+      return 0ULL;
+    }
+  } else if ((Desc.GcdMemoryType != EfiGcdMemoryTypeMemoryMappedIo) ||
+             (Desc.BaseAddress + Desc.Length < Window + StagingSize))
+  {
+    DEBUG ((DEBUG_ERROR, "[AURORA MTP] staging window 0x%Lx GCD type %d; refusing\r\n", Window, Desc.GcdMemoryType));
+    return 0ULL;
+  }
+  Status = gDS->SetMemorySpaceAttributes (Window, StagingSize, EFI_MEMORY_WB | EFI_MEMORY_XP);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "[AURORA MTP] cannot map staging window 0x%Lx: %r\r\n", Window, Status));
+    return 0ULL;
+  }
+  DEBUG ((DEBUG_ERROR, "[AURORA MTP] staging PA 0x%Lx outside guest RAM; using window 0x%Lx\r\n", StagingPa, Window));
+  return Window;
+#endif
+}
+
 BOOLEAN
 AuroraMtpHwInit (
   OUT AURORA_MTP_CONTEXT  *Ctx
@@ -1898,9 +2048,9 @@ AuroraMtpHwInit (
     return FALSE;
   }
 
-  Ctx->StagingVa   = PcdGet64 (PcdAppleMtpStagingBase);
-  Ctx->StagingDva  = PcdGet64 (PcdAppleMtpStagingDva);
   Ctx->StagingSize = PcdGet32 (PcdAppleMtpStagingSize);
+  Ctx->StagingDva  = PcdGet64 (PcdAppleMtpStagingDva);
+  Ctx->StagingVa   = MtpResolveStagingVa (PcdGet64 (PcdAppleMtpStagingBase), Ctx->StagingSize);
 
   // Suspend AppleMtpHidDxe (if active) before taking exclusive DockChannel ownership
   MtpConsoleControlSuspend ();
@@ -2026,30 +2176,62 @@ AuroraMtpHwInit (
 
         // Exact M5 transactional MultiTouch bootstrap:
         // ENABLE -> SEND_FIRMWARE -> RESET(0,WILL) -> RESET(0,HAS) -> RESET(2,WILL) -> 50ms -> RESET(2,HAS) -> READY
+        // On J516c under AuroraCsm, PM2 needs the shared active-low AFE reset between
+        // WILL and HAS for both transitions. Preserve firmware-managed PM2 on AuroraBios
+        // setup and on monitors without the dedicated capability.
         {
           UINT8    Method = Ctx->MultiTouch.HasGpio ? AURORA_MTP_POWER_DIRECT : AURORA_MTP_POWER_TRANSACT;
+#if defined(AURORA_CSM_MTP_PM2_RESET) && !defined(AURORA_BIOS_HOST_TEST)
+          BOOLEAN  Reset    = Method == AURORA_MTP_POWER_TRANSACT &&
+                              Ctx->MultiTouch.Interface == 1u && G7HasTrackpadReset ();
+          BOOLEAN  Held     = FALSE;
+          BOOLEAN  AfeReset = !Reset && (Method == AURORA_MTP_POWER_TRANSACT) && AuraMtpAfeResetOffered ();
+#else
+          BOOLEAN  AfeReset = (Method == AURORA_MTP_POWER_TRANSACT) && AuraMtpAfeResetOffered ();
+#endif
           BOOLEAN  Ok;
 
           Ok = MtpSendEnableInterface (Ctx, Ctx->MultiTouch.Interface);
+          // Hold the AFE in reset from before the upload until the power-on is announced.
+          if (Ok && AfeReset) {
+            Ok = AuraMtpSetAfeReset (TRUE);
+            MtpSettle (Ctx);
+          }
           if (Ok) {
             Ok = MtpSendFirmwareCmd (Ctx, Ctx->MultiTouch.Interface, Ctx->StagingDva, Ctx->FwPayloadSize);
           }
           if (Ok) {
             Ok = MtpSendResetInterface (Ctx, Ctx->MultiTouch.Interface, 0u, Method, AURORA_MTP_PHASE_WILL);
+            if (AfeReset) {
+              MtpSettle (Ctx);
+            }
           }
+#if defined(AURORA_CSM_MTP_PM2_RESET) && !defined(AURORA_BIOS_HOST_TEST)
+          if (Ok && Reset) {
+            Held = Ok = G7TrackpadReset (FALSE);
+            if (Ok) {
+              MicroSecondDelay (AURORA_MTP_POWER_SETTLE_MS * 1000u);
+            }
+          }
+#endif
           if (Ok && Method == AURORA_MTP_POWER_TRANSACT) {
             Ok = MtpSendResetInterface (Ctx, Ctx->MultiTouch.Interface, 0u, Method, AURORA_MTP_PHASE_HAS);
           }
           if (Ok) {
             Ok = MtpSendResetInterface (Ctx, Ctx->MultiTouch.Interface, 2u, Method, AURORA_MTP_PHASE_WILL);
           }
+#if defined(AURORA_CSM_MTP_PM2_RESET) && !defined(AURORA_BIOS_HOST_TEST)
+          // Unwind even if the device failed to acknowledge OFF/HAS or ON/WILL.
+          if (Held && !G7TrackpadReset (TRUE)) {
+            Ok = FALSE;
+          }
+#endif
+          if (AfeReset) {
+            // Release the line even when a step failed.
+            Ok = (BOOLEAN)(AuraMtpSetAfeReset (FALSE) && Ok);
+          }
           if (Ok && Method == AURORA_MTP_POWER_TRANSACT) {
-            // Pump RX during 50 ms settle window
-            UINT32  SettleStart = UefiNowMs ();
-            while ((UefiNowMs () - SettleStart) < AURORA_MTP_POWER_SETTLE_MS) {
-              MtpDrainRx (Ctx, UefiNowMs (), NULL);
-              MicroSecondDelay (2000);
-            }
+            MtpSettle (Ctx);
             Ok = MtpSendResetInterface (Ctx, Ctx->MultiTouch.Interface, 2u, Method, AURORA_MTP_PHASE_HAS);
           }
 

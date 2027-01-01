@@ -63,6 +63,13 @@ POOL_SIGNATURE = b'AGLP'
 POOL_RECORD = struct.Struct('<4sHHQQQQQ')       # signature, version, size, base, size, guest base, top, 0
 PLACEHOLDER = 0xA170006000000000                # G17_PLACEHOLDER (6)
 PHYS_LIMIT = 1 << 42
+# ReserveBootHandoff() now reserves the full fixed 4 MiB ADT contract window
+# (0x404000 total vs 094f1e5's 0x84000 exact reservation for a 512 KiB ADT) so
+# S4 hibernation sees an invariant EfiReservedMemoryType descriptor.
+BOOT_HANDOFF_BASE = 0x10220000000
+BOOT_HANDOFF_BASE_LEN = 0x84000
+BOOT_HANDOFF_FIXED_LEN = 0x404000
+BOOT_HANDOFF_DELTA = BOOT_HANDOFF_FIXED_LEN - BOOT_HANDOFF_BASE_LEN
 
 # Aura's guest-RAM and stage-2 inputs for the fixture (boot 147's guest RAM).
 # Guest RAM is [heap_top, ba.phys_base + ba.mem_size) (hv/__init__.py:2082,
@@ -78,10 +85,11 @@ SMALL_RAM = {'heap_top': 0x10200000000, 'iboot_top': 0x10260000000}
 GCD_NONEXISTENT, GCD_RESERVED, GCD_SYSTEM = 0, 1, 2
 HOB_SYSTEM, HOB_RESERVED = 1, 2
 
-LEGACY = ['DBG2', 'FACP', 'CPUF', 'DISP', 'DSDT', 'GPU', 'MTP', 'N1', 'SMCG']
-UNIFIED = ['DBG2', 'FACP', 'CPUF', 'DSDT', 'GPUF', 'MTP', 'N1', 'SMCG']
-POOLED = ['DBG2', 'FACP', 'CPUF', 'DSDT', 'GPUP', 'MTP', 'N1', 'SMCG']
-NO_GPU = ['DBG2', 'FACP', 'CPUF', 'DSDT', 'MTP', 'N1', 'SMCG']
+LEGACY = ['DBG2', 'FACP', 'DSDT', 'MTP', 'N1', 'SMCG']
+UNIFIED = ['DBG2', 'FACP', 'DSDT', 'GPUF', 'MTP', 'N1', 'SMCG']
+POOLED = ['DBG2', 'FACP', 'DSDT', 'GPUP', 'MTP', 'N1', 'SMCG']
+NO_GPU = ['DBG2', 'FACP', 'DSDT', 'MTP', 'N1', 'SMCG']
+RETIRED_IDS = {b'J813CPUF', b'AURA818D', b'AURA817G'}
 
 
 def minus(labels, *drop):
@@ -200,6 +208,11 @@ def hid(table):
     return None if i < 0 else table[i + 5:table.index(b'\x00', i + 5)].decode('latin1')
 
 
+def cid(table):
+    i = table.find(b'_CID\x0d')
+    return None if i < 0 else table[i + 5:table.index(b'\x00', i + 5)].decode('latin1')
+
+
 def label_of(table):
     return (table[:4] + table[16:24]).decode('latin1')
 
@@ -209,7 +222,7 @@ def label_of(table):
 def build_pei(out, label, source_text):
     work = out / 'pei' / label
     include = work / 'include'
-    for name in ('PiPei.h', 'Base.h', 'Library/ArmMmuLib.h', 'Library/ArmPlatformLib.h',
+    for name in ('PiPei.h', 'Base.h', 'Uefi/UefiBaseType.h', 'Library/ArmMmuLib.h', 'Library/ArmPlatformLib.h',
                  'Library/DebugLib.h', 'Library/HobLib.h', 'Library/MemoryAllocationLib.h',
                  'Library/PcdLib.h', 'Library/IoLib.h', 'Library/PrintLib.h'):
         dest = include / name
@@ -223,8 +236,9 @@ def build_pei(out, label, source_text):
                '-I', str(include), '-I', str(ROOT / E2E),
                '-I', str(ROOT / 'Silicon/Apple/AppleSiliconPkg/Include'),
                '-I', str(ROOT / 'Silicon/Apple/T8142FamilyPkg/Include'),
-               '-include', str(ROOT / E2E / 'memory-peim-host.h'), str(source), str(ROOT / PEI_HOST),
-               '-o', str(binary)]
+               '-include', str(ROOT / E2E / 'memory-peim-host.h'), str(source),
+               str(ROOT / 'Silicon/Apple/AppleSiliconPkg/Library/NtasiWirelessReservationLib/NtasiWirelessReservationLib.c'),
+               str(ROOT / PEI_HOST), '-o', str(binary)]
     result = subprocess.run(command, text=True, capture_output=True)
     (work / 'compile.log').write_text(result.stdout + result.stderr)
     if result.returncode:
@@ -367,12 +381,33 @@ def identity_spans(layout, carveouts):
     return spans
 
 
+def adjust_baseline_resources(resources):
+    """Apply only the intentional fixed 4 MiB boot-handoff delta to 094f1e5 HOBs."""
+    adjusted = []
+    res_hits = 0
+    sys_hits = 0
+    for kind, attr, start, length in resources:
+        if kind == HOB_RESERVED and start == BOOT_HANDOFF_BASE and length == BOOT_HANDOFF_BASE_LEN:
+            adjusted.append([kind, attr, start, BOOT_HANDOFF_FIXED_LEN])
+            res_hits += 1
+        elif (kind == HOB_SYSTEM and start == BOOT_HANDOFF_BASE + BOOT_HANDOFF_BASE_LEN and
+              length >= BOOT_HANDOFF_DELTA):
+            adjusted.append([kind, attr, start + BOOT_HANDOFF_DELTA, length - BOOT_HANDOFF_DELTA])
+            sys_hits += 1
+        else:
+            adjusted.append([kind, attr, start, length])
+    if res_hits != 1 or sys_hits != 1:
+        raise ValueError(f'unexpected 094f1e5 boot-handoff HOB shape ({res_hits}, {sys_hits})')
+    return adjusted
+
+
 def check_memory(c, pei, base_pei, gcd, problems):
     """G1-G5 on the HOB list; returns the pool (base, size) or None."""
     layout = aura_layout(c)
     ram = (layout['heap_top'], layout['iboot_top'])
     records = pool_hobs(pei)
     reserved_gib = [r for r in pei['resources'] if r[0] == HOB_RESERVED and r[3] == POOL_SIZE]
+    base_resources = adjust_baseline_resources(base_pei['resources']) if base_pei is not None else None
     if pei['status'] != 0 or not pei['mmu']:
         problems.append(f'MemoryPeim returned {pei["status"]} (mmu {pei["mmu"]})')
     if sum(r[3] for r in pei['resources']) != ram[1] - ram[0]:
@@ -380,7 +415,9 @@ def check_memory(c, pei, base_pei, gcd, problems):
     if c['expect'] == 'none':
         if records or reserved_gib:
             problems.append('a pool was reserved or handed off where none may exist')
-        if base_pei is not None and any(pei[k] != base_pei[k] for k in ('resources', 'allocations', 'guid_hobs')):
+        if base_pei is not None and (
+                pei['resources'] != base_resources or
+                any(pei[k] != base_pei[k] for k in ('allocations', 'guid_hobs'))):
             problems.append('HOB list differs from 094f1e5 (G7)')
         return None
     if len(records) != 1:
@@ -412,10 +449,10 @@ def check_memory(c, pei, base_pei, gcd, problems):
     if not any(s <= base and top <= e for s, e in identity_spans(layout, carveouts_of(c))):
         problems.append("the pool is outside Aura's stage-2 identity map (G3)")
     if base_pei is not None:
-        system = lambda p: sum(r[3] for r in p['resources'] if r[0] == HOB_SYSTEM)
-        if system(base_pei) - system(pei) != POOL_SIZE:
+        system = lambda res: sum(r[3] for r in res if r[0] == HOB_SYSTEM)
+        if system(base_resources) - system(pei['resources']) != POOL_SIZE:
             problems.append('system memory did not shrink by exactly the pool against 094f1e5 (G1)')
-        if [r for r in base_pei['resources'] if r[0] == HOB_RESERVED] != \
+        if [r for r in base_resources if r[0] == HOB_RESERVED] != \
                 [r for r in pei['resources'] if r[0] == HOB_RESERVED and (r[2], r[3]) != (base, size)]:
             problems.append("094f1e5's reserved HOBs changed (G2/G7)")
         if base_pei['allocations'] != pei['allocations'] or \
@@ -457,10 +494,14 @@ def check_tables(c, got, rows, pool, base_got, problems):
             for d in qword_memory(buf):
                 if d[3] >> 52 == PLACEHOLDER >> 52:
                     problems.append(f'{label_of(t)} publishes an unpatched placeholder (G8)')
-    if [hid(t) for t in installed].count('AURA8171') > 1:
-        problems.append('AURA8171 is published twice (G8)')
-    if base_got is not None and got['installed'] != base_got['installed']:
-        problems.append('installed tables differ from 094f1e5 byte for byte (G7)')
+    if ([hid(t) for t in installed].count('AURAAGX0') > 1 or
+            [cid(t) for t in installed].count('AURA8171') > 1 or
+            [hid(t) for t in installed].count('AURA8171') > 1):
+        problems.append('AURA8171/AURAAGX0 is published twice (G8)')
+    if base_got is not None:
+        base_surviving = [h for h in base_got['installed'] if bytes.fromhex(h)[16:24] not in RETIRED_IDS]
+        if got['installed'] != base_surviving:
+            problems.append('installed tables differ from 094f1e5 byte for byte (G7)')
     if pool is None:
         return names
     base, size = pool
@@ -478,8 +519,8 @@ def check_tables(c, got, rows, pool, base_got, problems):
                 if overlaps(d[3], d[4] + 1, base, base + size) and lab != 'GPUP':
                     problems.append(f'{lab} has a descriptor over the pool (G6)')
     gpup = [t for t, lab in zip(installed, names) if lab == 'GPUP']
-    if len(gpup) != 1 or hid(gpup[0]) != 'AURA8171':
-        problems.append('the pool table is not one AURA8171 device')
+    if len(gpup) != 1 or hid(gpup[0]) != 'AURAAGX0' or cid(gpup[0]) != 'AURA8171':
+        problems.append('the pool table is not one canonical AURAAGX0 (CID AURA8171) device')
         return names
     mine = [d for buf in crs_buffers(gpup[0]) for d in qword_memory(buf)]
     gpuf = LOOP.patch(dict(rows)['GPUF'], LOOP.REGIONS)

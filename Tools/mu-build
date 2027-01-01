@@ -305,6 +305,12 @@ fi
 
 fd=$build_dir/$platform_name-AARCH64/DEBUG_CLANGPDB/FV/$platform_fd
 test -f "$fd"
+# A table module under the wrong FILE_GUID still builds, and AcpiPlatformDxe
+# then stops at start because it cannot find its tables. Refuse that image
+# here, before it is copied out and sealed, not on a Mac.
+"$mu_python" "$source_root/Tools/check-acpi-storage-files.py" \
+    --source-root "$source_root" \
+    --fv-listing "$build_dir/$platform_name-AARCH64/DEBUG_CLANGPDB/FV/FVMAIN.Fv.txt"
 cp "$fd" "$artifact_dir/$platform_fd"
 # The build-time links are implementation details, not source changes. Remove
 # them before the manifest samples Git state so a clean native build is sealed

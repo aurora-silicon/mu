@@ -27,7 +27,7 @@ def main():
     include=out/"include"; include.mkdir()
     # Keep the real production source and public data structures. Only service
     # headers absent from a native process receive the host-service declarations.
-    headers=("Uefi.h", "PiPei.h", "Base.h", "Library/ArmMmuLib.h", "Library/ArmPlatformLib.h",
+    headers=("Uefi.h", "Uefi/UefiBaseType.h", "PiPei.h", "Base.h", "Library/ArmMmuLib.h", "Library/ArmPlatformLib.h",
              "Library/DebugLib.h", "Library/HobLib.h", "Library/MemoryAllocationLib.h",
              "Library/PcdLib.h", "Library/IoLib.h", "Library/PrintLib.h")
     for name in headers:
@@ -52,6 +52,7 @@ def main():
              "-I",str(ROOT/"Tests/e2e"), "-I",str(ROOT/"Silicon/Apple/AppleSiliconPkg/Include"),
              "-I",str(ROOT/family/"Include"), f"-DHOST_{args.soc}",
              "-include",str(ROOT/"Tests/e2e/memory-peim-host.h"),str(ROOT/source),
+             str(ROOT/"Silicon/Apple/AppleSiliconPkg/Library/NtasiWirelessReservationLib/NtasiWirelessReservationLib.c"),
              str(ROOT/"Tests/e2e/memory-peim-host.c"),"-o",str(out/"memory-peim")]
     built=subprocess.run(command,text=True,capture_output=True)
     (out/"compile.log").write_text(built.stdout+built.stderr)

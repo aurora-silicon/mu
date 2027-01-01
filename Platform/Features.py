@@ -78,7 +78,7 @@ def _usb3_pipe_mask(on):
 
 
 DERIVED = {
-    "BLD_*_NTASI_GPU_ACPI_HID": lambda on: "24" if "gpu-acpi" in on else "23",
+    "BLD_*_NTASI_GPU_ACPI_HID": lambda on: "24",
     "BLD_*_NTASI_USB3_PIPE_SWITCH_PORT_MASK": _usb3_pipe_mask,
     # A routed mux switch is only ever correct on a port m1n1 has brought a
     # tunnel up on, so it is off unless something asks. 0x0 makes the Mu driver
@@ -105,7 +105,8 @@ DEVICES = {
         # t6020-j416s.dts differ in seven lines: the model strings, the Wi-Fi
         # board type, the panel size, the chassis name, the audio model, and
         # the MTP firmware blob. None of those changes which features exist.
-        "on": ("storage", "gpu", "gpu-acpi", "wireless", "xhc2", "battery"),
+        # mca is on here and not on j414s because only j416s has been run with it.
+        "on": ("storage", "gpu", "gpu-acpi", "wireless", "xhc2", "battery", "mca"),
     },
     # M1-era machines. Packages inherited from upstream NT-for-ASi; none of the
     # Windows feature work applies to them yet, so everything is off. They build,
@@ -228,6 +229,13 @@ DEVICES = {
         # and AOP audio; aura-windows keeps AuraArmExceptionLib / VarPolicy on.
         "on": ("storage", "battery", "aura-windows"),
     },
+    "j873": {
+        "platform": "MacMini2026",
+        "description": "Mac mini (M6, 2026)",
+        "fd": "J873MACMINI2026_EFI.fd",
+        # No battery: this machine runs on mains.
+        "on": ("storage", "aura-windows"),
+    },
     "j714s": {
         "platform": "MacBookPro14M5Pro",
         "description": "MacBook Pro (14-inch, M5 Pro, 2026)",
@@ -302,7 +310,7 @@ DEVICES = {
         "platform": "MacBookPro16MaxLate2021",
         "description": "MacBook Pro (16-inch, M1 Max, 2021)",
         "fd": "MACBOOKPRO16MAXLATE2021_EFI.fd",
-        "on": (),
+        "on": ("storage", "xhc2", "battery"),
     },
     "j375d": {
         "platform": "MacStudioUltra2022",

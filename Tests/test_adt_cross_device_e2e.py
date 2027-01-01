@@ -877,7 +877,6 @@ static void setup_t6020 (bool unified) {
 
 int main (void) {
     EFI_ACPI_TABLE_PROTOCOL Acpi = { MockInstall };
-#if NTASI_GPU_ACPI_HID == 24
     /* 1. P1-F1: Unified marker == 1 on T6020 -> NTAS0024 withheld (0 allocs/GCD), AURAAGX0 published */
     setup_t6020 (true);
     assert (NtasiPublishGpuIfEnabled (&Acpi) == EFI_NOT_FOUND);
@@ -965,23 +964,7 @@ int main (void) {
     setup_t6020 (false); ST.has_agbp_hob = false;
     assert (NtasiPublishGpuIfEnabled (&Acpi) == EFI_NOT_FOUND);
     assert (g_installed == 0 && g_reserved_allocs == 0);
-#else
-    /* 5. P1-F1/F2 (HID=23 Vulkan + NTAS0070): legacy publishes both; unified withholds both */
-    setup_t6020 (false);
-    assert (NtasiInstallDisplayTable (&Acpi) == EFI_SUCCESS);
-    assert (g_installed == 1 && strcmp (g_last_hid, "NTAS0070") == 0 && g_mem_cnt == 7);
-    reset_capture ();
-    assert (NtasiPublishGpuIfEnabled (&Acpi) == EFI_SUCCESS);
-    assert (g_installed == 1 && strcmp (g_last_hid, "NTAS0023") == 0 && g_mem_cnt == 8 && g_irq_cnt == 1);
-
-    setup_t6020 (true);
-    assert (NtasiInstallDisplayTable (&Acpi) == EFI_NOT_FOUND);
-    assert (NtasiPublishGpuIfEnabled (&Acpi) == EFI_NOT_FOUND);
-    assert (g_installed == 0 && g_reserved_allocs == 0 && g_gcd_add_calls == 0);
-    assert (AuraInstallGenericGpuTable (&Acpi) == EFI_SUCCESS);
-    assert (g_installed == 1 && strcmp (g_last_hid, "AURAAGX0") == 0 && strcmp (g_last_cid, "AURA6020") == 0);
-#endif
-    /* 6. Static GPU SSDT classification single source of truth */
+    /* 5. Static GPU SSDT classification single source of truth */
     {
         static const char *gpu_ids[6] = {"AURA817G","AURA817F","AURA817P","AURA810F","AURA603F","AURA815F"};
         EFI_ACPI_DESCRIPTION_HEADER hdr;
@@ -1038,13 +1021,6 @@ int main (void) {
                     "-DNTASI_ENABLE_GPU_ACPI_PUBLICATION=1",
                     "-DNTASI_GPU_ACPI_HID=24",
                     "-DNTASI_ENABLE_DISPLAY_INTERRUPTS=1",
-                ]),
-                ("hid23_disp1", [
-                    "-DNTASI_ENABLE_DISPLAY_ACPI_PUBLICATION=1",
-                    "-DNTASI_GPU_RESOURCE_PROFILE=1",
-                    "-DNTASI_ENABLE_GPU_ACPI_PUBLICATION=1",
-                    "-DNTASI_GPU_ACPI_HID=23",
-                    "-DNTASI_ENABLE_DISPLAY_INTERRUPTS=0",
                 ]),
             ]
             for tag, defs in configs:

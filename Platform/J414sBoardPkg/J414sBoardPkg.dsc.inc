@@ -11,6 +11,8 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 #
 
+!include GenericBoardPkg/GenericBoardPkg.dsc.inc
+
 [PcdsFixedAtBuild.common]
   #
   # USB. Three DWC3 controllers behind six DARTs. Read off J414s; the other
@@ -18,6 +20,7 @@
   #
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Controllers|3
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Darts|6
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsbDisabledAcpiPolicy|TRUE
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsb3PipeSwitchPortMask|$(NTASI_USB3_PIPE_SWITCH_PORT_MASK)
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsb4RoutedPipeSwitchPortMask|$(NTASI_USB4_ROUTED_PIPE_SWITCH_PORT_MASK)
 

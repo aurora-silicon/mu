@@ -9,8 +9,8 @@ End-to-end host verification for Wave 4 unification & cross-Mac parity:
 2. Dead/buggy static MESA.asl retirement (J815 / J514s) while preserving J804 contracts.
 3. AcpiDisplayGpuPublisher.c cross-Mac MMIO collision fix:
    Compiles real Silicon/Apple/AppleSiliconPkg/Drivers/AcpiPlatformDxe/AcpiDisplayGpuPublisher.c
-   under ASan/UBSan and verifies NtasiInstallDisplayTable() live-ADT gating + AcpiPlatform.c
-   non-fatal EFI_NOT_FOUND handling.
+   under ASan/UBSan and verifies NtasiSelectLegacyDisplayWindows() live-ADT gating (which guards
+   legacy WDDM NTAS0024) + retirement of standalone NtasiInstallDisplayTable() (NTAS0070).
 4. AppleSiliconPciPlatformDxe unified multi-SoC PCIe fix:
    Compiles real Silicon/Apple/AppleSiliconPkg/Drivers/AppleSiliconPciPlatformDxe/AppleSiliconPciPlatformDxe.c
    and AppleSiliconPciPlatformDxe.h under ASan/UBSan and verifies apcie/apcie0 probing,
@@ -137,8 +137,11 @@ typedef union {
 #define EFIAPI
 #define TRUE true
 #define FALSE false
+#define SIZE_16KB 0x4000ULL
 #define SIZE_1GB 0x40000000ULL
 #define SIZE_2GB 0x80000000ULL
+#define SIZE_4GB 0x100000000ULL
+#define BIT0 (1U << 0)
 #define EFI_PAGE_SIZE 0x1000ULL
 #define EFI_PAGE_MASK 0xFFFULL
 #define MAX_UINT32 0xFFFFFFFFU
@@ -173,6 +176,7 @@ typedef union {
 #define EFI_RESOURCE_ATTRIBUTE_WRITE_THROUGH_CACHEABLE 8
 #define EFI_RESOURCE_ATTRIBUTE_WRITE_BACK_CACHEABLE 16
 #define EFI_RESOURCE_ATTRIBUTE_TESTED 32
+#define EfiReservedMemoryType 0
 #define EfiBootServicesData 4
 #define GET_NEXT_HOB(h) ((void *)((h).ResourceDescriptor + 1))
 
@@ -185,12 +189,17 @@ extern UINT64 Host_PcdAdtPointer;
 extern UINT64 Host_PcdAppleMtpStagingBase;
 extern UINT64 Host_PcdFrameBufferAddress;
 extern UINT64 Host_PcdFrameBufferSize;
+extern UINT64 Host_PcdAppleWirelessDartPageTableBase;
+extern UINT32 Host_PcdAppleWirelessDartPageTableSize;
 extern UINT32 Host_PcdCoreCount;
+extern UINT32 Host_PcdAppleSocIdentifier;
 
 #define PcdGet64(x)        (Host_##x)
 #define FixedPcdGet64(x)   (Host_##x)
 #define PcdGet32(x)        (Host_##x)
 #define FixedPcdGet32(x)   (Host_##x)
+#define PatchPcdSet64(x,v) ((Host_##x) = (UINT64)(v))
+#define PatchPcdSet32(x,v) ((Host_##x) = (UINT32)(v))
 #define FeaturePcdGet(x)   FALSE
 
 void *GetHobList(void);
@@ -216,7 +225,10 @@ UINT64 Host_PcdSystemMemoryBase, Host_PcdSystemMemorySize, Host_PcdFdBaseAddress
 UINT32 Host_PcdFdSize;
 UINT64 Host_PcdBootArgsPointer, Host_PcdAdtPointer, Host_PcdAppleMtpStagingBase;
 UINT64 Host_PcdFrameBufferAddress, Host_PcdFrameBufferSize;
+UINT64 Host_PcdAppleWirelessDartPageTableBase;
+UINT32 Host_PcdAppleWirelessDartPageTableSize;
 UINT32 Host_PcdCoreCount;
+UINT32 Host_PcdAppleSocIdentifier = 0x8112U;
 
 static dt_node_t g_chosen, g_mtp;
 static bool g_has_chosen, g_has_mtp, g_has_mtp_prop;
@@ -276,6 +288,20 @@ void *dt_node_prop(dt_node_t *node, const char *name, size_t *length) {
     return g_mtp_prop;
   }
   return NULL;
+}
+void *dt_prop(dt_node_t *node, const char *key, UINTN *length) {
+  (void)node; (void)key; (void)length;
+  return NULL;
+}
+int dt_node_reg(dt_node_t *node, UINT32 idx, UINT64 *paddr, UINT64 *psize) {
+  (void)node; (void)idx; (void)paddr; (void)psize;
+  return -1;
+}
+int dt_parse(dt_node_t *node, int depth, UINTN *offp,
+             int (*cb_node)(void*, dt_node_t*, int), void *cbn_arg,
+             int (*cb_prop)(void*, dt_node_t*, int, const char*, void*, UINTN), void *cbp_arg) {
+  (void)node; (void)depth; (void)offp; (void)cb_node; (void)cbn_arg; (void)cb_prop; (void)cbp_arg;
+  return 0;
 }
 void BuildMemoryTypeInformationHob(void) { abort(); }
 
@@ -392,7 +418,7 @@ static bool run_case(const char *name) {
   }
 
   UINT64 boot_start = Host_PcdBootArgsPointer;
-  UINT64 boot_end   = ALIGN_VALUE(Host_PcdAdtPointer + ba->devtree_size, 4096);
+  UINT64 boot_end   = Host_PcdAdtPointer + 0x400000ULL;
   UINT64 mtp_start  = Host_PcdAppleMtpStagingBase;
   UINT64 mtp_end    = mtp_start + AURA_J813_MTP_RESERVED_SIZE;
 
@@ -471,7 +497,7 @@ int main(void) {
 
 
 # ---------------------------------------------------------------------------
-# Host harness 2: AcpiDisplayGpuPublisher.c NtasiInstallDisplayTable()
+# Host harness 2: AcpiDisplayGpuPublisher.c NtasiSelectLegacyDisplayWindows()
 # ---------------------------------------------------------------------------
 DISPLAY_PUBLISHER_HARNESS_C = r'''
 #include <assert.h>
@@ -482,6 +508,22 @@ DISPLAY_PUBLISHER_HARNESS_C = r'''
 #include <stdlib.h>
 #include <string.h>
 #include "acpi-table-loop-host.h"
+#define BIT0  (1U << 0)
+#define BIT1  (1U << 1)
+#define BIT2  (1U << 2)
+#define BIT3  (1U << 3)
+#define BIT4  (1U << 4)
+#define BIT5  (1U << 5)
+#define BIT6  (1U << 6)
+#define BIT7  (1U << 7)
+#define SIZE_16KB  0x4000ULL
+#define SIZE_4GB   0x100000000ULL
+#define MAX_UINT32 UINT32_MAX
+#define EFI_PAGE_SIZE 0x1000ULL
+#define EFI_SIZE_TO_PAGES(s) (((s) + EFI_PAGE_SIZE - 1ULL) / EFI_PAGE_SIZE)
+#define RUNTIME_PAGE_ALLOCATION_GRANULARITY 0x10000ULL
+#define ALIGN_VALUE(Value, Alignment) (((Value) + ((Alignment) - 1ULL)) & ~((Alignment) - 1ULL))
+#include "gpu_backing_pool.inc"
 
 struct boot_video {
   UINT64 base;
@@ -516,6 +558,9 @@ static struct boot_args g_boot_args;
 static UINT64 g_boot_args_ptr;
 #undef FixedPcdGet64
 #define FixedPcdGet64(x) (g_boot_args_ptr)
+#define PcdGet64(x) (0ULL)
+#undef FixedPcdGet32
+#define FixedPcdGet32(x) (0x6020U)
 
 CONST EFI_GUID gAppleAnsDsdPropertiesGuid = {
   0xdaffd814, 0x6eba, 0x4d8c, {0x8a, 0x91, 0xbc, 0x9b, 0xbf, 0x4a, 0xa3, 0x01}
@@ -523,32 +568,28 @@ CONST EFI_GUID gAppleAnsDsdPropertiesGuid = {
 
 void HostDebugPrint(UINTN Level, const char *Format, ...) { (void)Level; (void)Format; }
 VOID FreePool(VOID *Buffer) { free(Buffer); }
-
-static UINT64 g_mem_bases[16];
-static UINT64 g_mem_lens[16];
-static size_t g_mem_count;
-static int    g_installed_count;
+VOID *AllocateReservedPages(UINTN Pages) { (void)Pages; return NULL; }
+VOID *GetFirstGuidHob(CONST EFI_GUID *Guid) { (void)Guid; return NULL; }
+UINTN AsciiSPrint(CHAR8 *StartOfBuffer, UINTN BufferSize, CONST CHAR8 *FormatString, ...) {
+  (void)StartOfBuffer; (void)BufferSize; (void)FormatString; return 0;
+}
 
 EFI_STATUS AppleAnsAddMemoryResource(AML_OBJECT_NODE_HANDLE CrsNode, UINT64 Base, UINT64 Length) {
-  (void)CrsNode;
-  if (g_mem_count < 16) {
-    g_mem_bases[g_mem_count] = Base;
-    g_mem_lens[g_mem_count]  = Length;
-  }
-  g_mem_count++;
-  return EFI_SUCCESS;
+  (void)CrsNode; (void)Base; (void)Length; return EFI_SUCCESS;
 }
 
-static EFI_STATUS EFIAPI MockInstallAcpiTable(EFI_ACPI_TABLE_PROTOCOL *T, VOID *Buf, UINTN Sz, UINTN *H) {
-  (void)T; (void)Buf; (void)Sz;
-  *H = (UINTN)(++g_installed_count);
-  return EFI_SUCCESS;
-}
 static EFI_STATUS EFIAPI MockGetMemorySpaceMap(UINTN *Count, EFI_GCD_MEMORY_SPACE_DESCRIPTOR **Map) {
   *Count = 0; *Map = NULL; return EFI_SUCCESS;
 }
-static HOST_DXE_SERVICES g_mock_ds = { MockGetMemorySpaceMap };
-HOST_DXE_SERVICES *gDS = &g_mock_ds;
+static EFI_STATUS EFIAPI MockAddMemorySpace(EFI_GCD_MEMORY_TYPE T, EFI_PHYSICAL_ADDRESS B, UINT64 L, UINT64 C) {
+  (void)T; (void)B; (void)L; (void)C; return EFI_SUCCESS;
+}
+typedef struct {
+  EFI_STATUS (EFIAPI *GetMemorySpaceMap)(UINTN *, EFI_GCD_MEMORY_SPACE_DESCRIPTOR **);
+  EFI_STATUS (EFIAPI *AddMemorySpace)(EFI_GCD_MEMORY_TYPE, EFI_PHYSICAL_ADDRESS, UINT64, UINT64);
+} EXT_DXE_SERVICES;
+static EXT_DXE_SERVICES g_mock_ds = { MockGetMemorySpaceMap, MockAddMemorySpace };
+#define gDS (&g_mock_ds)
 
 EFI_STATUS AmlCodeGenDefinitionBlock(CONST CHAR8 *a, CONST CHAR8 *b, CONST CHAR8 *c, UINT32 d, AML_ROOT_NODE_HANDLE *e)
 { (void)a; (void)b; (void)c; (void)d; *e = (VOID *)1; return EFI_SUCCESS; }
@@ -562,6 +603,12 @@ EFI_STATUS AmlCodeGenNameInteger(CONST CHAR8 *a, UINT64 b, AML_OBJECT_NODE_HANDL
 { (void)a; (void)b; (void)c; if (d) *d = (VOID *)1; return EFI_SUCCESS; }
 EFI_STATUS AmlCodeGenNameResourceTemplate(CONST CHAR8 *a, AML_OBJECT_NODE_HANDLE b, AML_OBJECT_NODE_HANDLE *c)
 { (void)a; (void)b; *c = (VOID *)1; return EFI_SUCCESS; }
+EFI_STATUS AmlCodeGenRdQWordMemory(BOOLEAN a, BOOLEAN b, BOOLEAN c, BOOLEAN d, AML_MEMORY_ATTRIBUTES_MEM e, BOOLEAN f,
+                                   UINT64 g, UINT64 h, UINT64 i, UINT64 j, UINT64 k, UINT8 l, CONST CHAR8 *m,
+                                   AML_MEMORY_ATTRIBUTES_MTP n, BOOLEAN o, AML_OBJECT_NODE_HANDLE p, AML_OBJECT_NODE_HANDLE *q)
+{ (void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)g;(void)h;(void)i;(void)j;(void)k;(void)l;(void)m;(void)n;(void)o;(void)p; if (q) *q = (VOID *)1; return EFI_SUCCESS; }
+EFI_STATUS AmlCodeGenRdInterrupt(BOOLEAN a, BOOLEAN b, BOOLEAN c, BOOLEAN d, UINT32 *e, UINT8 f, AML_OBJECT_NODE_HANDLE g, AML_OBJECT_NODE_HANDLE *h)
+{ (void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)g; if (h) *h = (VOID *)1; return EFI_SUCCESS; }
 EFI_STATUS AmlCodeGenNamePackage(CONST CHAR8 *a, AML_OBJECT_NODE_HANDLE b, AML_OBJECT_NODE_HANDLE *c)
 { (void)a; (void)b; *c = (VOID *)1; return EFI_SUCCESS; }
 EFI_STATUS AmlAddDeviceDataDescriptorPackage(CONST EFI_GUID *a, AML_OBJECT_NODE_HANDLE b, AML_OBJECT_NODE_HANDLE *c)
@@ -645,71 +692,65 @@ static void reset_mock(void) {
   M.disp0_base = 0x388000000ULL;
   M.has_unified = false;
   M.unified_val = 0;
-
-  g_mem_count = 0;
-  g_installed_count = 0;
 }
 
 int main(void) {
-  EFI_ACPI_TABLE_PROTOCOL acpi = { MockInstallAcpiTable };
+  CONST NTASI_DISPLAY_WINDOW *wins = NULL;
+  UINTN count = 0;
+  UINT64 fb_base = 0, fb_len = 0;
 
   /* 1. Valid T6020 with real hardware /arm-io/dcp0 */
   reset_mock();
-  assert(NtasiInstallDisplayTable(&acpi) == EFI_SUCCESS);
-  assert(g_installed_count == 1 && g_mem_count == 7);
-  assert(g_mem_bases[0] == 0x388000000ULL && g_mem_bases[6] == g_boot_args.video.base);
+  assert(NtasiSelectLegacyDisplayWindows("AppleAgxWddm", "NTAS0024", M.chip_id, &wins, &count) == EFI_SUCCESS);
+  assert(wins != NULL && count == 6 && wins[0].Base == 0x388000000ULL);
+  assert(NtasiResolveBootFramebuffer(NULL, &fb_base, &fb_len) == EFI_SUCCESS && fb_base == g_boot_args.video.base);
 
   /* 2. Valid T6021 with /arm-io/dcp and unified marker == 0 */
   reset_mock();
   M.chip_id = 0x6021; M.has_dcp0 = false; M.has_dcp = true;
   M.has_unified = true; M.unified_val = 0;
-  assert(NtasiInstallDisplayTable(&acpi) == EFI_SUCCESS);
-  assert(g_installed_count == 1 && g_mem_count == 7);
+  assert(NtasiSelectLegacyDisplayWindows("AppleAgxWddm", "NTAS0024", M.chip_id, &wins, &count) == EFI_SUCCESS);
+  assert(wins != NULL && count == 6 && wins[0].Base == 0x388000000ULL);
 
-  /* 3. Non-T6020/T6021 chips must return EFI_NOT_FOUND and install 0 tables */
-  static const UINT32 other_chips[] = { 0x8103, 0x6000, 0x8112, 0x6022, 0x8122, 0x6030, 0x6031, 0x8132, 0x6040, 0x8140, 0x8142, 0x6050, 0x8152 };
+  /* 3. Valid T6000 with /arm-io/dcp and T6000 disp0 base 0x38A000000 */
+  reset_mock();
+  M.chip_id = 0x6000; M.has_dcp0 = false; M.has_dcp = true; M.disp0_base = 0x38A000000ULL;
+  assert(NtasiSelectLegacyDisplayWindows("AppleAgxWddm", "NTAS0024", M.chip_id, &wins, &count) == EFI_SUCCESS);
+  assert(wins != NULL && count == 6 && wins[0].Base == 0x38A000000ULL);
+
+  /* 4. Non-legacy-display chips must return EFI_NOT_FOUND */
+  static const UINT32 other_chips[] = { 0x8103, 0x8112, 0x8122, 0x6030, 0x6031, 0x8132, 0x6040, 0x8140, 0x8142, 0x6050, 0x8152 };
   for (size_t i = 0; i < sizeof(other_chips) / sizeof(other_chips[0]); i++) {
     reset_mock();
     M.chip_id = other_chips[i];
-    assert(NtasiInstallDisplayTable(&acpi) == EFI_NOT_FOUND);
-    assert(g_installed_count == 0);
+    assert(NtasiSelectLegacyDisplayWindows("AppleAgxWddm", "NTAS0024", M.chip_id, &wins, &count) == EFI_NOT_FOUND);
+    assert(wins == NULL && count == 0);
   }
-
-  /* 4. Missing chip-id -> EFI_NOT_FOUND */
-  reset_mock();
-  M.has_chip = false;
-  assert(NtasiInstallDisplayTable(&acpi) == EFI_NOT_FOUND);
-  assert(g_installed_count == 0);
 
   /* 5. Unified display marker == 1 -> EFI_NOT_FOUND */
   reset_mock();
   M.has_unified = true; M.unified_val = 1;
-  assert(NtasiInstallDisplayTable(&acpi) == EFI_NOT_FOUND);
-  assert(g_installed_count == 0);
+  assert(NtasiSelectLegacyDisplayWindows("AppleAgxWddm", "NTAS0024", M.chip_id, &wins, &count) == EFI_NOT_FOUND);
 
   /* 6. Missing /arm-io/disp0 -> EFI_NOT_FOUND */
   reset_mock();
   M.has_disp0 = false;
-  assert(NtasiInstallDisplayTable(&acpi) == EFI_NOT_FOUND);
-  assert(g_installed_count == 0);
+  assert(NtasiSelectLegacyDisplayWindows("AppleAgxWddm", "NTAS0024", M.chip_id, &wins, &count) == EFI_NOT_FOUND);
 
   /* 7. Missing both /arm-io/dcp0 and /arm-io/dcp -> EFI_NOT_FOUND */
   reset_mock();
   M.has_dcp0 = false; M.has_dcp = false;
-  assert(NtasiInstallDisplayTable(&acpi) == EFI_NOT_FOUND);
-  assert(g_installed_count == 0);
+  assert(NtasiSelectLegacyDisplayWindows("AppleAgxWddm", "NTAS0024", M.chip_id, &wins, &count) == EFI_NOT_FOUND);
 
   /* 8. Mismatched disp0 reg[0] base -> EFI_NOT_FOUND */
   reset_mock();
   M.disp0_base = 0x230000000ULL;
-  assert(NtasiInstallDisplayTable(&acpi) == EFI_NOT_FOUND);
-  assert(g_installed_count == 0);
+  assert(NtasiSelectLegacyDisplayWindows("AppleAgxWddm", "NTAS0024", M.chip_id, &wins, &count) == EFI_NOT_FOUND);
 
   /* 9. Failed dt_node_reg on disp0 -> EFI_NOT_FOUND */
   reset_mock();
   M.disp0_reg_ok = false;
-  assert(NtasiInstallDisplayTable(&acpi) == EFI_NOT_FOUND);
-  assert(g_installed_count == 0);
+  assert(NtasiSelectLegacyDisplayWindows("AppleAgxWddm", "NTAS0024", M.chip_id, &wins, &count) == EFI_NOT_FOUND);
 
   printf("{\"suite\":\"display-publisher\",\"result\":\"passed\"}\n");
   return 0;
@@ -1299,6 +1340,7 @@ class Wave4UnificationE2ETests(unittest.TestCase):
             for hdr in (
                 "PiPei.h",
                 "Base.h",
+                "Uefi/UefiBaseType.h",
                 "Library/ArmMmuLib.h",
                 "Library/ArmPlatformLib.h",
                 "Library/DebugLib.h",
@@ -1324,7 +1366,9 @@ class Wave4UnificationE2ETests(unittest.TestCase):
                     f"-I{MU_ROOT / 'Silicon/Apple/AppleSiliconPkg/Include'}",
                     f"-I{MU_ROOT / 'Silicon/Apple/T811XFamilyPkg/Include'}",
                     "-include", str(tdp / "t811x_host.h"),
-                    str(src), str(host_c), "-o", str(exe),
+                    str(src),
+                    str(MU_ROOT / "Silicon/Apple/AppleSiliconPkg/Library/NtasiWirelessReservationLib/NtasiWirelessReservationLib.c"),
+                    str(host_c), "-o", str(exe),
                 ],
                 check=True,
             )
@@ -1365,22 +1409,22 @@ class Wave4UnificationE2ETests(unittest.TestCase):
             MU_ROOT / "Silicon/Apple/AppleSiliconPkg/Drivers/AcpiPlatformDxe/AcpiPlatform.c"
         ).read_text(encoding="utf-8")
 
-        # AcpiPlatform.c must treat EFI_NOT_FOUND from NtasiInstallDisplayTable as non-fatal
-        m = re.search(
-            r"Status\s*=\s*NtasiInstallDisplayTable\s*\(\s*AcpiTable\s*\);\s*"
-            r"if\s*\(\s*EFI_ERROR\s*\(\s*Status\s*\)\s*&&\s*\(\s*Status\s*!=\s*EFI_NOT_FOUND\s*\)\s*\)",
-            acpi_c,
-        )
-        self.assertIsNotNone(
-            m,
-            "AcpiPlatform.c must check EFI_ERROR(Status) && (Status != EFI_NOT_FOUND) after NtasiInstallDisplayTable()",
-        )
+        # Standalone NTAS0070 display table publisher has been retired; legacy WDDM NTAS0024
+        # (NtasiPublishGpuIfEnabled) owns display windows via NtasiSelectLegacyDisplayWindows().
+        self.assertNotIn("NtasiInstallDisplayTable", acpi_c)
 
         with tempfile.TemporaryDirectory() as td:
             tdp = Path(td)
             inc = tdp / "include"
             inc.mkdir()
             (inc / "Base.h").write_text('#include "acpi-table-loop-host.h"\n', encoding="utf-8")
+            agbp_h = (
+                MU_ROOT / "Silicon/Apple/AppleSiliconPkg/Include/IndustryStandard/GpuBackingPool.h"
+            ).read_text(encoding="utf-8")
+            (tdp / "gpu_backing_pool.inc").write_text(
+                "\n".join(l for l in agbp_h.splitlines() if not l.strip().startswith("#include <")) + "\n",
+                encoding="utf-8",
+            )
             (tdp / "display_pub_unit.inc").write_text(_flatten_local_headers(pub_c), encoding="utf-8")
             harness = tdp / "harness.c"
             harness.write_text(DISPLAY_PUBLISHER_HARNESS_C, encoding="utf-8")
@@ -1390,9 +1434,10 @@ class Wave4UnificationE2ETests(unittest.TestCase):
                     "clang", "-std=c17", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
                     "-Wno-unused-parameter", "-Wno-unused-function",
                     "-fsanitize=address,undefined",
-                    "-DNTASI_ENABLE_DISPLAY_ACPI_PUBLICATION=1",
-                    "-DNTASI_GPU_ACPI_HID=23",
-                    "-DNTASI_GPU_RESOURCE_PROFILE=0",
+                    "-DNTASI_ENABLE_DISPLAY_ACPI_PUBLICATION=0",
+                    "-DNTASI_GPU_ACPI_HID=24",
+                    "-DNTASI_GPU_RESOURCE_PROFILE=1",
+                    "-DNTASI_ENABLE_GPU_ACPI_PUBLICATION=1",
                     "-DNTASI_ENABLE_DISPLAY_INTERRUPTS=0",
                     f"-I{inc}", f"-I{tdp}",
                     f"-I{MU_ROOT / 'Tests/e2e'}",

@@ -22,6 +22,7 @@ AuraT8132PcieFlags (
   VOID
   )
 {
+  dt_node_t     *Chosen;
   CONST UINT32  *Flags;
   UINTN         Size;
 
@@ -29,7 +30,13 @@ AuraT8132PcieFlags (
     return 0;
   }
 
-  Flags = dt_get_prop ("/chosen", "aura,windows-pcie-v1", &Size);
+  Chosen = dt_get ("/chosen");
+  if (Chosen == NULL) {
+    return 0;
+  }
+
+  Size  = 0;
+  Flags = dt_node_prop (Chosen, "aura,windows-pcie-v1", &Size);
   if ((Flags == NULL) || (Size != sizeof (*Flags)) ||
       ((*Flags & ~(AURA_PCIE_STANDALONE | AURA_PCIE_NWH2_READY)) != 0))
   {

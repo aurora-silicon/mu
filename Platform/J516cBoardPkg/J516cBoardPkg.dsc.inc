@@ -7,6 +7,8 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 #
 
+!include GenericBoardPkg/GenericBoardPkg.dsc.inc
+
 [PcdsFixedAtBuild.common]
   # Three Type-C / Thunderbolt DWC3 controllers (usb-drd0..2) behind six DARTs.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Controllers|3

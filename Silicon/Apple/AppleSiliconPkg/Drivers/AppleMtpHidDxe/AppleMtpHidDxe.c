@@ -20,6 +20,7 @@
 #include <Library/AppleDTLib.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
+#include <IndustryStandard/AuraMtpAfeReset.h>
 #include <Library/CacheMaintenanceLib.h>
 #include <Library/DebugLib.h>
 #include <Library/DxeServicesTableLib.h>
@@ -1298,6 +1299,20 @@ MtpBoardRequiresSmcGpioReset (
 }
 
 STATIC
+VOID
+MtpSettleLocked (
+  IN OUT APPLE_MTP_CONIN_DEV  *Dev
+  )
+{
+  UINT32  StartMs = MtpNowMs ();
+
+  while ((MtpNowMs () - StartMs) < APPLE_MTP_POWER_SETTLE_MS) {
+    MtpDrainRxLocked (Dev, MtpNowMs ());
+    MicroSecondDelay (2000);
+  }
+}
+
+STATIC
 EFI_STATUS
 EFIAPI
 MtpControlBootstrapTrackpad (
@@ -1312,6 +1327,7 @@ MtpControlBootstrapTrackpad (
   UINTN                PayloadLen = 0u;
   UINTN                SafeCap;
   CHAR8                FwSource[16];
+  BOOLEAN              AfeReset;
   BOOLEAN              Ok;
   UINT32               StartMs;
 
@@ -1387,12 +1403,22 @@ MtpControlBootstrapTrackpad (
   }
 
   Ok = MtpSendEnableInterface (Dev, Dev->Core.MultiTouch.Interface);
+  // Hold the AFE in reset from before the upload until the power-on is announced.
+  AfeReset = AuraMtpAfeResetOffered ();
+  if (Ok && AfeReset) {
+    Ok = AuraMtpSetAfeReset (TRUE);
+    MtpSettleLocked (Dev);
+  }
+
   if (Ok) {
     Ok = MtpSendFirmwareCmd (Dev, Dev->Core.MultiTouch.Interface, Dev->StagingDva, (UINT32)PayloadLen);
   }
 
   if (Ok) {
     Ok = MtpSendResetInterface (Dev, Dev->Core.MultiTouch.Interface, 0u, APPLE_MTP_POWER_TRANSACT, APPLE_MTP_PHASE_WILL);
+    if (AfeReset) {
+      MtpSettleLocked (Dev);
+    }
   }
 
   if (Ok) {
@@ -1403,13 +1429,13 @@ MtpControlBootstrapTrackpad (
     Ok = MtpSendResetInterface (Dev, Dev->Core.MultiTouch.Interface, 2u, APPLE_MTP_POWER_TRANSACT, APPLE_MTP_PHASE_WILL);
   }
 
-  if (Ok) {
-    StartMs = MtpNowMs ();
-    while ((MtpNowMs () - StartMs) < APPLE_MTP_POWER_SETTLE_MS) {
-      MtpDrainRxLocked (Dev, MtpNowMs ());
-      MicroSecondDelay (2000);
-    }
+  if (AfeReset) {
+    // Release the line even when a step failed.
+    Ok = (BOOLEAN)(AuraMtpSetAfeReset (FALSE) && Ok);
+  }
 
+  if (Ok) {
+    MtpSettleLocked (Dev);
     Ok = MtpSendResetInterface (Dev, Dev->Core.MultiTouch.Interface, 2u, APPLE_MTP_POWER_TRANSACT, APPLE_MTP_PHASE_HAS);
   }
 

@@ -17,6 +17,7 @@
   VERSION_STRING                 = 1.0
 
 [Sources]
+  Cpus.asl
   CSRT.aslc
   GTDT.aslc
   MADT_Static.aslc
