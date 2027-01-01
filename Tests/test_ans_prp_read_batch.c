@@ -25,6 +25,8 @@ struct fixture {
     uint32_t sector;
     uint32_t reads;
     uint32_t fail_read;
+    uint8_t ctrl_mdts;
+    uint64_t bad_lba;
     uint64_t lbas[256];
     uint32_t blocks[256];
     uint64_t prp2[256];
@@ -81,9 +83,14 @@ static void write32(void *o, uint32_t reg, uint32_t value)
 
     if (admin && s->opcode == NTASI_ANS_ADMIN_CMD_IDENTIFY) {
         memset(f->bounce, 0, 4096);
-        uint64_t n = NS_BLOCKS;
-        memcpy(f->bounce, &n, 8);
-        f->bounce[0x82] = f->sector == 4096 ? 12 : 9;
+        if (s->cdw10 == NTASI_ANS_IDENTIFY_CNS_CONTROLLER) {
+            need(s->nsid == 0, "Identify Controller uses NSID 0");
+            f->bounce[NTASI_ANS_ID_CTRL_MDTS_OFFSET] = f->ctrl_mdts;
+        } else {
+            uint64_t n = NS_BLOCKS;
+            memcpy(f->bounce, &n, 8);
+            f->bounce[0x82] = f->sector == 4096 ? 12 : 9;
+        }
     } else if (!admin) {
         need(s->opcode == NTASI_ANS_CMD_READ && s->nsid == 1, "READ command");
         uint64_t lba = ((uint64_t)s->cdw11 << 32) | s->cdw10;
@@ -126,6 +133,12 @@ static void write32(void *o, uint32_t reg, uint32_t value)
     e->status = q->completion.phase;
     if (!admin && f->fail_read != 0 && f->reads == f->fail_read)
         e->status |= 2u;
+    if (!admin && f->bad_lba != 0) {
+        uint64_t rlba = f->lbas[f->reads - 1];
+        uint32_t rn = f->blocks[f->reads - 1];
+        if (rlba <= f->bad_lba && f->bad_lba < rlba + rn)
+            e->status |= 2u;
+    }
 }
 
 static void write64(void *o, uint32_t reg, uint64_t value)
@@ -290,6 +303,57 @@ int main(void)
     need(ntasi_ans_block_identify(&f->b, 1) == 0 && f->b.prp_list == NULL &&
              f->b.read_batch_bytes == 0,
          "re-identify revokes PRP batch");
+    finish(f);
+
+    /* 5. Identify Controller MDTS parsing and batch-size enforcement. */
+    {
+        unsigned char idctrl[4096];
+        size_t max_x = 123u;
+        memset(idctrl, 0, sizeof(idctrl));
+        need(ntasi_ans_parse_identify_controller_mdts(idctrl, sizeof(idctrl), 0, &max_x) == 0 &&
+                 max_x == 0,
+             "MDTS=0 means unlimited");
+        idctrl[NTASI_ANS_ID_CTRL_MDTS_OFFSET] = 7u; /* 2^7 * 4 KiB = 512 KiB */
+        need(ntasi_ans_parse_identify_controller_mdts(idctrl, sizeof(idctrl), 0, &max_x) == 0 &&
+                 max_x == 512u * 1024u,
+             "MDTS=7 mpsmin=0 -> 512 KiB");
+        need(ntasi_ans_parse_identify_controller_mdts(idctrl, sizeof(idctrl), 1, &max_x) == 0 &&
+                 max_x == 1024u * 1024u,
+             "MDTS=7 mpsmin=1 -> 1 MiB");
+        idctrl[NTASI_ANS_ID_CTRL_MDTS_OFFSET] = 255u;
+        need(ntasi_ans_parse_identify_controller_mdts(idctrl, sizeof(idctrl), 0, &max_x) == 0 &&
+                 max_x == 0,
+             "large MDTS caps cleanly without shift UB");
+        need(ntasi_ans_parse_identify_controller_mdts(idctrl, 512, 0, &max_x) < 0,
+             "short identify buffer rejected");
+        need(ntasi_ans_parse_identify_controller_mdts(idctrl, sizeof(idctrl), 16, &max_x) < 0,
+             "invalid mpsmin rejected");
+    }
+
+    f = start(4096, false);
+    f->ctrl_mdts = 6u; /* 256 KiB cap */
+    need(ntasi_ans_block_identify_controller(&f->b, 0) == 0 &&
+             f->b.max_transfer_bytes == 256u * 1024u,
+         "identify controller probes 256 KiB MDTS");
+    need(ntasi_ans_block_set_prp_read_batch(&f->b, f->prp_list, PRP_LIST_DMA, 4096, BATCH_BYTES) ==
+             NTASI_ANS_BLOCK_ERR_BUFFER,
+         "PRP batch exceeding MDTS rejected");
+    need(ntasi_ans_block_set_prp_read_batch(&f->b, f->prp_list, PRP_LIST_DMA, 4096, 256u * 1024u) == 0 &&
+             f->b.read_batch_bytes == 256u * 1024u,
+         "PRP batch within MDTS accepted");
+
+    /* 6. Speculative read-ahead hitting a bad tail sector falls back cleanly to exact read. */
+    f->bad_lba = 510u; /* caller asks for [500, 504), speculative [500, 564) hits bad_lba 510 */
+    unsigned char exact[4u * 4096u];
+    memset(exact, 0, sizeof(exact));
+    need(ntasi_ans_block_read_to_bounce(&f->b, 500u, 64u) != 0,
+         "speculative read-ahead covering bad tail sector fails");
+    need(ntasi_ans_block_read(&f->b, 500u, 4u, exact, sizeof(exact)) == 0,
+         "exact-range fallback read succeeds");
+    for (uint32_t k = 0; k < 4u; k++)
+        for (uint32_t j = 0; j < 4096u; j++)
+            need(exact[(size_t)k * 4096u + j] == pattern(500u + k, j),
+                 "exact-range fallback byte oracle");
     finish(f);
 
     printf("PASS ans_prp_read_batch (%u assertions)\n", checks);

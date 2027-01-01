@@ -250,6 +250,7 @@ typedef struct {
   VOID                              *Bounce;
   UINTN                             BounceSize;
   VOID                              *PrpList;
+  UINT8                             NvmeMpsMin;
   UINT64                            ReadCacheLba;
   UINT64                            ReadCacheBlocks;
   UINT64                            LastReadEndLba;
@@ -1592,6 +1593,14 @@ AnsReadBlocks (
         mAns->ReadCacheBlocks = FetchBlocks;
         mAns->ReadCacheValid  = TRUE;
         mAns->StatReadAheadFills++;
+      } else {
+        // Speculative read-ahead failed (e.g. unreadable tail sector past
+        // CurLba + Rem or a controller transfer limit). Retry only the caller's
+        // exact [CurLba, CurLba + Rem) range so speculation never amplifies
+        // errors into valid reads.
+        Status = MapBlockStatus (
+                   ntasi_ans_block_read (&mAns->BlockDevice, CurLba, Rem, OutPtr, Rem * BlockSize)
+                   );
       }
     } else {
       Status = MapBlockStatus (
@@ -2296,7 +2305,10 @@ AllocateControllerMemory (
       Device->Bounce     = AllocateQueueMemory (Device, "bounce", Device->BounceSize);
     }
     if (Device->Bounce == NULL) {
-      Device->PrpList    = NULL;
+      if (Device->PrpList != NULL) {
+        AnsFreePagesByBase (Device, "prp-list", Device->PrpList);
+        Device->PrpList = NULL;
+      }
       Device->BounceSize = NTASI_ANS_READ_BATCH_MAX_BYTES;
     }
   }
@@ -3948,7 +3960,8 @@ AppleNANDStorageDxeInitialize (
     NvmeCapability = MmioRead64 (
                        Device->NvmeStandardBase + NTASI_ANS_REG_CAP
                        );
-    ANS_DEBUG ((DEBUG_INFO, "AppleANS: NVMe CAP=0x%016Lx\n", NvmeCapability));
+    Device->NvmeMpsMin = (UINT8)((NvmeCapability >> 48) & 0xFu);
+    ANS_DEBUG ((DEBUG_INFO, "AppleANS: NVMe CAP=0x%016Lx (MPSMIN=%u)\n", NvmeCapability, (UINT32)Device->NvmeMpsMin));
   }
 #endif
 
@@ -4303,26 +4316,65 @@ AppleNANDStorageDxeInitialize (
   if ((Result == 0) &&
       ((Device->NvmeHw == &ntasi_ans_hw_t8142) ||
        (Device->NvmeHw == &ntasi_ans_hw_t603x))) {
-    if ((Device->PrpList != NULL) &&
-        (Device->BounceSize > NTASI_ANS_READ_BATCH_MAX_BYTES))
-    {
-      Result = ntasi_ans_block_set_prp_read_batch (
-                 &Device->BlockDevice,
-                 (uint64_t *)Device->PrpList,
-                 (UINT64)(UINTN)Device->PrpList,
-                 NTASI_ANS_DATA_ALIGN,
-                 Device->BounceSize
-                 );
-    } else {
-      Result = ntasi_ans_block_set_read_batch (&Device->BlockDevice, Device->BounceSize);
-    }
-    if (Result == 0) {
+    UINTN  BatchBytes = Device->BounceSize;
+    int    IdCtrlStatus;
+
+    IdCtrlStatus = ntasi_ans_block_identify_controller (
+                     &Device->BlockDevice,
+                     Device->NvmeMpsMin
+                     );
+    if (IdCtrlStatus == 0) {
+      if ((Device->BlockDevice.max_transfer_bytes != 0) &&
+          (Device->BlockDevice.max_transfer_bytes < BatchBytes))
+      {
+        BatchBytes = (Device->BlockDevice.max_transfer_bytes / NTASI_ANS_DATA_ALIGN) *
+                     NTASI_ANS_DATA_ALIGN;
+      }
       ANS_DEBUG ((
         DEBUG_INFO,
-        "AppleANS: read batching active: %Lu KiB (%a)\n",
-        (UINT64)(Device->BlockDevice.read_batch_bytes / 1024u),
-        (Device->BlockDevice.prp_list != NULL) ? "PRP list" : "direct PRP"
+        "AppleANS: Identify Controller MDTS max_transfer=%Lu KiB -> batch=%Lu KiB\n",
+        (UINT64)(Device->BlockDevice.max_transfer_bytes / 1024u),
+        (UINT64)(BatchBytes / 1024u)
         ));
+    } else {
+      // Conservative fallback when Identify Controller is unsupported: stay
+      // within 2-page direct PRP batching instead of assuming 1 MiB MDTS.
+      if (BatchBytes > NTASI_ANS_READ_BATCH_MAX_BYTES) {
+        BatchBytes = NTASI_ANS_READ_BATCH_MAX_BYTES;
+      }
+      ANS_DEBUG ((
+        DEBUG_WARN,
+        "AppleANS: Identify Controller failed (%d); capping read batch to %Lu KiB\n",
+        IdCtrlStatus,
+        (UINT64)(BatchBytes / 1024u)
+        ));
+    }
+
+    if (BatchBytes >= NTASI_ANS_DATA_ALIGN) {
+      if ((Device->PrpList != NULL) &&
+          (BatchBytes > NTASI_ANS_READ_BATCH_MAX_BYTES))
+      {
+        Result = ntasi_ans_block_set_prp_read_batch (
+                   &Device->BlockDevice,
+                   (uint64_t *)Device->PrpList,
+                   (UINT64)(UINTN)Device->PrpList,
+                   NTASI_ANS_DATA_ALIGN,
+                   BatchBytes
+                   );
+      } else {
+        if (BatchBytes > NTASI_ANS_READ_BATCH_MAX_BYTES) {
+          BatchBytes = NTASI_ANS_READ_BATCH_MAX_BYTES;
+        }
+        Result = ntasi_ans_block_set_read_batch (&Device->BlockDevice, BatchBytes);
+      }
+      if (Result == 0) {
+        ANS_DEBUG ((
+          DEBUG_INFO,
+          "AppleANS: read batching active: %Lu KiB (%a)\n",
+          (UINT64)(Device->BlockDevice.read_batch_bytes / 1024u),
+          (Device->BlockDevice.prp_list != NULL) ? "PRP list" : "direct PRP"
+          ));
+      }
     }
   }
 #endif

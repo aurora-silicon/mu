@@ -75,11 +75,28 @@ class TestAnsPrpReadBatch(unittest.TestCase):
         runtime = RUNTIME.read_text(encoding="utf-8")
         self.assertIn("ntasi_ans_block_set_prp_read_batch", runtime)
         self.assertIn("ntasi_ans_block_read_to_bounce", runtime)
+        self.assertIn("ntasi_ans_block_identify_controller", runtime)
         for fn in ("AnsReset (", "AnsWriteBlocks (", "AnsExitBootServices ("):
             start = runtime.index(fn)
             end = runtime.index("\n}\n", start)
             body = runtime[start:end]
             self.assertIn("ReadCacheValid  = FALSE;", body, fn)
+
+        # Speculative read-ahead failure falls back to caller's exact range.
+        rb_start = runtime.index("AnsReadBlocks (")
+        rb_end = runtime.index("\n}\n", rb_start)
+        rb_body = runtime[rb_start:rb_end]
+        ra_pos = rb_body.index("ntasi_ans_block_read_to_bounce")
+        retry_pos = rb_body.index("ntasi_ans_block_read (&mAns->BlockDevice, CurLba, Rem, OutPtr, Rem * BlockSize)", ra_pos)
+        self.assertGreater(retry_pos, ra_pos)
+
+        # Bounce allocation failure frees prp-list before NULLing Device->PrpList.
+        alloc_start = runtime.index("AllocateControllerMemory (")
+        alloc_end = runtime.index("\n}\n", alloc_start)
+        alloc_body = runtime[alloc_start:alloc_end]
+        free_pos = alloc_body.index('AnsFreePagesByBase (Device, "prp-list", Device->PrpList);')
+        null_pos = alloc_body.index("Device->PrpList = NULL;", free_pos)
+        self.assertGreater(null_pos, free_pos)
 
 
 if __name__ == "__main__":
