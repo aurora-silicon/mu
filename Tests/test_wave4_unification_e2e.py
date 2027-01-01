@@ -416,7 +416,7 @@ static bool run_case(const char *name) {
   }
 
   UINT64 boot_start = Host_PcdBootArgsPointer;
-  UINT64 boot_end   = ALIGN_VALUE(Host_PcdAdtPointer + ba->devtree_size, 4096);
+  UINT64 boot_end   = Host_PcdAdtPointer + 0x400000ULL;
   UINT64 mtp_start  = Host_PcdAppleMtpStagingBase;
   UINT64 mtp_end    = mtp_start + AURA_J813_MTP_RESERVED_SIZE;
 

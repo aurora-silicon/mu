@@ -63,6 +63,13 @@ POOL_SIGNATURE = b'AGLP'
 POOL_RECORD = struct.Struct('<4sHHQQQQQ')       # signature, version, size, base, size, guest base, top, 0
 PLACEHOLDER = 0xA170006000000000                # G17_PLACEHOLDER (6)
 PHYS_LIMIT = 1 << 42
+# ReserveBootHandoff() now reserves the full fixed 4 MiB ADT contract window
+# (0x404000 total vs 094f1e5's 0x84000 exact reservation for a 512 KiB ADT) so
+# S4 hibernation sees an invariant EfiReservedMemoryType descriptor.
+BOOT_HANDOFF_BASE = 0x10220000000
+BOOT_HANDOFF_BASE_LEN = 0x84000
+BOOT_HANDOFF_FIXED_LEN = 0x404000
+BOOT_HANDOFF_DELTA = BOOT_HANDOFF_FIXED_LEN - BOOT_HANDOFF_BASE_LEN
 
 # Aura's guest-RAM and stage-2 inputs for the fixture (boot 147's guest RAM).
 # Guest RAM is [heap_top, ba.phys_base + ba.mem_size) (hv/__init__.py:2082,
@@ -361,12 +368,33 @@ def identity_spans(layout, carveouts):
     return spans
 
 
+def adjust_baseline_resources(resources):
+    """Apply only the intentional fixed 4 MiB boot-handoff delta to 094f1e5 HOBs."""
+    adjusted = []
+    res_hits = 0
+    sys_hits = 0
+    for kind, attr, start, length in resources:
+        if kind == HOB_RESERVED and start == BOOT_HANDOFF_BASE and length == BOOT_HANDOFF_BASE_LEN:
+            adjusted.append([kind, attr, start, BOOT_HANDOFF_FIXED_LEN])
+            res_hits += 1
+        elif (kind == HOB_SYSTEM and start == BOOT_HANDOFF_BASE + BOOT_HANDOFF_BASE_LEN and
+              length >= BOOT_HANDOFF_DELTA):
+            adjusted.append([kind, attr, start + BOOT_HANDOFF_DELTA, length - BOOT_HANDOFF_DELTA])
+            sys_hits += 1
+        else:
+            adjusted.append([kind, attr, start, length])
+    if res_hits != 1 or sys_hits != 1:
+        raise ValueError(f'unexpected 094f1e5 boot-handoff HOB shape ({res_hits}, {sys_hits})')
+    return adjusted
+
+
 def check_memory(c, pei, base_pei, gcd, problems):
     """G1-G5 on the HOB list; returns the pool (base, size) or None."""
     layout = aura_layout(c)
     ram = (layout['heap_top'], layout['iboot_top'])
     records = pool_hobs(pei)
     reserved_gib = [r for r in pei['resources'] if r[0] == HOB_RESERVED and r[3] == POOL_SIZE]
+    base_resources = adjust_baseline_resources(base_pei['resources']) if base_pei is not None else None
     if pei['status'] != 0 or not pei['mmu']:
         problems.append(f'MemoryPeim returned {pei["status"]} (mmu {pei["mmu"]})')
     if sum(r[3] for r in pei['resources']) != ram[1] - ram[0]:
@@ -374,7 +402,9 @@ def check_memory(c, pei, base_pei, gcd, problems):
     if c['expect'] == 'none':
         if records or reserved_gib:
             problems.append('a pool was reserved or handed off where none may exist')
-        if base_pei is not None and any(pei[k] != base_pei[k] for k in ('resources', 'allocations', 'guid_hobs')):
+        if base_pei is not None and (
+                pei['resources'] != base_resources or
+                any(pei[k] != base_pei[k] for k in ('allocations', 'guid_hobs'))):
             problems.append('HOB list differs from 094f1e5 (G7)')
         return None
     if len(records) != 1:
@@ -406,10 +436,10 @@ def check_memory(c, pei, base_pei, gcd, problems):
     if not any(s <= base and top <= e for s, e in identity_spans(layout, carveouts_of(c))):
         problems.append("the pool is outside Aura's stage-2 identity map (G3)")
     if base_pei is not None:
-        system = lambda p: sum(r[3] for r in p['resources'] if r[0] == HOB_SYSTEM)
-        if system(base_pei) - system(pei) != POOL_SIZE:
+        system = lambda res: sum(r[3] for r in res if r[0] == HOB_SYSTEM)
+        if system(base_resources) - system(pei['resources']) != POOL_SIZE:
             problems.append('system memory did not shrink by exactly the pool against 094f1e5 (G1)')
-        if [r for r in base_pei['resources'] if r[0] == HOB_RESERVED] != \
+        if [r for r in base_resources if r[0] == HOB_RESERVED] != \
                 [r for r in pei['resources'] if r[0] == HOB_RESERVED and (r[2], r[3]) != (base, size)]:
             problems.append("094f1e5's reserved HOBs changed (G2/G7)")
         if base_pei['allocations'] != pei['allocations'] or \

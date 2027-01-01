@@ -167,7 +167,15 @@ int main(int argc, char **argv) {
     h->HeaderSize=4096; h->ImageSize=(disjoint ? 4U : overlap ? 16U : 32U)*1024*1024;
     h->HeaderCrc32=NtasiAppendedRamdiskCrc32(h,offsetof(NTASI_APPENDED_RAMDISK_HEADER,HeaderCrc32));
   }
-  UINT64 scratch_start=PcdBootArgsPointer, scratch_end=ALIGN_VALUE(PcdAdtPointer+ba->devtree_size,4096);
+  UINT64 scratch_start=PcdBootArgsPointer;
+  UINT64 exact_end=ALIGN_VALUE(PcdAdtPointer+ba->devtree_size,4096);
+  UINT64 fixed_end=PcdAdtPointer+0x400000ULL;
+  UINT64 fd_top=PcdFdBaseAddress+PcdFdSize;
+  UINT64 ram_top=PcdSystemMemoryBase+PcdSystemMemorySize;
+  bool fixed_fits=(fixed_end>=exact_end) && (fixed_end<=ram_top) &&
+    !((scratch_start<fd_top) && (PcdFdBaseAddress<fixed_end)) &&
+    !((scratch_start<uefi_base+uefi_size) && (uefi_base<fixed_end));
+  UINT64 scratch_end=fixed_fits ? fixed_end : exact_end;
   EFI_STATUS result=MemoryPeim(uefi_base,uefi_size);
   if (expected_ok) {
     if (result != EFI_SUCCESS || !installed_mmu) return 2;

@@ -762,7 +762,7 @@ int main(void) {
   ba->devtree_size = 0x80000;
   assert(MemoryPeim(uefi_base, uefi_size) == EFI_SUCCESS);
   bool found_mtp = false, found_boot = false;
-  UINT64 boot_end = ALIGN_VALUE(Host_PcdAdtPointer + ba->devtree_size, EFI_PAGE_SIZE);
+  UINT64 boot_end = Host_PcdAdtPointer + 0x400000ULL;
   for (size_t i = 0; i < g_hob_count; i++) {
     if (g_hobs[i].ResourceType == EFI_RESOURCE_MEMORY_RESERVED) {
       if (g_hobs[i].PhysicalStart == Host_PcdAppleMtpStagingBase &&

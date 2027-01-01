@@ -15,6 +15,7 @@
         APPLE_MEMINIT_MTP_BASE_EXPR
         APPLE_MEMINIT_MTP_REQUIRE_ADT_NODE
         APPLE_MEMINIT_MTP_SIZE
+        APPLE_MEMINIT_FIXED_ADT_WINDOW_SIZE
         APPLE_MEMINIT_POST_MTP_HOOK(SystemMemoryTop, FdTop, UefiMemoryBase, UefiMemorySize)
         APPLE_MEMINIT_EXTRA_VMAP_HOOK(VirtualMemoryTable, IndexPtr, CacheAttributes)
         APPLE_MEMINIT_CUSTOM_APPENDED_RAMDISK_HOOK(FdTop, SystemMemoryTop, ResourceAttributes)
@@ -64,6 +65,10 @@
 
 #ifndef APPLE_MEMINIT_MTP_SIZE
 #define APPLE_MEMINIT_MTP_SIZE  AURA_J813_MTP_RESERVED_SIZE
+#endif
+
+#ifndef APPLE_MEMINIT_FIXED_ADT_WINDOW_SIZE
+#define APPLE_MEMINIT_FIXED_ADT_WINDOW_SIZE  0x400000ULL
 #endif
 
 #ifndef APPLE_MEMINIT_AGBP_ALLOW_LOWER_GUEST_BASE
@@ -601,8 +606,11 @@ ReserveBootHandoff (
   CONST struct boot_args  *BootArgs;
   UINT64                  Base;
   UINT64                  AdtBase;
+  UINT64                  ExactTop;
+  UINT64                  ExactSize;
   UINT64                  Top;
-  UINT64                  Size;
+  UINT64                  Window;
+  BOOLEAN                 Reserved;
 
   Base    = FixedPcdGet64 (PcdBootArgsPointer);
   AdtBase = FixedPcdGet64 (PcdAdtPointer);
@@ -623,18 +631,48 @@ ReserveBootHandoff (
     return EFI_COMPROMISED_DATA;
   }
 
-  Top  = ALIGN_VALUE (AdtBase + BootArgs->devtree_size, EFI_PAGE_SIZE);
-  Size = Top - Base;
-  if ((Top > SystemMemoryTop) || (Size > MAX_UINT32) ||
-      ((Base < FdTop) && (PcdGet64 (PcdFdBaseAddress) < Top)) ||
+  ExactTop  = ALIGN_VALUE (AdtBase + BootArgs->devtree_size, EFI_PAGE_SIZE);
+  ExactSize = ExactTop - Base;
+  if ((ExactTop > SystemMemoryTop) || (ExactSize > MAX_UINT32) ||
+      ((Base < FdTop) && (PcdGet64 (PcdFdBaseAddress) < ExactTop)) ||
       (UefiMemorySize > MAX_UINT64 - UefiMemoryBase) ||
-      ((Base < UefiMemoryBase + UefiMemorySize) && (UefiMemoryBase < Top)) ||
-      !ReserveMemoryRegion (Base, Size))
+      ((Base < UefiMemoryBase + UefiMemorySize) && (UefiMemoryBase < ExactTop)))
   {
     DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: copied boot handoff conflicts with reserved memory\n"));
     return EFI_COMPROMISED_DATA;
   }
 
+  Top      = ExactTop;
+  Reserved = FALSE;
+  Window   = (UINT64)(APPLE_MEMINIT_FIXED_ADT_WINDOW_SIZE);
+  // Reserve the full fixed ADT contract window (default 4 MiB) when page-aligned,
+  // below SystemMemoryTop, disjoint from the FD and UEFI regions, and free of any
+  // already-carved HOB (such as an appended ramdisk or carveout) so a 4 KiB
+  // devtree_size change across cold boots does not shift the EfiReservedMemoryType
+  // descriptor (Windows S4 hibernation contract).
+  if ((Window != 0ULL) && ((Window & EFI_PAGE_MASK) == 0ULL) &&
+      (AdtBase <= MAX_UINT64 - Window))
+  {
+    EFI_PHYSICAL_ADDRESS  FixedTop;
+
+    FixedTop = AdtBase + Window;
+    if ((FixedTop > ExactTop) && (FixedTop <= SystemMemoryTop) &&
+        ((FixedTop - Base) <= MAX_UINT32) &&
+        !((Base < FdTop) && (PcdGet64 (PcdFdBaseAddress) < FixedTop)) &&
+        !((Base < UefiMemoryBase + UefiMemorySize) && (UefiMemoryBase < FixedTop)) &&
+        ReserveMemoryRegion (Base, FixedTop - Base))
+    {
+      Top      = FixedTop;
+      Reserved = TRUE;
+    }
+  }
+
+  if (!Reserved && !ReserveMemoryRegion (Base, ExactSize)) {
+    DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: copied boot handoff conflicts with reserved memory\n"));
+    return EFI_COMPROMISED_DATA;
+  }
+
+  (VOID)Top;
   DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: reserved copied boot handoff 0x%lx..0x%lx\n", Base, Top));
   return EFI_SUCCESS;
 }
