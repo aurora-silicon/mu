@@ -578,7 +578,7 @@ STATIC CONST APPLE_ATCPHY_PROFILE  mAtcPhyProfileT6050 = {
   TRUE,
   TRUE,
   TRUE,
-  AppleAtcSusphyComboPhy
+  AppleAtcSusphyT8142
 };
 
 //
@@ -1888,7 +1888,6 @@ AppleUsbTypeCBringupDxeInitializeUsbController(IN UINT32 PortIndex,
         Dwc3ApplyCompactTunable(DrdNode, "tunable_DRD_USB31_CFG_HOST", (UINTN)DrdCfgBase, 0x4000);
       }
     }
-
     switch (Profile->SusphyMode) {
       case AppleAtcSusphyT8142:
         if (!PcdGetBool (PcdApplePowerOffUsb2WhenIdle)) {
@@ -1897,7 +1896,7 @@ AppleUsbTypeCBringupDxeInitializeUsbController(IN UINT32 PortIndex,
                     ~(UINT32)(DWC3_GUSB2PHYCFG_SUSPHY | DWC3_GUSB2PHYCFG_ENBLSLPM));
           MemoryFence();
         } else {
-          // T8142/T8152 dis_u3_susphy_quirk (Linux dwc3-apple.c): keep USB3 SUSPHY
+          // T8142/T8152/T6050 dis_u3_susphy_quirk (Linux dwc3-apple.c): keep USB3 SUSPHY
           // clear so SuperSpeed links never hang resuming from U3; USB2 SUSPHY stays enabled.
           MmioAnd32((UINTN)&Dwc3Controller->GUsb3PipeCtl[0], ~(UINT32)DWC3_GUSB3PIPECTL_SUSPHY);
           MmioOr32((UINTN)&Dwc3Controller->GUsb2PhyCfg[0], DWC3_GUSB2PHYCFG_SUSPHY);
@@ -1907,7 +1906,7 @@ AppleUsbTypeCBringupDxeInitializeUsbController(IN UINT32 PortIndex,
 
       case AppleAtcSusphyComboPhy:
         if (!PcdGetBool (PcdApplePowerOffUsb2WhenIdle)) {
-          // T6050/T6051/T6040/T6041/T6032: keep USB3 SUSPHY set for the combo-PHY
+          // T6040/T6041/T6032: keep USB3 SUSPHY set for the combo-PHY
           // PIPE switch, while keeping USB2 SUSPHY and ENBLSLPM clear behind the
           // eUSB2 repeater.
           UINT32 Usb3Before = MmioRead32((UINTN)&Dwc3Controller->GUsb3PipeCtl[0]);

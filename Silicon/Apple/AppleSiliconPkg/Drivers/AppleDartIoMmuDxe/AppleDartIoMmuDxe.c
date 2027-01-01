@@ -323,17 +323,42 @@ STATIC VOID AppleDartT8020TlbFlush(VOID *DartInformation) {
 
 STATIC VOID AppleDartT8110TlbFlush(VOID *DartInformation) {
     APPLE_DART_INFO *DartInfoStruct = (APPLE_DART_INFO *)DartInformation;
+    UINT32 Params2;
+    UINT32 Params3;
+    UINT32 Cmd;
+    UINT32 Poll;
+
     __asm__("dsb sy");
+    Params2 = MmioRead32(DartInfoStruct->BaseAddress + DART_PARAMS2);
+    if ((Params2 & DART_PARAMS2_CTC_FLUSH) != 0) {
+        MmioWrite32(DartInfoStruct->BaseAddress + DART_T8110_CTC_FLUSH, DART_T8110_CTC_FLUSH_BUSY);
+        __asm__("dsb sy");
+        for (Poll = 0; Poll < 1000000U; Poll++) {
+            if ((MmioRead32(DartInfoStruct->BaseAddress + DART_T8110_CTC_FLUSH) & DART_T8110_CTC_FLUSH_BUSY) == 0) {
+                break;
+            }
+        }
+        if (Poll == 1000000U) {
+            DEBUG ((DEBUG_ERROR, "AppleDartIoMmuDxe: DART 0x%lx CTC flush timed out\n", DartInfoStruct->BaseAddress));
+        }
+    }
     //
     // OP == FLUSH_ALL is the value 0, so this is a bare write of the OP field.
-    // This previously wrote to BaseAddress + BIT(8) -- the ERROR register --
-    // and then polled the real TLB_CMD, which is never busy because nothing
-    // had been commanded.  It looked like a working flush and was a no-op.
+    // On T8110 v2.2+ (e.g. T6050), bit 15 selects the v2 flush command.
     //
-    MmioWrite32(DartInfoStruct->BaseAddress + DART_T8110_TLB_CMD,
-                DART_T8110_TLB_CMD_OP_FLUSH_ALL << DART_T8110_TLB_CMD_OP_SHIFT);
-    while((MmioRead32(DartInfoStruct->BaseAddress + DART_T8110_TLB_CMD)) & DART_T8110_TLB_CMD_BUSY) {
-        continue;
+    Params3 = MmioRead32(DartInfoStruct->BaseAddress + DART_T8110_PARAMS3);
+    Cmd = DART_T8110_TLB_CMD_OP_FLUSH_ALL << DART_T8110_TLB_CMD_OP_SHIFT;
+    if ((Params3 & 0xfffu) >= 0x202u) {
+        Cmd |= DART_T8110_TLB_CMD_V2_FLUSH;
+    }
+    MmioWrite32(DartInfoStruct->BaseAddress + DART_T8110_TLB_CMD, Cmd);
+    for (Poll = 0; Poll < 1000000U; Poll++) {
+        if ((MmioRead32(DartInfoStruct->BaseAddress + DART_T8110_TLB_CMD) & DART_T8110_TLB_CMD_BUSY) == 0) {
+            break;
+        }
+    }
+    if (Poll == 1000000U) {
+        DEBUG ((DEBUG_ERROR, "AppleDartIoMmuDxe: DART 0x%lx TLB flush timed out\n", DartInfoStruct->BaseAddress));
     }
 }
 

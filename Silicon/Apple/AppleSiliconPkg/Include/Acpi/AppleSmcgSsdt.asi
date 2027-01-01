@@ -141,7 +141,13 @@ DefinitionBlock ("SMCG.aml", "SSDT", 0x02, APPLE_SMCG_OEM_ID, APPLE_SMCG_OEM_TAB
 #ifdef APPLE_SMCG_DSD_MINIMAL
                     Package () { "ntasp,smc-asc-base", APPLE_SMCG_ASC_BASE },
                     Package () { "ntasp,smc-sram-base", APPLE_SMCG_SRAM_BASE },
+#ifdef APPLE_SMCG_PIN_AFE_RESET
+                    Package () { "ntasp,smc-sram-size", APPLE_SMCG_SRAM_SIZE },
+                    Package () { "ntasp,smc-gpio-pin-afe-reset", APPLE_SMCG_PIN_AFE_RESET },
+                    Package () { "ntasp,smc-gpio-pin-stm-reset", APPLE_SMCG_PIN_STM_RESET }
+#else
                     Package () { "ntasp,smc-sram-size", APPLE_SMCG_SRAM_SIZE }
+#endif
 #else
                     Package () { "ntasp,smc-asc-base", APPLE_SMCG_ASC_BASE },
                     Package () { "ntasp,smc-asc-size", 0x4000 },

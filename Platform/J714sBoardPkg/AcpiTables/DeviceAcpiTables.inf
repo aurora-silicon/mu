@@ -15,13 +15,20 @@
 
 [Sources]
   ANE.asl
+  AUDIO.asl
   DBG2.aslc
   DSDT.asl
   ISP.asl
   KBL.asl
+  McfgSdxc.aslc
   MTP.asl
+  N1.asl
+  SDXC.asl
   SENS.asl
   SMCG.asl
+  TbtPci0.asl
+  TbtPci1.asl
+  TbtPci2.asl
 
 [Packages]
   ArmPkg/ArmPkg.dec

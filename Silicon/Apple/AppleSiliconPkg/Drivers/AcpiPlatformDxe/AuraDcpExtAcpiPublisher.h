@@ -23,6 +23,7 @@
 
 #define AURA_DPAU_SEC_CED_TUNABLES  1U
 #define AURA_DPAU_SEC_SSW_TUNABLES  2U
+#define AURA_DPAU_SEC_PMGR_PA       3U
 
 #pragma pack(push, 1)
 typedef struct _AURA_DPAU_HANDOFF_HEADER {

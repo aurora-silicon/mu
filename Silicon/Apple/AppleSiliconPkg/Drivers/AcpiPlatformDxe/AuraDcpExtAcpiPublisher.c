@@ -12,12 +12,14 @@
     "aura,dcpext-mask".
   - \_SB.DPAU (AURA8183): probes /arm-io/admac-dispext0..3 requiring live
     "dart,t8110" compatible on /arm-io/dart-dispext{p}-isoc (fail-closed on
-    M6 dart,gen3, M1-M4 SIO-only SoCs, and T6050/T6051 until wired AIC aliases
-    and PMGR-free ABI v2 land in lockstep). Enforces 32 <= GSIV < 1020,
-    converts 24-byte ADT CED/SSW tunables into 12-byte AppleDpAudio.sys wire
-    entries in a 64 KiB reserved handoff page, emits the standard 5-slot _CRS
-    (ADMAC, DART, CED, SSW, PMGR) matching AppleDpAudio.sys v1, and rolls back
-    the handoff page with gBS->FreePages() on any error.
+    M6 dart,gen3 and M1-M4 SIO-only SoCs). Enforces 32 <= GSIV < 1020 directly
+    or maps T6050/T6051 aliased ADMAC IRQs (1092/1164/1236/1308 -> 1015..1018).
+    Converts 24-byte ADT CED/SSW tunables into 12-byte AppleDpAudio.sys wire
+    entries in a 64 KiB reserved handoff page (< 42-bit PA). Emits the standard
+    5-slot _CRS (ADMAC, DART, CED, SSW, PMGR) on T8142 and other non-T605x SoCs,
+    and emits a PMGR-free 4-slot _CRS (ADMAC, DART, CED, SSW) with per-port
+    AURA_DPAU_SEC_PMGR_PA handoff entries on T6050/T6051 (zero arbiter overlap
+    with AURAUSB4). Rolls back the handoff page with gBS->FreePages() on error.
 
   Copyright (c) 2026 Aurora Silicon
   SPDX-License-Identifier: BSD-2-Clause-Patent OR MIT
@@ -41,9 +43,11 @@
 #define AURA_DPAU_ADT_TUNABLE_SIZE  24U
 #define AURA_DPAU_GSIV_MIN          32U
 #define AURA_DPAU_GSIV_MAX          1020U
+#define AURA_DPAU_PHYS_LIMIT        (1ULL << 42)
 
 /* One port's audio windows from the ADT: ADMAC, isoc-DART, CED, SSW, and PMGR PS. */
-#define DPE_AUDIO_WINDOWS  5U
+#define DPE_AUDIO_WINDOWS           5U
+#define DPE_AUDIO_WINDOWS_NO_PMGR   4U
 
 typedef enum {
   DPE_DART_UNKNOWN = 0,
@@ -217,6 +221,7 @@ IsT605xChip (
 STATIC
 BOOLEAN
 TranslateDpAudioIrq (
+  IN  UINT32  ChipId,
   IN  UINT32  PhysIrq,
   OUT UINT32  *GsivOut
   )
@@ -226,14 +231,24 @@ TranslateDpAudioIrq (
   }
 
   *GsivOut = 0U;
-  /* Accept only directly routable SPIs [32, 1020). Higher physical IRQs fail
-   * closed until CSRT.aslc and Aura's AIC alias table wire matching GSIVs. */
-  if ((PhysIrq < AURA_DPAU_GSIV_MIN) || (PhysIrq >= AURA_DPAU_GSIV_MAX)) {
-    return FALSE;
+  /* Accept directly routable SPIs [32, 1020) on all SoCs. */
+  if ((PhysIrq >= AURA_DPAU_GSIV_MIN) && (PhysIrq < AURA_DPAU_GSIV_MAX)) {
+    *GsivOut = PhysIrq;
+    return TRUE;
   }
 
-  *GsivOut = PhysIrq;
-  return TRUE;
+  /* T6050/T6051 ADMAC IRQs >= 1020 are aliased by Aura hv_aic_aliases_t6050[]. */
+  if (IsT605xChip (ChipId)) {
+    switch (PhysIrq) {
+      case 1092U: *GsivOut = 1015U; return TRUE;
+      case 1164U: *GsivOut = 1016U; return TRUE;
+      case 1236U: *GsivOut = 1017U; return TRUE;
+      case 1308U: *GsivOut = 1018U; return TRUE;
+      default:    return FALSE;
+    }
+  }
+
+  return FALSE;
 }
 
 STATIC
@@ -450,6 +465,7 @@ ResolveDpAudioPmgrPa (
 STATIC
 BOOLEAN
 ReadDpAudioPort (
+  IN  UINT32          ChipId,
   IN  UINT32          Port,
   OUT DPE_AUDIO_PORT  *Audio
   )
@@ -503,7 +519,7 @@ ReadDpAudioPort (
     return FALSE;
   }
 
-  if (!TranslateDpAudioIrq (RdLe32 (Irq), &Audio->Gsiv)) {
+  if (!TranslateDpAudioIrq (ChipId, RdLe32 (Irq), &Audio->Gsiv)) {
     return FALSE;
   }
 
@@ -633,10 +649,11 @@ STATIC
 UINT64
 BuildDpAudioHandoff (
   IN UINT32                PortMask,
-  IN CONST DPE_AUDIO_PORT  *Audio
+  IN CONST DPE_AUDIO_PORT  *Audio,
+  IN BOOLEAN               IncludePmgrPa
   )
 {
-  EFI_PHYSICAL_ADDRESS      Phys = 0;
+  EFI_PHYSICAL_ADDRESS      Phys = AURA_DPAU_PHYS_LIMIT - 1ULL;
   EFI_STATUS                Status;
   UINT8                     *Buf;
   AURA_DPAU_HANDOFF_HEADER  *Hdr;
@@ -646,7 +663,7 @@ BuildDpAudioHandoff (
   UINT32                    Port;
 
   Status = gBS->AllocatePages (
-                  AllocateAnyPages,
+                  AllocateMaxAddress,
                   EfiReservedMemoryType,
                   EFI_SIZE_TO_PAGES (AURA_DPAU_HANDOFF_SIZE),
                   &Phys
@@ -694,6 +711,24 @@ BuildDpAudioHandoff (
              (UINT16)Port,
              Audio[Port].Ssw,
              Audio[Port].SswCount * (UINT32)sizeof (AURA_DPAU_TUNABLE_ENTRY)
+             ))
+      {
+        gBS->FreePages (Phys, EFI_SIZE_TO_PAGES (AURA_DPAU_HANDOFF_SIZE));
+        return 0ULL;
+      }
+    }
+
+    if (IncludePmgrPa) {
+      UINT64  PmgrPa = Audio[Port].Wins[4].Base;
+      if (!AppendDpAudioHandoffSection (
+             Buf,
+             Secs,
+             &SecIdx,
+             &Cursor,
+             AURA_DPAU_SEC_PMGR_PA,
+             (UINT16)Port,
+             &PmgrPa,
+             (UINT32)sizeof (UINT64)
              ))
       {
         gBS->FreePages (Phys, EFI_SIZE_TO_PAGES (AURA_DPAU_HANDOFF_SIZE));
@@ -770,7 +805,8 @@ InstallDpAudioSsdt (
   IN EFI_ACPI_TABLE_PROTOCOL  *AcpiTable,
   IN UINT32                   PortMask,
   IN CONST DPE_AUDIO_PORT     *Audio,
-  IN UINT64                   HandoffBase
+  IN UINT64                   HandoffBase,
+  IN BOOLEAN                  UseHandoffPmgr
   )
 {
   AML_ROOT_NODE_HANDLE         Root = NULL;
@@ -782,8 +818,11 @@ InstallDpAudioSsdt (
   EFI_ACPI_DESCRIPTION_HEADER  *Table = NULL;
   UINTN                        TableHandle = 0;
   EFI_STATUS                   Status;
+  UINTN                        WindowCount;
   UINTN                        Idx;
   UINT32                       Port;
+
+  WindowCount = UseHandoffPmgr ? DPE_AUDIO_WINDOWS_NO_PMGR : DPE_AUDIO_WINDOWS;
 
   Status = AmlCodeGenDefinitionBlock ("SSDT", "AURORA", "AURADPAU", 1, &Root);
   if (EFI_ERROR (Status)) { goto Done; }
@@ -810,7 +849,7 @@ InstallDpAudioSsdt (
       continue;
     }
 
-    for (Idx = 0; Idx < DPE_AUDIO_WINDOWS; Idx++) {
+    for (Idx = 0; Idx < WindowCount; Idx++) {
       Status = AddDpeMmioRes (
                  Crs,
                  Audio[Port].Wins[Idx].Base,
@@ -849,9 +888,10 @@ InstallDpAudioSsdt (
   if (!EFI_ERROR (Status)) {
     DEBUG ((
       DEBUG_INIT | DEBUG_INFO,
-      "Aura DpAudio ACPI: AURA8183 (DPAU) published mask=0x%x handoff=0x%lx\n",
+      "Aura DpAudio ACPI: AURA8183 (DPAU) published mask=0x%x handoff=0x%lx slots=%u\n",
       PortMask,
-      HandoffBase
+      HandoffBase,
+      (UINT32)WindowCount
       ));
   }
 
@@ -908,6 +948,7 @@ AuraInstallDcpExtTables (
 {
   DPE_AUDIO_PORT  *Audio = NULL;
   UINT32          ChipId;
+  BOOLEAN         UseHandoffPmgr;
   UINT32          PortMask = 0U;
   UINT32          AudioMask = 0U;
   UINT32          Port;
@@ -934,14 +975,8 @@ AuraInstallDcpExtTables (
     return Status;
   }
 
-  ChipId = ReadAdtChipId ();
-  if (IsT605xChip (ChipId)) {
-    /* T6050/T6051 ADMAC IRQs (>= 1020) are not yet aliased in CSRT/Aura and
-     * 5-slot _CRS PMGR windows collide with AURAUSB4; fail closed for DPAU
-     * while keeping 4-port DPE0 active. */
-    DEBUG ((DEBUG_INFO, "Aura DpAudio ACPI: skipping DPAU on T605x (chip 0x%x) pending AIC alias + ABI v2\n", ChipId));
-    return EFI_SUCCESS;
-  }
+  ChipId         = ReadAdtChipId ();
+  UseHandoffPmgr = IsT605xChip (ChipId);
 
   Audio = AllocateZeroPool (sizeof (DPE_AUDIO_PORT) * AURA_DPAU_MAX_PORTS);
   if (Audio == NULL) {
@@ -953,7 +988,7 @@ AuraInstallDcpExtTables (
       continue;
     }
 
-    if (ReadDpAudioPort (Port, &Audio[Port])) {
+    if (ReadDpAudioPort (ChipId, Port, &Audio[Port])) {
       AudioMask |= (1U << Port);
     } else {
       DEBUG ((DEBUG_WARN, "Aura DpAudio ACPI: port %u not described with T8110 ADMAC audio; skipping\n", Port));
@@ -965,13 +1000,13 @@ AuraInstallDcpExtTables (
     return EFI_SUCCESS;
   }
 
-  HandoffBase = BuildDpAudioHandoff (AudioMask, Audio);
+  HandoffBase = BuildDpAudioHandoff (AudioMask, Audio, UseHandoffPmgr);
   if (HandoffBase == 0ULL) {
     FreePool (Audio);
     return EFI_OUT_OF_RESOURCES;
   }
 
-  Status = InstallDpAudioSsdt (AcpiTable, AudioMask, Audio, HandoffBase);
+  Status = InstallDpAudioSsdt (AcpiTable, AudioMask, Audio, HandoffBase, UseHandoffPmgr);
   if (EFI_ERROR (Status)) {
     gBS->FreePages (HandoffBase, EFI_SIZE_TO_PAGES (AURA_DPAU_HANDOFF_SIZE));
   }
