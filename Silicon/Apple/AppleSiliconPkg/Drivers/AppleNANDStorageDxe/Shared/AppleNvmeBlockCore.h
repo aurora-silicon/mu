@@ -7,8 +7,12 @@
 
 #define NTASI_ANS_IDENTIFY_DATA_SIZE 4096u
 #define NTASI_ANS_READ_BATCH_MAX_BYTES (2u * NTASI_ANS_DATA_ALIGN)
+#define NTASI_ANS_PRP_ENTRIES_PER_PAGE (NTASI_ANS_DATA_ALIGN / sizeof(uint64_t))
+#define NTASI_ANS_PRP_LIST_BATCH_MAX_BYTES (1024u * 1024u)
 #define NTASI_ANS_ADMIN_CMD_IDENTIFY 0x06u
 #define NTASI_ANS_IDENTIFY_CNS_NAMESPACE 0x00u
+#define NTASI_ANS_IDENTIFY_CNS_CONTROLLER 0x01u
+#define NTASI_ANS_ID_CTRL_MDTS_OFFSET 77u
 
 enum ntasi_ans_block_result {
     NTASI_ANS_BLOCK_OK = 0,
@@ -48,6 +52,10 @@ struct ntasi_ans_block_device {
     uint64_t dma_address;
     size_t dma_size;
     size_t read_batch_bytes;
+    uint64_t *prp_list;
+    uint64_t prp_list_dma;
+    size_t prp_list_size;
+    size_t max_transfer_bytes;
     struct ntasi_ans_namespace media;
     bool identified;
 };
@@ -56,10 +64,18 @@ void ntasi_ans_cmd_identify_namespace(struct ntasi_ans_sqe *command,
                                       uint32_t nsid,
                                       uint64_t prp1);
 
+void ntasi_ans_cmd_identify_controller(struct ntasi_ans_sqe *command,
+                                       uint64_t prp1);
+
 int ntasi_ans_parse_identify_namespace(const void *identify_data,
                                        size_t identify_size,
                                        uint32_t nsid,
                                        struct ntasi_ans_namespace *media);
+
+int ntasi_ans_parse_identify_controller_mdts(const void *identify_data,
+                                             size_t identify_size,
+                                             uint8_t mpsmin,
+                                             size_t *max_transfer_bytes);
 
 int ntasi_ans_block_device_init(struct ntasi_ans_block_device *device,
                                 ntasi_ans_block_execute_fn execute,
@@ -71,9 +87,25 @@ int ntasi_ans_block_device_init(struct ntasi_ans_block_device *device,
 int ntasi_ans_block_identify(struct ntasi_ans_block_device *device,
                              uint32_t nsid);
 
+/* Query Identify Controller (CNS=0x01) MDTS and record device->max_transfer_bytes (0 = unlimited). */
+int ntasi_ans_block_identify_controller(struct ntasi_ans_block_device *device,
+                                        uint8_t mpsmin);
+
 /* Opt in only after identify and only with the full owned DMA capacity. */
 int ntasi_ans_block_set_read_batch(struct ntasi_ans_block_device *device,
-                                  size_t batch_bytes);
+                                   size_t batch_bytes);
+
+/* Opt in to multi-page PRP-list read batching (up to 1 MiB using one 4 KiB PRP list page). */
+int ntasi_ans_block_set_prp_read_batch(struct ntasi_ans_block_device *device,
+                                       uint64_t *prp_list,
+                                       uint64_t prp_list_dma,
+                                       size_t prp_list_size,
+                                       size_t batch_bytes);
+
+/* Read up to one batch directly into device->dma_buffer without copying out. */
+int ntasi_ans_block_read_to_bounce(struct ntasi_ans_block_device *device,
+                                   uint64_t lba,
+                                   uint64_t block_count);
 
 int ntasi_ans_block_read(struct ntasi_ans_block_device *device,
                          uint64_t lba,
