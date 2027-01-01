@@ -327,7 +327,7 @@ def find_iasl() -> str | None:
     return None
 
 
-def prepare_asl_for_iasl(src: Path, workdir: Path) -> Path:
+def prepare_asl_for_iasl(src: Path, workdir: Path, *, xhc2: bool = False) -> Path:
     """Make an EDK2 ASL file standalone-compilable by iasl without MU_BASECORE."""
     text = src.read_text(encoding="utf-8")
     out = workdir / f"{src.parent.parent.name}_{src.name}"
@@ -342,7 +342,7 @@ def prepare_asl_for_iasl(src: Path, workdir: Path) -> Path:
                 "-x",
                 "c",
                 "-P",
-                "-DNTASI_ENABLE_XHC2=0",
+                f"-DNTASI_ENABLE_XHC2={int(xhc2)}",
                 f"-I{workdir / 'edk2_stub'}",
                 f"-I{ROOT / 'Silicon/Apple/AppleSiliconPkg/Include'}",
                 f"-I{src.parent}",
@@ -669,6 +669,27 @@ class TestLps0AndLpi(unittest.TestCase):
                     r"\bDevice\s*\(\s*DIE0\s*\)",
                     f"{dsdt} must not collide with Cpus.asl on \\_SB.DIE0",
                 )
+
+    def test_j414s_usb_ownership(self) -> None:
+        """Neither controller may appear when Aura retains USB; XHC2 also needs its build flag."""
+        iasl = find_iasl()
+        acpiexec = shutil.which("acpiexec")
+        if not iasl or not acpiexec:
+            self.skipTest("iasl and acpiexec are required")
+        src = ROOT / "Platform/J414sBoardPkg/AcpiTables/DSDT.asl"
+        status = r"execute \_SB.XHC1._STA; execute \_SB.XHC2._STA"
+        for xhc2 in (False, True):
+            with self.subTest(xhc2=xhc2), tempfile.TemporaryDirectory() as tmp:
+                asl = prepare_asl_for_iasl(src, Path(tmp), xhc2=xhc2)
+                prefix = asl.with_suffix("")
+                subprocess.run([iasl, "-p", str(prefix), str(asl)], check=True, cwd=tmp)
+                # Apply the same AUSD value that AcpiPlatformDxe sets for windows-usb-disabled.
+                commands = status + r"; set N \_SB.AUSD 1; " + status
+                output = subprocess.check_output(
+                    [acpiexec, "-b", commands, str(prefix.with_suffix(".aml"))],
+                    stderr=subprocess.STDOUT, text=True, cwd=tmp)
+                values = re.findall(r"\[Integer\] = ([0-9A-Fa-f]+)", output)
+                self.assertEqual([int(v, 16) for v in values], [15, 15 if xhc2 else 0, 0, 0], output)
 
     def test_board_dsdts_unified_lpi(self) -> None:
         iasl = find_iasl()
