@@ -383,6 +383,7 @@ typedef struct {
 #ifdef AURORA_CSM_ENABLE_PCNET
   CSM_U8             UsePcnet;         // 0=default (e1000 unless AURORA_CSM_PCNET_DEFAULT), 1=PCnet, 2=e1000
 #endif
+  CSM_U32            IdeIrqDelayUs;    // 0=assert legacy IDE INTRQ synchronously (default); else delay in microseconds
 } CSM_HOST_OPS;
 
 #define CSM_MAX_VCPUS 4u
@@ -617,6 +618,8 @@ typedef struct {
   CSM_U32  AtapiCmdPos;
   CSM_U8   AtapiDma;
   CSM_U8   SenseKey, Asc, Ascq;
+  CSM_BOOL IrqDeferred;       // INTRQ assertion scheduled for IrqDeadlineNs
+  CSM_U64  IrqDeadlineNs;
 } CSM_IDE_CHAN;
 
 typedef struct {
@@ -795,6 +798,7 @@ typedef struct CSM_MACHINE {
   CSM_PXE_STATE    Pxe;
   CSM_HDA_STATE    Hda;
   CSM_SB16_STATE   Sb16;
+  CSM_ISA_DMA_STATE IsaDma;
   CSM_XHCI_STATE   Xhci;
   CSM_UHCI_STATE   Uhci;
   CSM_BIOS_STATE   Bios;
@@ -1149,6 +1153,7 @@ void     CsmStorageInit(CSM_MACHINE *M);
 CSM_U32  CsmAhciRead(CSM_MACHINE *M, CSM_U32 Off);
 void     CsmAhciWrite(CSM_MACHINE *M, CSM_U32 Off, CSM_U32 Val);
 void     CsmAhciTick(CSM_MACHINE *M, CSM_U64 NowNs);
+void     CsmIdeTick(CSM_MACHINE *M, CSM_U64 NowNs);
 CSM_U32  CsmIdeIoRead(CSM_MACHINE *M, CSM_U16 Port, CSM_U32 Size);
 void     CsmIdeIoWrite(CSM_MACHINE *M, CSM_U16 Port, CSM_U32 Size, CSM_U32 Val);
 CSM_U32  CsmIdeBmRead(CSM_MACHINE *M, CSM_U16 Off, CSM_U32 Size);

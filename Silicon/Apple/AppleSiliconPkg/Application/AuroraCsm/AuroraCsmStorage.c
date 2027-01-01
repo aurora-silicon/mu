@@ -1726,19 +1726,42 @@ IdeDrivePresent (
 }
 
 static void
+IdeAssertIrq (
+  CSM_MACHINE  *M,
+  CSM_U32      ChanIdx
+  )
+{
+  CSM_IDE_CHAN  *C = &M->Ide.Chan[ChanIdx];
+  C->IrqDeferred = CSM_FALSE;
+  C->IrqPending  = CSM_TRUE;
+  C->BmStatus   |= 0x04u;  // Bus Master Interrupt bit
+  if ((C->DevCtrl & 0x02u) == 0) {
+    CsmIrqSet (M, IdeChannelIrq (ChanIdx), CSM_TRUE);
+  }
+}
+
+// With Host.IdeIrqDelayUs set, INTRQ follows the register update by that
+// delay instead of rising inside the guest's own port write. The NT 5.0 IDE
+// stack (Windows 2000 atapi.sys) mishandles a completion interrupt that is
+// already pending when its start routine returns: GUI Setup then fills the
+// system volume with empty 1 MiB ESE logs under %SystemRoot%\security.
+static void
 IdeRaiseIrq (
   CSM_MACHINE  *M,
   CSM_U32      ChanIdx
   )
 {
   CSM_IDE_CHAN  *C = &M->Ide.Chan[ChanIdx];
-  C->IrqPending = CSM_TRUE;
-  C->BmStatus  |= 0x04u;  // Bus Master Interrupt bit
-  if ((C->DevCtrl & 0x02u) == 0) {
-    CsmIrqSet (M, IdeChannelIrq (ChanIdx), CSM_TRUE);
+  if (M->Host.IdeIrqDelayUs != 0u && M->Host.GetTicksNs != NULL) {
+    C->IrqDeferred   = CSM_TRUE;
+    C->IrqDeadlineNs = M->Host.GetTicksNs (M->Host.Ctx) + (CSM_U64)M->Host.IdeIrqDelayUs * 1000ULL;
+    return;
   }
+  IdeAssertIrq (M, ChanIdx);
 }
 
+// A status read acknowledges an asserted INTRQ. It leaves a scheduled one
+// alone, as the drive has not raised the line yet.
 static void
 IdeClearIrq (
   CSM_MACHINE  *M,
@@ -1748,6 +1771,25 @@ IdeClearIrq (
   CSM_IDE_CHAN  *C = &M->Ide.Chan[ChanIdx];
   C->IrqPending = CSM_FALSE;
   CsmIrqSet (M, IdeChannelIrq (ChanIdx), CSM_FALSE);
+}
+
+void
+CsmIdeTick (
+  CSM_MACHINE  *M,
+  CSM_U64      NowNs
+  )
+{
+  CSM_U32  ChanIdx;
+
+  if (!M) {
+    return;
+  }
+  for (ChanIdx = 0; ChanIdx < 2u; ChanIdx++) {
+    CSM_IDE_CHAN  *C = &M->Ide.Chan[ChanIdx];
+    if (C->IrqDeferred && NowNs >= C->IrqDeadlineNs) {
+      IdeAssertIrq (M, ChanIdx);
+    }
+  }
 }
 
 static CSM_U8 *
@@ -1817,6 +1859,7 @@ IdeResetChannel (
     C->Status   = 0xFF;  // Floating bus (no drives on channel)
     C->BmStatus = 0x00;
   }
+  C->IrqDeferred = CSM_FALSE;
   IdeClearIrq (M, ChanIdx);
 }
 
@@ -1903,8 +1946,7 @@ IdeExecuteBmDma (
 
   Req->Pending  = CSM_FALSE;
   C->BmCmd     &= ~0x01u;
-  C->BmStatus  &= ~0x01u;  // Active = 0
-  C->BmStatus  |= 0x04u;   // Interrupt = 1
+  C->BmStatus  &= ~0x01u;  // Active = 0 (Interrupt is set with INTRQ)
   if (Req->IsAtapi) {
     C->SectorCount = 0x03;  // I/O=1, CoD=1
     C->Status      = Req->AtapiErr ? 0x51u : 0x50u;
@@ -2626,6 +2668,7 @@ CsmIdeIoWrite (
       C->SelectedDrive = (CSM_U8)((Val >> 4) & 1u);
       break;
     case 7:
+      C->IrqDeferred = CSM_FALSE;  // A new command supersedes a scheduled INTRQ
       IdeExecCommand (M, ChanIdx, (CSM_U8)Val);
       break;
     default:

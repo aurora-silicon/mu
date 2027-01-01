@@ -405,6 +405,8 @@ CsmAcpiBuildTables (
   CSM_U8   Facs[64];
   CSM_U8   DsdtHdr[36];
   CSM_U8   Fadt[244];
+  CSM_U8   Fadt1[116];
+  CSM_U64  Fadt1Gpa;
   CSM_U8   Madt[128u + CSM_MAX_VCPUS * 8u];
   CSM_SIZE MadtLen;
   CSM_U8   Hpet[56];
@@ -510,6 +512,26 @@ CsmAcpiBuildTables (
   CsmPhysWrite (M, FadtGpa, (CSM_U32)sizeof (Fadt), Fadt);
   ReclaimCur = FadtGpa + sizeof (Fadt);
 
+  // 3b. ACPI 1.0 FADT (Revision 1, 116 bytes) for the RSDT.
+  // NT 5.0 HALs (Windows 2000 halacpi/halaacpi/halmacpi) copy Length bytes of
+  // the RSDT's FACP into a fixed 132-byte buffer. The 244-byte table above
+  // overruns it and zeroes the HAL's MADT processor table, which ends in
+  // bugcheck 0x5C (0xDEAD000A) before the display driver starts. ACPI 2.0+
+  // guests locate the full table through the XSDT.
+  Fadt1Gpa = CSM_ALIGN_UP (ReclaimCur, 16ULL);
+  CsmCopyMem (Fadt1, Fadt, sizeof (Fadt1));
+  CsmWriteLe32 (Fadt1 + 4, (CSM_U32)sizeof (Fadt1));
+  Fadt1[8]   = 1;                                   // Revision 1
+  Fadt1[9]   = 0;                                   // Checksum (recomputed below)
+  Fadt1[45]  = 1;                                   // INT_MODEL: multiple APIC
+  Fadt1[109] = 0;                                   // Reserved in ACPI 1.0
+  Fadt1[110] = 0;
+  Fadt1[111] = 0;
+  CsmWriteLe32 (Fadt1 + 112, FadtFlags & 0x3FFu);   // ACPI 1.0 flags only
+  AcpiFinalizeTable (Fadt1, sizeof (Fadt1));
+  CsmPhysWrite (M, Fadt1Gpa, (CSM_U32)sizeof (Fadt1), Fadt1);
+  ReclaimCur = Fadt1Gpa + sizeof (Fadt1);
+
   // 4. MADT (APIC, Revision 2)
   MadtGpa = CSM_ALIGN_UP (ReclaimCur, 16ULL);
   CsmZeroMem (Madt, sizeof (Madt));
@@ -589,7 +611,7 @@ CsmAcpiBuildTables (
   RsdtGpa = CSM_ALIGN_UP (ReclaimCur, 16ULL);
   CsmZeroMem (Rsdt, sizeof (Rsdt));
   AcpiFillHeader (Rsdt, "RSDT", (CSM_U32)sizeof (Rsdt), 1, "CSMRSDT ");
-  CsmWriteLe32 (Rsdt + 36, (CSM_U32)FadtGpa);
+  CsmWriteLe32 (Rsdt + 36, (CSM_U32)Fadt1Gpa);
   CsmWriteLe32 (Rsdt + 40, (CSM_U32)MadtGpa);
   CsmWriteLe32 (Rsdt + 44, (CSM_U32)HpetGpa);
   AcpiFinalizeTable (Rsdt, sizeof (Rsdt));

@@ -3520,6 +3520,16 @@ CsmVgaPresentIfDirty (
   }
 }
 
+// A standard VGA implements only these indexed registers. Indices past them
+// read as zero and ignore writes. If they latched, SVGA probes such as the
+// Tseng ET4000 test (Attribute 0x16, CRTC 0x33) would succeed: Windows 2000
+// legacy detection then installs an ET4000/W32 accelerator driver that never
+// returns from its first engine wait.
+#define VGA_ATTR_LAST  0x14u
+#define VGA_SEQ_LAST   0x04u
+#define VGA_GC_LAST    0x08u
+#define VGA_CRTC_LAST  0x18u
+
 static CSM_U32
 VgaIoRead (
   CSM_MACHINE  *M,
@@ -3544,10 +3554,10 @@ VgaIoRead (
       return 0;
 
     case 0x03C0: return V->AttrIndex;
-    case 0x03C1: return V->Attr[V->AttrIndex & 0x1Fu];
+    case 0x03C1: return ((V->AttrIndex & 0x1Fu) <= VGA_ATTR_LAST) ? V->Attr[V->AttrIndex & 0x1Fu] : 0u;
     case 0x03C2: return 0x10u;  // Input Status 0
     case 0x03C4: return V->SeqIndex;
-    case 0x03C5: return V->Seq[V->SeqIndex & 0x0Fu];
+    case 0x03C5: return (V->SeqIndex <= VGA_SEQ_LAST) ? V->Seq[V->SeqIndex] : 0u;
     case 0x03C7: return 0x03u;  // DAC state
     case 0x03C8: return V->DacWriteIdx;
     case 0x03C9:
@@ -3562,11 +3572,11 @@ VgaIoRead (
     }
     case 0x03CC: return V->MiscOut;
     case 0x03CE: return V->GcIndex;
-    case 0x03CF: return V->Gc[V->GcIndex & 0x0Fu];
+    case 0x03CF: return (V->GcIndex <= VGA_GC_LAST) ? V->Gc[V->GcIndex] : 0u;
     case 0x03B4:
     case 0x03D4: return V->CrtcIndex;
     case 0x03B5:
-    case 0x03D5: return V->Crtc[V->CrtcIndex & 0x3Fu];
+    case 0x03D5: return (V->CrtcIndex <= VGA_CRTC_LAST) ? V->Crtc[V->CrtcIndex] : 0u;
     case 0x03BA:
     case 0x03DA:
     {
@@ -3627,7 +3637,7 @@ VgaIoWrite (
     case 0x03C0:
       if (!V->AttrFlipFlop) {
         V->AttrIndex = (CSM_U8)Val;
-      } else {
+      } else if ((V->AttrIndex & 0x1Fu) <= VGA_ATTR_LAST) {
         V->Attr[V->AttrIndex & 0x1Fu] = (CSM_U8)Val;
       }
       V->AttrFlipFlop = !V->AttrFlipFlop;
@@ -3635,7 +3645,11 @@ VgaIoWrite (
 
     case 0x03C2: V->MiscOut = (CSM_U8)Val; return;
     case 0x03C4: V->SeqIndex = (CSM_U8)Val; return;
-    case 0x03C5: V->Seq[V->SeqIndex & 0x0Fu] = (CSM_U8)Val; return;
+    case 0x03C5:
+      if (V->SeqIndex <= VGA_SEQ_LAST) {
+        V->Seq[V->SeqIndex] = (CSM_U8)Val;
+      }
+      return;
     case 0x03C7: V->DacReadIdx = (CSM_U8)Val; V->DacSub = 0; return;
     case 0x03C8: V->DacWriteIdx = (CSM_U8)Val; V->DacSub = 0; return;
     case 0x03C9:
@@ -3648,12 +3662,18 @@ VgaIoWrite (
       V->Dirty = CSM_TRUE;
       return;
     case 0x03CE: V->GcIndex = (CSM_U8)Val; return;
-    case 0x03CF: V->Gc[V->GcIndex & 0x0Fu] = (CSM_U8)Val; return;
+    case 0x03CF:
+      if (V->GcIndex <= VGA_GC_LAST) {
+        V->Gc[V->GcIndex] = (CSM_U8)Val;
+      }
+      return;
     case 0x03B4:
     case 0x03D4: V->CrtcIndex = (CSM_U8)Val; return;
     case 0x03B5:
     case 0x03D5:
-      V->Crtc[V->CrtcIndex & 0x3Fu] = (CSM_U8)Val;
+      if (V->CrtcIndex <= VGA_CRTC_LAST) {
+        V->Crtc[V->CrtcIndex] = (CSM_U8)Val;
+      }
       if (V->CrtcIndex == 0x0Eu || V->CrtcIndex == 0x0Fu) {
         V->Dirty = CSM_TRUE;
       }
@@ -3718,6 +3738,11 @@ CsmIoReadUnlocked (
   // POST / Delay port
   if (Port == 0x0080u) {
     return 0;
+  }
+
+  // ISA DMA controllers and page registers
+  if (CsmIsaDmaOwnsPort (Port)) {
+    return CsmIsaDmaIoRead (&M->IsaDma, Port);
   }
 
   // Fast A20 / System Control Port A
@@ -3905,6 +3930,12 @@ CsmIoWriteUnlocked (
 
   // POST / Delay port
   if (Port == 0x0080u) {
+    return;
+  }
+
+  // ISA DMA controllers and page registers
+  if (CsmIsaDmaOwnsPort (Port)) {
+    CsmIsaDmaIoWrite (&M->IsaDma, Port, (CSM_U8)(Val & 0xFFu));
     return;
   }
 
@@ -4342,6 +4373,7 @@ CsmDevicesInit (
     CsmHdaInit (&M->Hda, CSM_IRQ_HDA);
     CsmSb16Init (&M->Sb16, CSM_IRQ_SB16);
   }
+  CsmIsaDmaReset (&M->IsaDma);
 
   // 00:05.0 QEMU xHCI USB 3.0 Host Controller (BAR0=0xFEBA4000 16K, IRQ 11) + USB HID Tablet & Kbd
   if (!M->Host.DisableUsb) {
@@ -4435,6 +4467,7 @@ CsmDevicesTick (
   RtcTick (M, NowNs);
   UartTick (M);
   CsmAhciTick (M, NowNs);
+  CsmIdeTick (M, NowNs);
 
 #ifdef AURORA_CSM_ENABLE_PCNET
   if (CsmPcnetIsActive (M)) {
@@ -4454,7 +4487,7 @@ CsmDevicesTick (
     CsmMakeAuBusOps (M, 4u, &HdaBus);
     CsmMakeAuBusOps (M, 5u, &SbBus);
     CsmHdaTick (&M->Hda, &HdaBus, &M->Host.Audio, DeltaNs);
-    CsmSb16Tick (&M->Sb16, &SbBus, DeltaNs);
+    CsmSb16Tick (&M->Sb16, &SbBus, &M->Host.Audio, &M->IsaDma, DeltaNs);
   }
   if (!M->Host.DisableUsb) {
     CSM_AU_BUS_OPS  XhciBus;
