@@ -36,5 +36,11 @@
 #define NTASI_J414S_W_I2C3          { 0x39B04C000ULL, 0x4000ULL }
 /* pinctrl_ap -- speaker SDZ is pin 57 -- pinctrl@39b028000 */
 #define NTASI_J414S_W_PINCTRL_AP    { 0x39B028000ULL, 0x4000ULL }
+/* i2c2 -- headphone jack codec -- i2c@39b048000 */
+#define NTASI_J414S_W_I2C2          { 0x39B048000ULL, 0x4000ULL }
+/* pinctrl_nub -- codec reset is pin 8 -- pinctrl@29e1f0000 */
+#define NTASI_J414S_W_PINCTRL_NUB   { 0x29E1F0000ULL, 0x4000ULL }
+/* sio_dart -- audio DMA translation -- iommu@39b008000 */
+#define NTASI_J414S_W_SIO_DART      { 0x39B008000ULL, 0x4000ULL }
 
 #endif // NTASI_J414S_WINDOWS_H_

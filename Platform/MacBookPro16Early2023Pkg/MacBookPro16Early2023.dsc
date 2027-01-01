@@ -10,9 +10,12 @@
   PLATFORM_NAME                  = MacBookPro16Early2023
   PLATFORM_GUID                  = d70b31ca-2cbc-433b-885f-b8bbda409959
 !include ApplePlatformDefaults.pre.dsc.inc
+  DEFINE NTASI_ENABLE_MCA_PUBLICATION = 1
 
 [BuildOptions.common]
   GCC:*_*_AARCH64_CC_FLAGS = -DSILICON_PLATFORM=6020
+  # CSRT.aslc picks its interrupt aliases from these two and never sees CC_FLAGS.
+  *_*_*_ASLCC_FLAGS = -DNTASI_ENABLE_MCA_PUBLICATION=$(NTASI_ENABLE_MCA_PUBLICATION) -DNTASI_GPU_RESOURCE_PROFILE=$(NTASI_GPU_RESOURCE_PROFILE)
 
 [PcdsFixedAtBuild.common]
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModel|"MacBook Pro (16-inch, Early 2023)"

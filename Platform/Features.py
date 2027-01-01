@@ -105,7 +105,8 @@ DEVICES = {
         # t6020-j416s.dts differ in seven lines: the model strings, the Wi-Fi
         # board type, the panel size, the chassis name, the audio model, and
         # the MTP firmware blob. None of those changes which features exist.
-        "on": ("storage", "gpu", "gpu-acpi", "wireless", "xhc2", "battery"),
+        # mca is on here and not on j414s because only j416s has been run with it.
+        "on": ("storage", "gpu", "gpu-acpi", "wireless", "xhc2", "battery", "mca"),
     },
     # M1-era machines. Packages inherited from upstream NT-for-ASi; none of the
     # Windows feature work applies to them yet, so everything is off. They build,

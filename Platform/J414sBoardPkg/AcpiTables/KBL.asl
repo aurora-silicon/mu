@@ -14,9 +14,10 @@
 
     0: fpwm0 register block, 0x39b030000 + 0x4000.  CTRL at +0x00,
        OFF_CYCLES at +0x18, ON_CYCLES at +0x1c.
-    1: pmgr_east power-state page, 0x290280000 + 0x1000.  ps_sio at +0x1c0
+    1: pmgr_east power-state words, 0x290280000 + 0x1ec.  ps_sio at +0x1c0
        and ps_fpwm0 at +0x1e8 are the pinned power chain the driver raises
        before touching window 0 (fabric parent ps_afnc2_lw1 is always-on).
+       The window ends with ps_fpwm0: MCA0's starts at +0x208.
 
   The _DSD entries mirror the compiled-in driver contract for verification
   tooling; none of them is a _CRS resource.  There is no preboot handoff:
@@ -54,7 +55,7 @@ DefinitionBlock ("KBL.aml", "SSDT", 0x02, "Apple", "J414KBL", 0x00000001)
             //
             // Keep the ordering in lockstep with AppleKblEvtPrepareHardware:
             //   0: fpwm0 register block
-            //   1: pmgr_east PS page (ps_sio / ps_fpwm0)
+            //   1: pmgr_east PS words (ps_sio / ps_fpwm0)
             // No interrupt: the FPWM has no AIC line, so no GSIV and no
             // CSRT ALI2 alias is involved.
             //
@@ -82,9 +83,9 @@ DefinitionBlock ("KBL.aml", "SSDT", 0x02, "Apple", "J414KBL", 0x00000001)
                     ReadWrite,
                     0x0000000000000000,
                     0x0000000290280000,
-                    0x0000000290280FFF,
+                    0x00000002902801EB,
                     0x0000000000000000,
-                    0x0000000000001000
+                    0x00000000000001EC
                     )
             })
 
