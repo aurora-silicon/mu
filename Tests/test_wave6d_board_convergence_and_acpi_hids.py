@@ -89,7 +89,7 @@ EXPECTED_SMCG_AML_SHA256 = {
     "Platform/J613BoardPkg/AcpiTables/SMCG.asl": "189fb3de70f55abc53a887bf2cb77107a2222c697c997538d6b0d2bc4c29640a",
     "Platform/J616cBoardPkg/AcpiTables/SMCG.asl": "31fc4da480934ee22d80a39a5d3e21454625ee0bc0f8a9ef03a84b79f0ba85ae",
     "Platform/J616sBoardPkg/AcpiTables/SMCG.asl": "31fc4da480934ee22d80a39a5d3e21454625ee0bc0f8a9ef03a84b79f0ba85ae",
-    "Platform/J713BoardPkg/AcpiTables/SMCG.asl": "ee39ebe118ac97f4bf781590e4464c5b4a2551bb54cb07c2669e6a362fa62e31",
+    "Platform/J713BoardPkg/AcpiTables/SMCG.asl": "fc1169944f7e55e17b2ecd77752521f70391c1501e6720b96439795a452cb694",
     "Platform/J714sBoardPkg/AcpiTables/SMCG.asl": "107bb1270bd9eb37dfef0a5c44371fab2219aa4094d4581e1a488362532fb50f",
     "Platform/J773gBoardPkg/AcpiTables/SMCG.asl": "ee39ebe118ac97f4bf781590e4464c5b4a2551bb54cb07c2669e6a362fa62e31",
     "Platform/J804BoardPkg/AcpiTables/SMCG.asl": "0c1e4a7c4f4f48eb36c7df242d142390f8f84f34f310a1d0c191e07f72fe0d43",

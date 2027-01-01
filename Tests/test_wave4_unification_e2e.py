@@ -192,6 +192,7 @@ extern UINT64 Host_PcdFrameBufferSize;
 extern UINT64 Host_PcdAppleWirelessDartPageTableBase;
 extern UINT32 Host_PcdAppleWirelessDartPageTableSize;
 extern UINT32 Host_PcdCoreCount;
+extern UINT32 Host_PcdAppleSocIdentifier;
 
 #define PcdGet64(x)        (Host_##x)
 #define FixedPcdGet64(x)   (Host_##x)
@@ -227,6 +228,7 @@ UINT64 Host_PcdFrameBufferAddress, Host_PcdFrameBufferSize;
 UINT64 Host_PcdAppleWirelessDartPageTableBase;
 UINT32 Host_PcdAppleWirelessDartPageTableSize;
 UINT32 Host_PcdCoreCount;
+UINT32 Host_PcdAppleSocIdentifier = 0x8112U;
 
 static dt_node_t g_chosen, g_mtp;
 static bool g_has_chosen, g_has_mtp, g_has_mtp_prop;
