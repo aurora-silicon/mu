@@ -186,7 +186,7 @@ typedef struct {
   CONST CHAR8  *DeviceName;
   CONST UINT8  *Template;
   UINTN        TemplateSize;
-  CONST CHAR8  *AdtPaths[4];
+  CONST CHAR8  *AdtPaths[6];
 } AURA_MEDIA_DEVICE_DESC;
 
 STATIC CONST AURA_MEDIA_DEVICE_DESC  mAuraMediaDevices[] = {
@@ -195,35 +195,35 @@ STATIC CONST AURA_MEDIA_DEVICE_DESC  mAuraMediaDevices[] = {
     "AVD0",
     mAuraAvdSsdtTemplate,
     sizeof (mAuraAvdSsdtTemplate),
-    { "/arm-io/avd", "/arm-io/avd0", NULL, NULL }
+    { "/arm-io/avd", "/arm-io/avd0", "/arm-io/avd1", NULL, NULL, NULL }
   },
   {
     "AURAAVE0",
     "AVE0",
     mAuraAveSsdtTemplate,
     sizeof (mAuraAveSsdtTemplate),
-    { "/arm-io/ave", "/arm-io/ave0", NULL, NULL }
+    { "/arm-io/ave", "/arm-io/ave0", "/arm-io/ave1", NULL, NULL, NULL }
   },
   {
     "AURAJPG0",
     "JPG0",
     mAuraJpgSsdtTemplate,
     sizeof (mAuraJpgSsdtTemplate),
-    { "/arm-io/jpeg", "/arm-io/jpeg0", "/arm-io/jpeg1", NULL }
+    { "/arm-io/jpeg", "/arm-io/jpeg0", "/arm-io/jpeg1", NULL, NULL, NULL }
   },
   {
     "AURAPRS0",
     "PRS0",
     mAuraPrsSsdtTemplate,
     sizeof (mAuraPrsSsdtTemplate),
-    { "/arm-io/prores", "/arm-io/prores0", "/arm-io/apr", "/arm-io/apr0" }
+    { "/arm-io/prores", "/arm-io/prores0", "/arm-io/prores1", "/arm-io/apr", "/arm-io/apr0", "/arm-io/apr1" }
   },
   {
     "AURASCL0",
     "SCL0",
     mAuraSclSsdtTemplate,
     sizeof (mAuraSclSsdtTemplate),
-    { "/arm-io/scaler", "/arm-io/scaler0", "/arm-io/scaler1", NULL }
+    { "/arm-io/scaler", "/arm-io/scaler0", "/arm-io/scaler1", NULL, NULL, NULL }
   }
 };
 

@@ -596,6 +596,50 @@ AppleDartCompatibleMatches (
   return FALSE;
 }
 
+//
+// Copy a bounded, printable, NUL-terminated summary of an ADT "compatible"
+// property (joining NUL-separated entries with ',') so DEBUG("%a", ...) never
+// reads past CompatibleStrLength on non-NUL-terminated buffers.
+//
+STATIC
+VOID
+AppleDartFormatCompatibleSnippet (
+  IN  CONST CHAR8  *CompatibleStr,
+  IN  UINTN        CompatibleStrLength,
+  OUT CHAR8        *OutBuf,
+  IN  UINTN        OutBufSize
+  )
+{
+  UINTN  Src;
+  UINTN  Dst;
+
+  if ((OutBuf == NULL) || (OutBufSize == 0)) {
+    return;
+  }
+
+  if ((CompatibleStr == NULL) || (CompatibleStrLength == 0)) {
+    OutBuf[0] = '\0';
+    return;
+  }
+
+  Dst = 0;
+  for (Src = 0; (Src < CompatibleStrLength) && (Dst + 1 < OutBufSize); Src++) {
+    CHAR8  Ch = CompatibleStr[Src];
+
+    if (Ch == '\0') {
+      if ((Src + 1 < CompatibleStrLength) && (CompatibleStr[Src + 1] != '\0')) {
+        OutBuf[Dst++] = ',';
+        continue;
+      }
+      break;
+    }
+
+    OutBuf[Dst++] = ((Ch >= 0x20) && (Ch <= 0x7E)) ? Ch : '?';
+  }
+
+  OutBuf[Dst] = '\0';
+}
+
 EFI_STATUS EFIAPI 
 AppleDartIoMmuDxeInitialize(
   IN EFI_HANDLE        ImageHandle,
@@ -741,6 +785,7 @@ AppleDartIoMmuDxeInitialize(
 
         char *CompatibleStr;
         UINTN CompatibleStrLength = 0;
+        CHAR8 CompatSnippet[64];
         BOOLEAN IsT8110;
         BOOLEAN IsT6000;
         BOOLEAN IsT8020;
@@ -753,6 +798,8 @@ AppleDartIoMmuDxeInitialize(
             continue;
         }
 
+        AppleDartFormatCompatibleSnippet(CompatibleStr, CompatibleStrLength, CompatSnippet, sizeof(CompatSnippet));
+
         IsGen3  = AppleDartCompatibleMatches(CompatibleStr, CompatibleStrLength, "dart,t8152") ||
                   AppleDartCompatibleMatches(CompatibleStr, CompatibleStrLength, "dart,gen3");
         IsT8110 = AppleDartCompatibleMatches(CompatibleStr, CompatibleStrLength, "dart,t8110");
@@ -761,7 +808,7 @@ AppleDartIoMmuDxeInitialize(
 
         if (IsGen3) {
             DEBUG((DEBUG_WARN, "%a - USB DART%d uses Gen3 DART (%a); register layout unsupported, leaving untouched (fail-closed)\n",
-                   __FUNCTION__, DartIndex, CompatibleStr));
+                   __FUNCTION__, DartIndex, CompatSnippet));
             continue;
         }
 
@@ -798,7 +845,7 @@ AppleDartIoMmuDxeInitialize(
         }
         else {
             DEBUG((DEBUG_ERROR, "%a - USB DART%d has unrecognized compatible (%a); refusing to touch registers (fail-closed)\n",
-                   __FUNCTION__, DartIndex, CompatibleStr));
+                   __FUNCTION__, DartIndex, CompatSnippet));
             continue;
         }
 
@@ -932,7 +979,7 @@ AppleDartIoMmuDxeInitialize(
         else {
             DEBUG((DEBUG_ERROR, "AppleDartIoMmuDxeInitialize: USB DART%d can neither bypass nor "
                                 "identity-map (compatible %a); it will block DMA\n",
-                   DartIndex, CompatibleStr));
+                   DartIndex, CompatSnippet));
         }
 
         //

@@ -2157,6 +2157,22 @@ AnsUseColdRtkitRecovery (
 #endif
 }
 
+STATIC BOOLEAN
+AnsUseRtkitI2aEnable (
+  IN CONST struct ntasi_ans_hw  *NvmeHw,
+  IN CONST struct ntasi_asc_hw  *AscHw
+  )
+{
+  //
+  // ASCWrap-v8 (T8152, paired_128bit) uses a post-office mailbox layout where
+  // offset +0x004 is inside the 128-bit RX FIFO window rather than an
+  // I2A_CONTROL.ENABLE register. Never write BIT0 to i2a_control on v8.
+  //
+  return AnsUseColdRtkitRecovery (NvmeHw) &&
+         (AscHw != NULL) &&
+         !AscHw->paired_128bit;
+}
+
 STATIC EFI_STATUS
 AllocateControllerMemory (
   IN OUT APPLE_ANS_DEVICE *Device
@@ -4072,7 +4088,8 @@ AppleNANDStorageDxeInitialize (
                                 : NTASI_RTKIT_BOOT_MODE_COLD;
   //
   // A previous owner (macOS before sleep, Aura rtkit_idle()) may have idled
-  // ANS with I2A disabled or powered it off. Re-enabling I2A before start,
+  // ANS with I2A disabled or powered it off. Re-enabling I2A before start on
+  // ASCWrap-v4 (never on ASCWrap-v8 where +0x004 is not I2A_CONTROL.ENABLE),
   // draining stale I2A messages while the core is held stopped, and sending
   // INIT if a cold start gets no unprompted HELLO match Aura's cold-start
   // sequence across all linear-NVMMU Apple Silicon ANS controllers (M1-M6,
@@ -4081,7 +4098,7 @@ AppleNANDStorageDxeInitialize (
   // safe no-ops.
   //
   if (AnsUseColdRtkitRecovery (Device->NvmeHw)) {
-    Device->Rtkit.enable_i2a         = true;
+    Device->Rtkit.enable_i2a         = AnsUseRtkitI2aEnable (Device->NvmeHw, Device->Asc.hw);
     Device->Rtkit.cold_init_fallback = true;
     Device->Rtkit.cold_drain_stale   = true;
   }

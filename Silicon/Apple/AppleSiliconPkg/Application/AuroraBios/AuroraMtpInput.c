@@ -1120,6 +1120,10 @@ AuroraFormatEspBoardMtpPath (
   UINTN                Idx;
   UINTN                Added    = 0u;
 
+  if ((OutPath != NULL) && (OutCap > 0u)) {
+    OutPath[0] = L'\0';
+  }
+
   // Prefix (19) + max 24 board chars + Suffix (4) + NUL (1) = 48 CHAR16s.
   if ((OutPath == NULL) || (OutCap < 48u) || (TargetType == NULL) || (TargetLen == 0u)) {
     return FALSE;
@@ -1132,6 +1136,7 @@ AuroraFormatEspBoardMtpPath (
   for (Idx = 0u; (Idx < TargetLen) && (TargetType[Idx] != '\0'); Idx++) {
     CHAR8  Ch = TargetType[Idx];
     if (Added >= 24u) {
+      OutPath[0] = L'\0';
       return FALSE;
     }
     if ((Ch >= 'A') && (Ch <= 'Z')) {
@@ -1141,11 +1146,13 @@ AuroraFormatEspBoardMtpPath (
       OutPath[Pos++] = (CHAR16)(UINT8)Ch;
       Added++;
     } else {
+      OutPath[0] = L'\0';
       return FALSE;
     }
   }
 
   if (Added == 0u) {
+    OutPath[0] = L'\0';
     return FALSE;
   }
 

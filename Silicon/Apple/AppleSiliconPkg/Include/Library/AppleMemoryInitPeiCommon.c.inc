@@ -879,7 +879,7 @@ ReserveAdtCarveoutCallback (
   }
 
   if (!AppleMemInitStartsWithAscii (Key, "region-id-") ||
-      (Length < 2 * sizeof (UINT64)))
+      (Length != 2 * sizeof (UINT64)))
   {
     return 0;
   }

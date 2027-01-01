@@ -146,30 +146,38 @@ typedef struct HOST_DT_NODE {
 } dt_node_t;
 static dt_node_t gAvdNode;
 static dt_node_t gAvd0Node;
+static dt_node_t gAvd1Node;
 static dt_node_t gAveNode;
 static dt_node_t gAve0Node;
+static dt_node_t gAve1Node;
 static dt_node_t gJpegNode;
 static dt_node_t gJpeg0Node;
 static dt_node_t gJpeg1Node;
 static dt_node_t gProresNode;
 static dt_node_t gProres0Node;
+static dt_node_t gProres1Node;
 static dt_node_t gAprNode;
 static dt_node_t gApr0Node;
+static dt_node_t gApr1Node;
 static dt_node_t gScalerNode;
 static dt_node_t gScaler0Node;
 static dt_node_t gScaler1Node;
 
 static bool gHasAvd     = false;
 static bool gHasAvd0    = false;
+static bool gHasAvd1    = false;
 static bool gHasAve     = false;
 static bool gHasAve0    = false;
+static bool gHasAve1    = false;
 static bool gHasJpeg    = false;
 static bool gHasJpeg0   = false;
 static bool gHasJpeg1   = false;
 static bool gHasProres  = false;
 static bool gHasProres0 = false;
+static bool gHasProres1 = false;
 static bool gHasApr     = false;
 static bool gHasApr0    = false;
+static bool gHasApr1    = false;
 static bool gHasScaler  = false;
 static bool gHasScaler0 = false;
 static bool gHasScaler1 = false;
@@ -182,15 +190,19 @@ dt_node_t *dt_get(const char *Name)
 {
   if (gHasAvd     && strcmp(Name, "/arm-io/avd")     == 0) return &gAvdNode;
   if (gHasAvd0    && strcmp(Name, "/arm-io/avd0")    == 0) return &gAvd0Node;
+  if (gHasAvd1    && strcmp(Name, "/arm-io/avd1")    == 0) return &gAvd1Node;
   if (gHasAve     && strcmp(Name, "/arm-io/ave")     == 0) return &gAveNode;
   if (gHasAve0    && strcmp(Name, "/arm-io/ave0")    == 0) return &gAve0Node;
+  if (gHasAve1    && strcmp(Name, "/arm-io/ave1")    == 0) return &gAve1Node;
   if (gHasJpeg    && strcmp(Name, "/arm-io/jpeg")    == 0) return &gJpegNode;
   if (gHasJpeg0   && strcmp(Name, "/arm-io/jpeg0")   == 0) return &gJpeg0Node;
   if (gHasJpeg1   && strcmp(Name, "/arm-io/jpeg1")   == 0) return &gJpeg1Node;
   if (gHasProres  && strcmp(Name, "/arm-io/prores")  == 0) return &gProresNode;
   if (gHasProres0 && strcmp(Name, "/arm-io/prores0") == 0) return &gProres0Node;
+  if (gHasProres1 && strcmp(Name, "/arm-io/prores1") == 0) return &gProres1Node;
   if (gHasApr     && strcmp(Name, "/arm-io/apr")     == 0) return &gAprNode;
   if (gHasApr0    && strcmp(Name, "/arm-io/apr0")    == 0) return &gApr0Node;
+  if (gHasApr1    && strcmp(Name, "/arm-io/apr1")    == 0) return &gApr1Node;
   if (gHasScaler  && strcmp(Name, "/arm-io/scaler")  == 0) return &gScalerNode;
   if (gHasScaler0 && strcmp(Name, "/arm-io/scaler0") == 0) return &gScaler0Node;
   if (gHasScaler1 && strcmp(Name, "/arm-io/scaler1") == 0) return &gScaler1Node;
@@ -267,15 +279,18 @@ static void reset_state(bool avd, bool avd0, bool ave, bool ave0)
 {
   gHasAvd = avd;
   gHasAvd0 = avd0;
+  gHasAvd1 = false;
   gHasAve = ave;
   gHasAve0 = ave0;
+  gHasAve1 = false;
   gHasJpeg = gHasJpeg0 = gHasJpeg1 = false;
-  gHasProres = gHasProres0 = gHasApr = gHasApr0 = false;
+  gHasProres = gHasProres0 = gHasProres1 = gHasApr = gHasApr0 = gHasApr1 = false;
   gHasScaler = gHasScaler0 = gHasScaler1 = false;
-  gAvdNode.status = gAvd0Node.status = NULL;
-  gAveNode.status = gAve0Node.status = NULL;
+  gAvdNode.status = gAvd0Node.status = gAvd1Node.status = NULL;
+  gAveNode.status = gAve0Node.status = gAve1Node.status = NULL;
   gJpegNode.status = gJpeg0Node.status = gJpeg1Node.status = NULL;
-  gProresNode.status = gProres0Node.status = gAprNode.status = gApr0Node.status = NULL;
+  gProresNode.status = gProres0Node.status = gProres1Node.status = NULL;
+  gAprNode.status = gApr0Node.status = gApr1Node.status = NULL;
   gScalerNode.status = gScaler0Node.status = gScaler1Node.status = NULL;
   gInstallCount = 0;
   gInstallAttempts = 0;
@@ -422,6 +437,53 @@ int main(int argc, char **argv)
   gHasScaler0 = true; gScaler0Node.status = "disabled";
   assert(AuraInstallMediaTables(&proto) == EFI_NOT_FOUND);
   assert(gInstallCount == 0 && gLiveAllocs == 0);
+
+  /* M3: Binned Max SoC (T6031/T6041/T6050): engine 0 disabled, engine 1 okay */
+  reset_state(false, true, false, false);
+  gAvd0Node.status = "disabled";
+  gHasAvd1 = true; gAvd1Node.status = "okay";
+  assert(AuraInstallMediaTables(&proto) == EFI_SUCCESS);
+  assert(gInstallCount == 1 && gLiveAllocs == 0);
+  assert(has_oem_table_id(0, "AURAAVD0"));
+
+  reset_state(false, true, false, false);
+  gHasAvd1 = true;
+  assert(AuraInstallMediaTables(&proto) == EFI_SUCCESS);
+  assert(gInstallCount == 1 && gLiveAllocs == 0);
+  assert(has_oem_table_id(0, "AURAAVD0"));
+
+  reset_state(false, false, false, true);
+  gAve0Node.status = "disabled";
+  gHasAve1 = true; gAve1Node.status = "okay";
+  assert(AuraInstallMediaTables(&proto) == EFI_SUCCESS);
+  assert(gInstallCount == 1 && gLiveAllocs == 0);
+  assert(has_oem_table_id(0, "AURAAVE0"));
+
+  reset_state(false, false, false, true);
+  gHasAve1 = true;
+  assert(AuraInstallMediaTables(&proto) == EFI_SUCCESS);
+  assert(gInstallCount == 1 && gLiveAllocs == 0);
+  assert(has_oem_table_id(0, "AURAAVE0"));
+
+  reset_state(false, false, false, false);
+  gHasApr0 = true; gApr0Node.status = "disabled";
+  gHasApr1 = true; gApr1Node.status = "okay";
+  assert(AuraInstallMediaTables(&proto) == EFI_SUCCESS);
+  assert(gInstallCount == 1 && gLiveAllocs == 0);
+  assert(has_oem_table_id(0, "AURAPRS0"));
+
+  reset_state(false, false, false, false);
+  gHasProres0 = true; gProres0Node.status = "disabled";
+  gHasProres1 = true; gProres1Node.status = "okay";
+  assert(AuraInstallMediaTables(&proto) == EFI_SUCCESS);
+  assert(gInstallCount == 1 && gLiveAllocs == 0);
+  assert(has_oem_table_id(0, "AURAPRS0"));
+
+  reset_state(false, false, false, false);
+  gHasApr0 = true; gHasApr1 = true;
+  assert(AuraInstallMediaTables(&proto) == EFI_SUCCESS);
+  assert(gInstallCount == 1 && gLiveAllocs == 0);
+  assert(has_oem_table_id(0, "AURAPRS0"));
 
   /* M3 + M5: All five media engines present -> emits all 5 tables cleanly */
   reset_state(false, true, false, true);

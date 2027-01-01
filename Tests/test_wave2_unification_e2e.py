@@ -246,7 +246,7 @@ BOOLEAN Host_PcdAppleJ813GpuLocalPool = FALSE;
 BOOLEAN Host_PcdAppleJ813UnifiedDisplay = FALSE;
 
 static dt_node_t g_chosen, g_carveouts;
-typedef struct { const char *key; UINT8 data[16]; size_t len; } MOCK_PROP;
+typedef struct { const char *key; UINT8 data[24]; size_t len; } MOCK_PROP;
 static MOCK_PROP g_props[16];
 static size_t    g_prop_count;
 static bool      g_has_carveouts;
@@ -387,6 +387,9 @@ int main(void) {
   add_pair("region-id-55",  base + arena_sz, 0x100000ULL);            /* C3: outside RAM -> ignore */
   add_pair("region-id-66",  MAX_UINT64 - 0x100ULL, 0x1000ULL);        /* C3: overflow -> ignore */
   g_props[g_prop_count++] = (MOCK_PROP){ "region-id-12", {0}, 8 };    /* C3: short len -> ignore */
+  /* C3: overlong (>16 byte) malformed entry must be ignored */
+  add_pair("region-id-13", base + 22ULL * 1024 * 1024, 0x100000ULL);
+  g_props[g_prop_count - 1].len = 24;
   add_pair("unrelated-prop", base + 20ULL * 1024 * 1024, 0x100000ULL); /* Non-region-id -> ignore */
 
   assert(MemoryPeim(uefi_base, uefi_size) == EFI_SUCCESS);
@@ -408,8 +411,9 @@ int main(void) {
   assert(range_reserved_exclusively(Host_PcdFdBaseAddress + Host_PcdFdSize,
                                     Host_PcdFdBaseAddress + Host_PcdFdSize + 0x100000ULL));
   assert(range_in_system_memory(Host_PcdFdBaseAddress, Host_PcdFdBaseAddress + Host_PcdFdSize));
-  /* Verify unrelated-prop and normal RAM remain allocatable */
+  /* Verify unrelated-prop, overlong region-id-13, and normal RAM remain allocatable */
   assert(range_in_system_memory(base + 20ULL * 1024 * 1024, base + 21ULL * 1024 * 1024));
+  assert(range_in_system_memory(base + 22ULL * 1024 * 1024, base + 23ULL * 1024 * 1024));
 
   free(arena);
   printf("{\"result\":\"passed\"}\n");
@@ -489,7 +493,8 @@ typedef int EFI_MEMORY_TYPE;
 #define DEBUG_INFO  0
 #define DEBUG_WARN  1
 #define DEBUG_ERROR 2
-#define DEBUG(x) ((void)0)
+void HostDebugLog(UINTN Level, CONST CHAR8 *Fmt, ...);
+#define DEBUG(x) HostDebugLog x
 #define ASSERT(x) assert(x)
 
 #define FixedPcdGet32(x) 1U
@@ -524,6 +529,45 @@ static uint64_t g_mmio_reads, g_mmio_writes;
 static uint32_t g_tcr_val;
 static bool     g_allow_bypass;
 static uint8_t *g_pool_mem;
+static char     g_debug_log[4096];
+static size_t   g_debug_log_len;
+
+void HostDebugLog(UINTN Level, CONST CHAR8 *Fmt, ...) {
+  (void)Level;
+  va_list ap;
+  va_start(ap, Fmt);
+  /* Translate EDK2 %a -> %s so vsnprintf actually reads every %a string under ASan. */
+  char cfmt[256];
+  size_t di = 0;
+  for (size_t si = 0; Fmt[si] != '\0' && di + 2 < sizeof(cfmt); si++) {
+    if (Fmt[si] == '%' && Fmt[si + 1] == 'a') {
+      cfmt[di++] = '%';
+      cfmt[di++] = 's';
+      si++;
+    } else if (Fmt[si] == '%' && Fmt[si + 1] == 'r') {
+      cfmt[di++] = '%';
+      cfmt[di++] = 'l';
+      cfmt[di++] = 'x';
+      si++;
+    } else {
+      cfmt[di++] = Fmt[si];
+    }
+  }
+  cfmt[di] = '\0';
+  if (g_debug_log_len + 1 < sizeof(g_debug_log)) {
+    int n = vsnprintf(g_debug_log + g_debug_log_len,
+                      sizeof(g_debug_log) - g_debug_log_len, cfmt, ap);
+    if (n > 0) {
+      size_t added = (size_t)n;
+      if (g_debug_log_len + added >= sizeof(g_debug_log)) {
+        g_debug_log_len = sizeof(g_debug_log) - 1;
+      } else {
+        g_debug_log_len += added;
+      }
+    }
+  }
+  va_end(ap);
+}
 
 static EFI_STATUS MockAllocatePages(int Type, int MemType, UINTN Pages, EFI_PHYSICAL_ADDRESS *Mem) {
   (void)Type; (void)MemType;
@@ -625,6 +669,8 @@ static void run_case(const char *compat, size_t len, bool allow_bypass) {
   g_allow_bypass = allow_bypass;
   g_compat_bytes = compat;
   g_compat_len = len;
+  g_debug_log_len = 0;
+  g_debug_log[0] = '\0';
   assert(AppleDartIoMmuDxeInitialize(NULL, NULL) == EFI_SUCCESS);
 }
 
@@ -646,6 +692,38 @@ int main(void) {
   /* 4. Unrecognized DART ("dart,future-v9") -> FAIL CLOSED, NEVER poke T8020! */
   run_case("dart,future-v9", sizeof("dart,future-v9"), true);
   assert(g_mmio_reads == 0 && g_mmio_writes == 0);
+
+  /* 4b. Non-NUL-terminated exact-sized heap buffers under ASan: bounded %a logging must not overread! */
+  {
+    const char *raw_gen3 = "dart,t8152";
+    char *exact = malloc(10);
+    assert(exact != NULL);
+    memcpy(exact, raw_gen3, 10);
+    run_case(exact, 10, true);
+    free(exact);
+    assert(g_mmio_reads == 0 && g_mmio_writes == 0);
+    assert(strstr(g_debug_log, "dart,t8152") != NULL);
+  }
+  {
+    const char raw_multi[] = { 'd','a','r','t',',','t','8','1','5','2','\0','d','a','r','t',',','g','e','n','3' };
+    char *exact = malloc(sizeof(raw_multi));
+    assert(exact != NULL);
+    memcpy(exact, raw_multi, sizeof(raw_multi));
+    run_case(exact, sizeof(raw_multi), true);
+    free(exact);
+    assert(g_mmio_reads == 0 && g_mmio_writes == 0);
+    assert(strstr(g_debug_log, "dart,t8152,dart,gen3") != NULL);
+  }
+  {
+    char *long_unk = malloc(128);
+    assert(long_unk != NULL);
+    memset(long_unk, 'z', 128);
+    memcpy(long_unk, "dart,future-", 12);
+    run_case(long_unk, 128, true);
+    free(long_unk);
+    assert(g_mmio_reads == 0 && g_mmio_writes == 0);
+    assert(strstr(g_debug_log, "dart,future-") != NULL);
+  }
 
   /* 5. NULL / empty compatible -> FAIL CLOSED without NULL deref! */
   run_case(NULL, 0, true);
@@ -681,6 +759,8 @@ class Wave2UnificationE2ETests(unittest.TestCase):
         t8152_c = (MU_ROOT / "Silicon/Apple/T8152FamilyPkg/Library/MemoryInitPeiLib/MemoryInitPeiLib.c").read_text(encoding="utf-8")
         self.assertNotIn("T8152_CARVEOUT_CTX", t8152_c, "T8152 should reuse shared ReserveAdtCarveouts()")
         self.assertNotIn("APPLE_MEMINIT_POST_MTP_HOOK", t8152_c)
+        t8152_inf = (MU_ROOT / "Silicon/Apple/T8152FamilyPkg/Library/MemoryInitPeiLib/MemoryInitPeiLib.inf").read_text(encoding="utf-8")
+        self.assertNotIn("BaseLib", t8152_inf, "Unused BaseLib should be dropped from T8152 MemoryInitPeiLib.inf")
 
         with tempfile.TemporaryDirectory(prefix="mu-w2-carveout-") as td:
             tdp = Path(td)
@@ -848,14 +928,31 @@ int main(void) {
   assert(AuroraFormatEspBoardMtpPath(out, ARRAY_SIZE(out), "J714s", 6));
   assert(eq_ascii_u16(out, "\\EFI\\Aurora\\tpmtfw-j714s.bin"));
 
-  /* Fail closed on invalid / traversal / overlong / empty target-type */
-  assert(!AuroraFormatEspBoardMtpPath(out, ARRAY_SIZE(out), NULL, 4));
-  assert(!AuroraFormatEspBoardMtpPath(out, ARRAY_SIZE(out), "", 1));
-  assert(!AuroraFormatEspBoardMtpPath(out, ARRAY_SIZE(out), "../evil", 8));
-  assert(!AuroraFormatEspBoardMtpPath(out, ARRAY_SIZE(out), "j813\\bad", 9));
-  assert(!AuroraFormatEspBoardMtpPath(out, ARRAY_SIZE(out), "j813 bad", 9));
-  assert(!AuroraFormatEspBoardMtpPath(out, ARRAY_SIZE(out), "abcdefghijklmnopqrstuvwxy", 26));
-  assert(!AuroraFormatEspBoardMtpPath(out, 16, "J813", 5));
+  /* Fail closed on invalid / traversal / overlong / empty target-type AND clear OutPath[0] */
+  const struct {
+    const char *target;
+    size_t len;
+    size_t cap;
+  } bad_cases[] = {
+    { NULL, 4, ARRAY_SIZE(out) },
+    { "", 1, ARRAY_SIZE(out) },
+    { "../evil", 8, ARRAY_SIZE(out) },
+    { "j813\\bad", 9, ARRAY_SIZE(out) },
+    { "j813 bad", 9, ARRAY_SIZE(out) },
+    { "abcdefghijklmnopqrstuvwxy", 26, ARRAY_SIZE(out) },
+    { "J813", 5, 16 },
+    { "J813", 5, 1 },
+  };
+  for (size_t i = 0; i < ARRAY_SIZE(bad_cases); i++) {
+    out[0] = (CHAR16)'X';
+    out[1] = (CHAR16)'Y';
+    assert(!AuroraFormatEspBoardMtpPath(out, bad_cases[i].cap, bad_cases[i].target, bad_cases[i].len));
+    assert(out[0] == 0);
+  }
+  assert(!AuroraFormatEspBoardMtpPath(NULL, ARRAY_SIZE(out), "J813", 5));
+  out[0] = (CHAR16)'Z';
+  assert(!AuroraFormatEspBoardMtpPath(out, 0, "J813", 5));
+  assert(out[0] == (CHAR16)'Z');
 
   printf("{\"suite\":\"sens-and-mtp-path\",\"result\":\"passed\"}\n");
   return 0;
@@ -892,8 +989,10 @@ int main(void) {
         ans_src = (MU_ROOT / "Silicon/Apple/AppleSiliconPkg/Drivers/AppleNANDStorageDxe/AppleNANDStorageDxe.c").read_text(encoding="utf-8")
         batch_fn = extract_c_function(ans_src, "AnsSupportsReadBatching")
         cold_fn = extract_c_function(ans_src, "AnsUseColdRtkitRecovery")
+        i2a_fn = extract_c_function(ans_src, "AnsUseRtkitI2aEnable")
         self.assertIn("AnsSupportsReadBatching (Device->NvmeHw)", ans_src)
         self.assertIn("AnsUseColdRtkitRecovery (Device->NvmeHw)", ans_src)
+        self.assertIn("AnsUseRtkitI2aEnable (Device->NvmeHw, Device->Asc.hw)", ans_src)
         # Ensure SILICON_PLATFORM no longer gates NTASI_ANS_READ_BATCH_MAX_BYTES or set_read_batch
         idx_bounce = ans_src.index("NTASI_ANS_READ_BATCH_MAX_BYTES")
         self.assertNotIn("SILICON_PLATFORM", ans_src[max(0, idx_bounce - 200) : idx_bounce + 120])
@@ -905,7 +1004,9 @@ int main(void) {
 #include <assert.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include "AppleAscCore.h"
 #include "AppleNvmeCore.h"
+#include "AppleRtkitRuntimeCore.h"
 #define STATIC static
 #define BOOLEAN bool
 #define IN
@@ -917,18 +1018,51 @@ int main(void) {
             + batch_fn
             + "\n"
             + cold_fn
+            + "\n"
+            + i2a_fn
             + r"""
+typedef struct {
+  uint32_t mbox_reads;
+  uint32_t mbox_writes;
+  uint32_t last_write_off;
+  uint32_t last_write_val;
+  uint32_t i2a_ctl_val;
+} MOCK_ASC_STATE;
+
+static uint32_t mock_cpu_r32(void *o, uint32_t off) { (void)o; (void)off; return 0; }
+static void mock_cpu_w32(void *o, uint32_t off, uint32_t v) { (void)o; (void)off; (void)v; }
+static uint32_t mock_mb_r32(void *o, uint32_t off) {
+  MOCK_ASC_STATE *s = (MOCK_ASC_STATE *)o;
+  s->mbox_reads++;
+  if (off == NTASI_ASC_MBOX_I2A_CONTROL || off == NTASI_ASC_V8_MBOX_I2A_CONTROL) {
+    return s->i2a_ctl_val;
+  }
+  return 0;
+}
+static void mock_mb_w32(void *o, uint32_t off, uint32_t v) {
+  MOCK_ASC_STATE *s = (MOCK_ASC_STATE *)o;
+  s->mbox_writes++;
+  s->last_write_off = off;
+  s->last_write_val = v;
+  s->i2a_ctl_val = v;
+}
+static uint64_t mock_mb_r64(void *o, uint32_t off) { (void)o; (void)off; return 0; }
+static void mock_mb_w64(void *o, uint32_t off, uint64_t v) { (void)o; (void)off; (void)v; }
+
 int main(void) {
 #if defined(APPLE_ANS_QEMU_TEST)
   assert(!AnsSupportsReadBatching(&ntasi_ans_hw_t8103));
   assert(!AnsUseColdRtkitRecovery(&ntasi_ans_hw_t8103));
+  assert(!AnsUseRtkitI2aEnable(&ntasi_ans_hw_t8103, &ntasi_asc_hw_v4));
 #else
   assert(!AnsSupportsReadBatching(NULL));
   assert(!AnsSupportsReadBatching(&ntasi_ans_hw_t8015));
   assert(!AnsUseColdRtkitRecovery(NULL));
   assert(!AnsUseColdRtkitRecovery(&ntasi_ans_hw_t8015));
+  assert(!AnsUseRtkitI2aEnable(&ntasi_ans_hw_t8015, &ntasi_asc_hw_t8015));
+  assert(!AnsUseRtkitI2aEnable(&ntasi_ans_hw_t8142, NULL));
 
-  /* All Apple Silicon linear-NVMMU profiles (incl. T6050 -> t8142) enable both */
+  /* All Apple Silicon linear-NVMMU profiles (incl. T6050 -> t8142) enable read batching & cold recovery */
   const struct ntasi_ans_hw *linear[] = {
     &ntasi_ans_hw_t8103, &ntasi_ans_hw_t603x, &ntasi_ans_hw_t604x,
     &ntasi_ans_hw_t8142, &ntasi_ans_hw_t8152
@@ -937,7 +1071,52 @@ int main(void) {
     assert(AnsSupportsReadBatching(linear[i]));
     assert(AnsUseColdRtkitRecovery(linear[i]));
   }
+
+  /* ASCWrap-v4 (T8103/T603x/T604x/T8142/T6050): enable_i2a is TRUE */
+  assert(AnsUseRtkitI2aEnable(&ntasi_ans_hw_t8103, &ntasi_asc_hw_v4));
+  assert(AnsUseRtkitI2aEnable(&ntasi_ans_hw_t603x, &ntasi_asc_hw_v4));
+  assert(AnsUseRtkitI2aEnable(&ntasi_ans_hw_t604x, &ntasi_asc_hw_v4));
+  assert(AnsUseRtkitI2aEnable(&ntasi_ans_hw_t8142, &ntasi_asc_hw_v4));
+
+  /* ASCWrap-v8 (T8152, paired_128bit): enable_i2a MUST be FALSE to avoid RX FIFO +0x004 hazard */
+  assert(!AnsUseRtkitI2aEnable(&ntasi_ans_hw_t8152, &ntasi_asc_hw_v8));
+  assert(!AnsUseRtkitI2aEnable(&ntasi_ans_hw_t8142, &ntasi_asc_hw_v8));
 #endif
+
+  /* Direct defensive guard in ntasi_asc_i2a_enable() for ASCWrap-v8 vs v4 (all build modes) */
+  struct ntasi_asc_ops ops = {
+    .cpu_read32 = mock_cpu_r32,
+    .cpu_write32 = mock_cpu_w32,
+    .mailbox_read32 = mock_mb_r32,
+    .mailbox_write32 = mock_mb_w32,
+    .mailbox_read64 = mock_mb_r64,
+    .mailbox_write64 = mock_mb_w64,
+  };
+  MOCK_ASC_STATE st = {0};
+  struct ntasi_asc_transport asc;
+
+  assert(ntasi_asc_init_variant(&asc, &ops, &ntasi_asc_hw_v8, &st, 16) == NTASI_ASC_OK);
+  assert(!ntasi_asc_i2a_enable(&asc));
+  assert(st.mbox_reads == 0 && st.mbox_writes == 0);
+
+  /* Even if a caller forcefully sets runtime.enable_i2a = true on v8, runtime_boot must not touch +0x004 */
+  struct ntasi_rtkit_runtime rt;
+  struct ntasi_rtkit_runtime_ops rtops = {0};
+  assert(ntasi_rtkit_runtime_init(&rt, &asc, &rtops, NULL, 2) == NTASI_RTKIT_RUNTIME_OK);
+  st.i2a_ctl_val = NTASI_ASC_MBOX_CONTROL_EMPTY;
+  rt.boot_mode = NTASI_RTKIT_BOOT_MODE_COLD;
+  rt.enable_i2a = true;
+  (void)ntasi_rtkit_runtime_boot(&rt);
+  assert(!rt.i2a_enabled);
+  assert(st.mbox_writes == 0);
+
+  /* On ASCWrap-v4 (T8142/T604x/T6050), ntasi_asc_i2a_enable() sets BIT0 at 0x114 */
+  st = (MOCK_ASC_STATE){0};
+  assert(ntasi_asc_init_variant(&asc, &ops, &ntasi_asc_hw_v4, &st, 16) == NTASI_ASC_OK);
+  assert(ntasi_asc_i2a_enable(&asc));
+  assert(st.mbox_writes == 1);
+  assert(st.last_write_off == NTASI_ASC_MBOX_I2A_CONTROL);
+  assert((st.last_write_val & NTASI_ASC_MBOX_CONTROL_ENABLE) != 0);
   printf("{\"suite\":\"ans-runtime-batching\",\"result\":\"passed\"}\n");
   return 0;
 }
@@ -959,7 +1138,12 @@ int main(void) {
                 comp = subprocess.run(
                     ["clang", "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
                      "-fsanitize=address,undefined", f"-I{shared_dir}",
-                     *extra_flags, str(src_c), str(shared_dir / "AppleNvmeCore.c"), "-o", str(exe)],
+                     *extra_flags, str(src_c),
+                     str(shared_dir / "AppleAscCore.c"),
+                     str(shared_dir / "AppleRtkitCore.c"),
+                     str(shared_dir / "AppleRtkitRuntimeCore.c"),
+                     str(shared_dir / "AppleNvmeCore.c"),
+                     "-o", str(exe)],
                     text=True, capture_output=True,
                 )
                 self.assertEqual(comp.returncode, 0, f"ANS compile failed ({extra_flags}):\n{comp.stderr}")
@@ -1183,11 +1367,18 @@ typedef struct {
             "!include T8152FamilyPkg/T8152FamilyPkg.dsc.inc",
             "!include ApplePlatformDefaults.post.dsc.inc",
             "MacMini2026Pkg/AcpiTables/DeviceAcpiTables.inf",
+            "-DNTASI_ENABLE_BATTERY_PUBLICATION=0",
             "PcdConsoleScaleDivisor|0",
             "PcdAppleConnectUsbKeyboardConsole|FALSE",
         ):
             self.assertIn(must_have, dsc, f"MacMini2026.dsc missing {must_have}")
-        for forbidden in ("J873_WINDOWS", "NTASI_J813_PMCCNTR_EMULATION", "J873AcpiDxe", "J873BootProbe"):
+        for forbidden in (
+            "J873_WINDOWS",
+            "NTASI_J813_PMCCNTR_EMULATION",
+            "J873AcpiDxe",
+            "J873BootProbe",
+            "DEFINE NTASI_ENABLE_BATTERY_PUBLICATION",
+        ):
             self.assertNotIn(forbidden, dsc, f"MacMini2026.dsc still contains {forbidden}")
 
         fdf = (MU_ROOT / "Platform/MacMini2026Pkg/MacMini2026.fdf").read_text(encoding="utf-8")
@@ -1274,6 +1465,7 @@ def write_receipt(out_dir: Path) -> None:
         "Silicon/Apple/AppleSiliconPkg/Library/DeviceBootManagerLib/DeviceBootManagerLib.c",
         "Silicon/Apple/AppleSiliconPkg/Application/AuroraBios/AuroraMtpInput.c",
         "Silicon/Apple/AppleSiliconPkg/Drivers/AppleNANDStorageDxe/AppleNANDStorageDxe.c",
+        "Silicon/Apple/AppleSiliconPkg/Drivers/AppleNANDStorageDxe/Shared/AppleAscCore.c",
         "Silicon/Apple/AppleSiliconPkg/Drivers/AppleDartIoMmuDxe/AppleDartIoMmuDxe.c",
         "Silicon/Apple/AppleSiliconPkg/Drivers/AcpiPlatformDxe/AuraMediaPublisher.c",
         "Silicon/Apple/AppleSiliconPkg/Include/Acpi/AppleGtdtTable.h",
