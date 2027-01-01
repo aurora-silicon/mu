@@ -69,6 +69,7 @@
   gMsBootMenuFormsetGuid
   gEfiEventPreReadyToBootGuid
   gEfiEventAfterReadyToBootGuid
+  gEfiPartTypeSystemPartGuid
   gAppleMtpConsoleDevicePathGuid
   gAuroraPlatformStateGuid
 
@@ -76,6 +77,8 @@
   gEfiAcpiSdtProtocolGuid           ## CONSUMES
   gEfiAcpiTableProtocolGuid         ## CONSUMES
   gEfiBlockIoProtocolGuid           ## CONSUMES
+  gEfiDevicePathProtocolGuid        ## CONSUMES
+  gEfiPartitionInfoProtocolGuid     ## CONSUMES
   gEfiFirmwareVolume2ProtocolGuid   ## CONSUMES
   gEfiGraphicsOutputProtocolGuid    ## CONSUMES
   gTpmPpProtocolGuid                ## CONSUMES
