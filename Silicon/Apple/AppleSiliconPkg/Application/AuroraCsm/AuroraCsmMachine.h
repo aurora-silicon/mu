@@ -562,6 +562,7 @@ typedef struct {
   CSM_BOOL MouseReporting;
   CSM_U8   MouseId;
   CSM_U8   MouseSampleRate;
+  CSM_U8   MouseResolution;
   CSM_U8   MouseExpectData;
   CSM_U8   MouseMagicIdx;
   CSM_U8   OutBuf[CSM_PS2_QSIZE];

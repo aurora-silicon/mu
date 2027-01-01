@@ -2587,22 +2587,35 @@ Ps2HandleMouseCmd (
     CSM_U8  Cmd = P->MouseExpectData;
     P->MouseExpectData = 0;
 
-    if (Cmd == 0xF3u) {
-      // Set Sample Rate + IntelliMouse magic knock (200, 100, 80 -> ID 0x03)
+    if (Cmd == 0xE8u) {
+      P->MouseResolution = Val & 3u;
+    } else if (Cmd == 0xF3u) {
+      // Windows 7 on J516c probes at 20, 40, 60 Hz followed by Get ID.
+      // Match the complete probe, retaining the standard 200, 100, 80
+      // IntelliMouse sequence and the three-byte stream for other clients.
       P->MouseSampleRate = Val;
-      if (P->MouseMagicIdx == 0u && Val == 200u) {
-        P->MouseMagicIdx = 1u;
-      } else if (P->MouseMagicIdx == 1u && Val == 100u) {
+      if (P->MouseMagicIdx == 1u && Val == 100u) {
         P->MouseMagicIdx = 2u;
       } else if (P->MouseMagicIdx == 2u && Val == 80u) {
-        P->MouseId       = 0x03u;
+        P->MouseId = 0x03u;
         P->MouseMagicIdx = 0u;
+      } else if (P->MouseMagicIdx == 3u && Val == 40u) {
+        P->MouseMagicIdx = 4u;
+      } else if (P->MouseMagicIdx == 4u && Val == 60u) {
+        P->MouseMagicIdx = 5u;
       } else {
-        P->MouseMagicIdx = (Val == 200u) ? 1u : 0u;
+        P->MouseMagicIdx = Val == 200u ? 1u : (Val == 20u ? 3u : 0u);
       }
     }
     Ps2PushByte (M, 0xFAu, CSM_TRUE);
     return;
+  }
+
+  if (Val == 0xF2u && P->MouseMagicIdx == 5u) {
+    P->MouseId = 0x03u;
+  }
+  if (Val != 0xF3u) {
+    P->MouseMagicIdx = 0u;
   }
 
   switch (Val) {
@@ -2622,7 +2635,7 @@ Ps2HandleMouseCmd (
     case 0xE9:  // Status Request
       Ps2PushByte (M, 0xFAu, CSM_TRUE);
       Ps2PushByte (M, P->MouseReporting ? 0x20u : 0x00u, CSM_TRUE);
-      Ps2PushByte (M, 0x02u, CSM_TRUE);  // 4 counts/mm
+      Ps2PushByte (M, P->MouseResolution, CSM_TRUE);
       Ps2PushByte (M, P->MouseSampleRate, CSM_TRUE);
       break;
 
@@ -2652,6 +2665,7 @@ Ps2HandleMouseCmd (
       break;
 
     case 0xF6:  // Set Defaults
+      P->MouseResolution = 2u;
       P->MouseReporting  = CSM_FALSE;
       P->MouseSampleRate = 100u;
       P->MouseId         = 0u;
@@ -2660,6 +2674,7 @@ Ps2HandleMouseCmd (
       break;
 
     case 0xFF:  // Reset
+      P->MouseResolution = 2u;
       P->MouseReporting  = CSM_FALSE;
       P->MouseSampleRate = 100u;
       P->MouseId         = 0u;
@@ -2918,6 +2933,12 @@ CsmDevicesProcessInput (
       if (Dy > 255)  { Dy = 255;  }
       if (Wheel < -8) { Wheel = -8; }
       if (Wheel > 7)  { Wheel = 7;  }
+
+      // A partial wheel packet would consume the next packet's header
+      // as its fourth byte and desynchronize motion and button reports.
+      if (M->Ps2.OutCount > CSM_PS2_QSIZE - (M->Ps2.MouseId == 0x03u ? 4u : 3u)) {
+        return;
+      }
 
       B0 = (CSM_U8)(0x08u | Btns | ((Dx < 0) ? 0x10u : 0u) | ((Dy < 0) ? 0x20u : 0u));
       Ps2PushByte (M, B0, CSM_TRUE);
@@ -4642,6 +4663,7 @@ CsmDevicesInit (
   M->Ps2.MouseReporting  = CSM_FALSE;
   M->Ps2.MouseId         = 0u;
   M->Ps2.MouseSampleRate = 100u;
+  M->Ps2.MouseResolution = 2u;
 
   // --- 16550A COM1 UART ---
   M->Uart.Iir = 0x01u;
