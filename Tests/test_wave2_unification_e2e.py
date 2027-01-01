@@ -4,9 +4,12 @@
 
 Covers all 5 Wave 2 deliverables and their pre-implementation failure modes:
   1. ReserveAdtCarveouts() promoted into AppleMemoryInitPeiCommon.c.inc across
-     all 15 SoC families (compiled verbatim with ASan/UBSan), including
-     region-id-24 exact skip vs region-id-240 reserve, whole-DRAM skip,
-     FD/UEFI exclusion, and T8142 GPU-pool ordering.
+     all 15 SoC families (compiled verbatim with ASan/UBSan), reserving only
+     known hardware-off-limits carveouts (MCC TZ region-id-2/4 and MTE2 tag
+     storage region-id-218), verifying real-Mac multi-GiB Region-24 layouts
+     (J700 T8140 8 GiB, J813 T8142 16 GiB / T6040 / T8132, J873g T8152 24 GiB)
+     preserve >95% of usable RAM, and verifying T602X appended ramdisk
+     reservation inside Region-24 sub-regions vs hardware TZ conflicts.
   2. Shared DXE/BIOS/Storage/IOMMU unification:
      - DeviceBootManagerLib.c: *SENS OEM table ID matching for _PSV patching
        across all Mac boards (J813, J815, J514s, J516c, J714s, J804, J773g...).
@@ -233,6 +236,9 @@ EFI_STATUS MemoryPeim(EFI_PHYSICAL_ADDRESS base, UINT64 size);
 CARVEOUT_HOST_C = r"""
 #include "carveout_host.h"
 #include <Library/AppleDTLib.h>
+#ifdef HOST_SOC_T602X
+#include <AppendedRamdisk.h>
+#endif
 
 UINT64  Host_PcdSystemMemoryBase, Host_PcdSystemMemorySize, Host_PcdFdBaseAddress;
 UINT32  Host_PcdFdSize;
@@ -247,14 +253,29 @@ BOOLEAN Host_PcdAppleJ813UnifiedDisplay = FALSE;
 
 static dt_node_t g_chosen, g_carveouts;
 typedef struct { const char *key; UINT8 data[24]; size_t len; } MOCK_PROP;
-static MOCK_PROP g_props[16];
+static MOCK_PROP g_props[64];
 static size_t    g_prop_count;
 static bool      g_has_carveouts;
+static UINT8     g_mtp_disabled[4] = { 1, 0, 0, 0 };
 
 static EFI_HOB_RESOURCE_DESCRIPTOR g_hobs[128];
 static size_t                      g_hob_count;
 static bool                        g_mmu_installed;
 static ARM_MEMORY_REGION_DESCRIPTOR g_vmap[128];
+static unsigned                    g_alloc_count;
+static UINT64                      g_last_alloc_base, g_last_alloc_size;
+static int                         g_last_alloc_type;
+
+static void reset_case(void) {
+  g_prop_count = 0;
+  g_has_carveouts = true;
+  g_hob_count = 0;
+  g_mmu_installed = false;
+  g_alloc_count = 0;
+  g_last_alloc_base = 0;
+  g_last_alloc_size = 0;
+  g_last_alloc_type = -1;
+}
 
 static void add_pair(const char *key, UINT64 base, UINT64 size) {
   assert(g_prop_count < ARRAY_SIZE(g_props));
@@ -277,7 +298,10 @@ void BuildResourceDescriptorHob(int type, UINT64 attr, UINT64 base, UINT64 size)
   g_hobs[g_hob_count++] = (EFI_HOB_RESOURCE_DESCRIPTOR){type, attr, base, size};
 }
 void BuildMemoryAllocationHob(UINT64 base, UINT64 size, int type) {
-  (void)base; (void)size; (void)type;
+  g_alloc_count++;
+  g_last_alloc_base = base;
+  g_last_alloc_size = size;
+  g_last_alloc_type = type;
 }
 void *BuildGuidDataHob(const EFI_GUID *guid, const void *data, UINTN size) {
   (void)guid; (void)size; return (void *)data;
@@ -307,7 +331,11 @@ dt_node_t *dt_get(const char *name) {
   return NULL;
 }
 void *dt_prop(dt_node_t *node, const char *key, UINTN *len) {
-  (void)node; (void)key; (void)len; return NULL;
+  if (node == &g_chosen && !strcmp(key, "aura,windows-mtp-disabled")) {
+    *len = sizeof(g_mtp_disabled);
+    return g_mtp_disabled;
+  }
+  return NULL;
 }
 void *dt_node_prop(dt_node_t *node, const char *key, UINTN *len) {
   return dt_prop(node, key, len);
@@ -354,66 +382,344 @@ static bool range_in_system_memory(UINT64 s, UINT64 e) {
   return false;
 }
 
-int main(void) {
-  const UINT64 arena_sz = 64ULL * 1024 * 1024;
-  void *arena = aligned_alloc(4096, arena_sz);
-  assert(arena != NULL);
+static UINT64 sum_hobs_of_type(int type) {
+  UINT64 total = 0;
+  for (size_t i = 0; i < g_hob_count; i++) {
+    if (g_hobs[i].ResourceType == type) {
+      total += g_hobs[i].ResourceLength;
+    }
+  }
+  return total;
+}
+
+static void assert_exact_hob_accounting(UINT64 expected_total) {
+  UINT64 total = 0;
+  for (size_t i = 0; i < g_hob_count; i++) {
+    UINT64 s0 = g_hobs[i].PhysicalStart;
+    UINT64 e0 = s0 + g_hobs[i].ResourceLength;
+    total += g_hobs[i].ResourceLength;
+    for (size_t j = 0; j < i; j++) {
+      UINT64 s1 = g_hobs[j].PhysicalStart;
+      UINT64 e1 = s1 + g_hobs[j].ResourceLength;
+      if (g_hobs[i].ResourceLength > 0 && g_hobs[j].ResourceLength > 0) {
+        assert(!(s0 < e1 && s1 < e0));
+      }
+    }
+  }
+  assert(total == expected_total);
+}
+
+static void setup_boot_arena(void *arena, UINT64 arena_sz, UINT64 virtual_ram_sz,
+                             UINT64 fd_off, UINT32 fd_sz, UINT64 ba_off) {
   memset(arena, 0, arena_sz);
   UINT64 base = (UINT64)(UINTN)arena;
-
   Host_PcdSystemMemoryBase    = base;
-  Host_PcdSystemMemorySize    = arena_sz;
-  Host_PcdFdBaseAddress       = base + 2ULL * 1024 * 1024;
-  Host_PcdFdSize              = 1024 * 1024;
+  Host_PcdSystemMemorySize    = virtual_ram_sz;
+  Host_PcdFdBaseAddress       = base + fd_off;
+  Host_PcdFdSize              = fd_sz;
   Host_PcdAppleMtpStagingBase = 0;
-  Host_PcdBootArgsPointer     = base + 32ULL * 1024 * 1024;
+  Host_PcdBootArgsPointer     = base + ba_off;
   Host_PcdAdtPointer          = Host_PcdBootArgsPointer + 0x4000;
-  UINT64 uefi_base            = base + 48ULL * 1024 * 1024;
-  UINT64 uefi_size            = 16ULL * 1024 * 1024;
-
   struct boot_args *ba = (struct boot_args *)(UINTN)Host_PcdBootArgsPointer;
   ba->revision = 0;
   ba->devtree_size = 0x80000;
+}
 
-  /* Populate diverse /chosen/carveout-memory-map entries */
-  g_has_carveouts = true;
-  g_prop_count = 0;
-  add_pair("region-id-24",  base, arena_sz);                       /* C2: whole DRAM skip */
-  add_pair("region-id-99",  base - 0x10000ULL, arena_sz + 0x20000ULL); /* C3: superset whole DRAM skip */
-  add_pair("region-id-218", base + 10ULL * 1024 * 1024, 0x200000ULL); /* MTE tag storage -> reserve */
-  add_pair("region-id-240", base + 14ULL * 1024 * 1024, 0x100000ULL); /* C2: NOT region-id-24 -> reserve! */
-  add_pair("region-id-77",  uefi_base - 0x100000ULL, 0x200000ULL);    /* C4: overlaps UEFI -> reserve only head */
-  add_pair("region-id-88",  Host_PcdFdBaseAddress - 0x100000ULL, 0x300000ULL); /* C4: spans FD -> reserve head+tail */
-  add_pair("region-id-55",  base + arena_sz, 0x100000ULL);            /* C3: outside RAM -> ignore */
-  add_pair("region-id-66",  MAX_UINT64 - 0x100ULL, 0x1000ULL);        /* C3: overflow -> ignore */
-  g_props[g_prop_count++] = (MOCK_PROP){ "region-id-12", {0}, 8 };    /* C3: short len -> ignore */
-  /* C3: overlong (>16 byte) malformed entry must be ignored */
-  add_pair("region-id-13", base + 22ULL * 1024 * 1024, 0x100000ULL);
+/* Case 1: Allowlist exact matching, FD/UEFI exclusion, and malformed entries. */
+static void test_allowlist_and_guards(void *arena, UINT64 arena_sz) {
+  reset_case();
+  UINT64 base = (UINT64)(UINTN)arena;
+  setup_boot_arena(arena, arena_sz, arena_sz,
+                   2ULL * 1024 * 1024, 1024 * 1024, 32ULL * 1024 * 1024);
+  UINT64 uefi_base = base + 48ULL * 1024 * 1024;
+  UINT64 uefi_size = 16ULL * 1024 * 1024;
+
+  /* Hardware-off-limits carveouts: MUST be reserved (excluding FD/UEFI) */
+  add_pair("region-id-218", base + 10ULL * 1024 * 1024, 0x200000ULL);
+  add_pair("region-id-4",   uefi_base - 0x100000ULL, 0x200000ULL);
+  add_pair("region-id-2",   Host_PcdFdBaseAddress - 0x100000ULL, 0x300000ULL);
+
+  /* Prefix-colliding and interior Region-24 software regions: MUST NOT be reserved */
+  add_pair("region-id-24",   base, arena_sz);
+  add_pair("region-id-240",  base + 14ULL * 1024 * 1024, 0x100000ULL);
+  add_pair("region-id-248",  base + 15ULL * 1024 * 1024, 0x100000ULL);
+  add_pair("region-id-45",   base + 16ULL * 1024 * 1024, 0x100000ULL);
+  add_pair("region-id-46",   base + 17ULL * 1024 * 1024, 0x100000ULL);
+  add_pair("region-id-48",   base + 18ULL * 1024 * 1024, 0x100000ULL);
+  add_pair("region-id-167",  base + 19ULL * 1024 * 1024, 0x100000ULL);
+  add_pair("region-id-186",  base + 20ULL * 1024 * 1024, 0x100000ULL);
+  add_pair("region-id-2180", base + 21ULL * 1024 * 1024, 0x100000ULL);
+  add_pair("region-id-353",  base + 22ULL * 1024 * 1024, 0x100000ULL);
+  add_pair("region-id-81",   base + 23ULL * 1024 * 1024, 0x100000ULL);
+  add_pair("unrelated-prop", base + 24ULL * 1024 * 1024, 0x100000ULL);
+
+  /* Malformed / out-of-range allowlisted entries: MUST be safely ignored */
+  add_pair("region-id-2",   base - 0x10000ULL, arena_sz + 0x20000ULL); /* whole-RAM superset */
+  add_pair("region-id-4",   base + arena_sz, 0x100000ULL);             /* outside RAM */
+  add_pair("region-id-218", MAX_UINT64 - 0x100ULL, 0x1000ULL);         /* overflow */
+  g_props[g_prop_count++] = (MOCK_PROP){ "region-id-2", {0}, 8 };      /* short len */
+  add_pair("region-id-4",   base + 25ULL * 1024 * 1024, 0x100000ULL);  /* overlong len */
   g_props[g_prop_count - 1].len = 24;
-  add_pair("unrelated-prop", base + 20ULL * 1024 * 1024, 0x100000ULL); /* Non-region-id -> ignore */
 
   assert(MemoryPeim(uefi_base, uefi_size) == EFI_SUCCESS);
   assert(g_mmu_installed);
+  assert_exact_hob_accounting(arena_sz);
 
-  /* Verify total accounting equals arena_sz with zero overlap */
-  UINT64 total = 0;
-  for (size_t i = 0; i < g_hob_count; i++) total += g_hobs[i].ResourceLength;
-  assert(total == arena_sz);
-
-  /* Verify region-id-218 and region-id-240 are reserved */
+  /* Verify region-id-218, region-id-4 head, and region-id-2 head+tail are reserved */
   assert(range_reserved_exclusively(base + 10ULL * 1024 * 1024, base + 12ULL * 1024 * 1024));
-  assert(range_reserved_exclusively(base + 14ULL * 1024 * 1024, base + 15ULL * 1024 * 1024));
-  /* Verify UEFI overlap reserved head only, keeping UEFI allocatable */
   assert(range_reserved_exclusively(uefi_base - 0x100000ULL, uefi_base));
   assert(range_in_system_memory(uefi_base, uefi_base + uefi_size));
-  /* Verify FD overlap reserved head and tail, keeping FD intact */
   assert(range_reserved_exclusively(Host_PcdFdBaseAddress - 0x100000ULL, Host_PcdFdBaseAddress));
   assert(range_reserved_exclusively(Host_PcdFdBaseAddress + Host_PcdFdSize,
                                     Host_PcdFdBaseAddress + Host_PcdFdSize + 0x100000ULL));
   assert(range_in_system_memory(Host_PcdFdBaseAddress, Host_PcdFdBaseAddress + Host_PcdFdSize));
-  /* Verify unrelated-prop, overlong region-id-13, and normal RAM remain allocatable */
-  assert(range_in_system_memory(base + 20ULL * 1024 * 1024, base + 21ULL * 1024 * 1024));
-  assert(range_in_system_memory(base + 22ULL * 1024 * 1024, base + 23ULL * 1024 * 1024));
+
+  /* Verify every prefix-colliding, interior Region-24, and overlong entry stays allocatable */
+  assert(range_in_system_memory(base + 14ULL * 1024 * 1024, base + 26ULL * 1024 * 1024));
+}
+
+/* Case 2: Real J700 (T8140 8 GiB MacBook Neo) carveout-memory-map layout.
+ * Before the fix, ReserveAdtCarveouts() stole ~2,078 MiB (~2.1 GB) of ordinary
+ * Region-24 RAM; after the fix, 0 bytes are stolen and >99.9% of guest RAM remains usable. */
+static void test_real_mac_j700_t8140_8gib(void *arena, UINT64 arena_sz) {
+  reset_case();
+  const UINT64 MiB = 1024ULL * 1024ULL;
+  /* Real J700 region-id-24 = 7,738 MiB; Aura guest window starts at r24 + 140 MiB. */
+  const UINT64 r24_sz   = 7738ULL * MiB;
+  const UINT64 aura_off = 140ULL * MiB;
+  const UINT64 guest_sz = r24_sz - aura_off; /* 7,598 MiB */
+  const UINT64 base     = (UINT64)(UINTN)arena;
+  const UINT64 r24_base = base - aura_off;
+  const UINT64 boot_handoff_sz = 0x84000ULL;
+
+  setup_boot_arena(arena, arena_sz, guest_sz, 2ULL * MiB, (UINT32)(1ULL * MiB), 8ULL * MiB);
+  UINT64 uefi_base = base + guest_sz - 128ULL * MiB;
+  UINT64 uefi_size = 128ULL * MiB;
+
+  /* Exact J700 live-ADT region-id-24 + interior XNU/Exclave sub-regions (~2,078 MiB) */
+  add_pair("region-id-24",  r24_base, r24_sz);
+  add_pair("region-id-45",  r24_base + 0x00bd4000ULL,  512ULL * MiB);
+  add_pair("region-id-46",  r24_base + 0x20bd4000ULL,  480ULL * MiB);
+  add_pair("region-id-47",  r24_base + 0x3ebd4000ULL,    1ULL * MiB);
+  add_pair("region-id-48",  r24_base + 0x3ecd4000ULL,  512ULL * MiB);
+  add_pair("region-id-184", r24_base + 0x5ecd4000ULL,    2ULL * MiB);
+  add_pair("region-id-185", r24_base + 0x5eed4000ULL,    1ULL * MiB);
+  add_pair("region-id-186", r24_base + 0x5efd4000ULL,  256ULL * MiB);
+  add_pair("region-id-167", r24_base + 0x70bd8000ULL,  124ULL * MiB);
+  add_pair("region-id-77",  r24_base + 0x78c58000ULL,   16ULL * MiB);
+  add_pair("region-id-78",  r24_base + 0x79c58000ULL,   16ULL * MiB);
+  add_pair("region-id-79",  r24_base + 0x7ac58000ULL,   10ULL * MiB);
+  add_pair("region-id-159", r24_base + 0x7b658000ULL,   16ULL * MiB);
+  add_pair("region-id-168", r24_base + 0x7c658000ULL,    8ULL * MiB);
+  add_pair("region-id-195", r24_base + 0xfd540000ULL,   60ULL * MiB);
+  add_pair("region-id-19",  r24_base + 0x10154c000ULL,  0xde4000ULL);
+  add_pair("region-id-180", r24_base + 0x102330000ULL,  32ULL * MiB);
+  /* High firmware carveouts above region-id-24 */
+  add_pair("region-id-4",   r24_base + r24_sz,               0x02098000ULL);
+  add_pair("region-id-14",  r24_base + r24_sz + 0x04688000ULL, 0x05758000ULL);
+  add_pair("region-id-2",   r24_base + r24_sz + 0x0ac2c000ULL, 226ULL * MiB);
+  add_pair("region-id-81",  r24_base + r24_sz + 0x19190000ULL, 0x40000ULL);
+
+  assert(MemoryPeim(uefi_base, uefi_size) == EFI_SUCCESS);
+  assert(g_mmu_installed);
+  assert_exact_hob_accounting(guest_sz);
+
+  UINT64 sys_mem = sum_hobs_of_type(EFI_RESOURCE_SYSTEM_MEMORY);
+  UINT64 res_mem = sum_hobs_of_type(EFI_RESOURCE_MEMORY_RESERVED);
+  /* Only boot_args + ADT copy (0x84000) is reserved; ZERO Region-24 sub-regions stolen! */
+  assert(res_mem == boot_handoff_sz);
+  assert(sys_mem == guest_sz - boot_handoff_sz);
+  assert(sys_mem * 100ULL >= guest_sz * 99ULL);
+}
+
+/* Case 3: Real J813 (T8142 16 GiB M5) / J616s (T6040) / J713 (T8132) layout,
+ * both with Aura-trimmed top and with untrimmed 512 MiB MTE2 region-id-218. */
+static void test_real_mac_j813_16gib(void *arena, UINT64 arena_sz, bool mte_inside_guest) {
+  reset_case();
+  const UINT64 MiB = 1024ULL * 1024ULL;
+  const UINT64 r24_sz   = 15814ULL * MiB;
+  const UINT64 mte_sz   = 512ULL * MiB;
+  const UINT64 aura_off = 192ULL * MiB;
+  const UINT64 guest_sz = mte_inside_guest ? (r24_sz - aura_off) : (r24_sz - mte_sz - aura_off);
+  const UINT64 base     = (UINT64)(UINTN)arena;
+  const UINT64 r24_base = base - aura_off;
+  const UINT64 boot_handoff_sz = 0x84000ULL;
+
+  setup_boot_arena(arena, arena_sz, guest_sz, 2ULL * MiB, (UINT32)(1ULL * MiB), 8ULL * MiB);
+  UINT64 uefi_size = 128ULL * MiB;
+  UINT64 uefi_base = base + guest_sz - uefi_size;
+
+  add_pair("region-id-24",  r24_base, r24_sz);
+  add_pair("region-id-353", r24_base, 518ULL * MiB);
+  add_pair("region-id-45",  r24_base + 6ULL * MiB,    512ULL * MiB);
+  add_pair("region-id-46",  r24_base + 518ULL * MiB,  480ULL * MiB);
+  add_pair("region-id-47",  r24_base + 998ULL * MiB,    1ULL * MiB);
+  add_pair("region-id-48",  r24_base + 999ULL * MiB,  512ULL * MiB);
+  add_pair("region-id-186", r24_base + 1516ULL * MiB, 256ULL * MiB);
+  add_pair("region-id-167", r24_base + 1798ULL * MiB, 156ULL * MiB);
+  add_pair("region-id-77",  r24_base + 1958ULL * MiB,  16ULL * MiB);
+  add_pair("region-id-78",  r24_base + 1974ULL * MiB,  16ULL * MiB);
+  add_pair("region-id-79",  r24_base + 1990ULL * MiB,  10ULL * MiB);
+  add_pair("region-id-159", r24_base + 2000ULL * MiB,  16ULL * MiB);
+  add_pair("region-id-168", r24_base + 2016ULL * MiB,   8ULL * MiB);
+  add_pair("region-id-195", r24_base + 4096ULL * MiB,  60ULL * MiB);
+  add_pair("region-id-180", r24_base + 4160ULL * MiB,  32ULL * MiB);
+  add_pair("region-id-218", r24_base + r24_sz - mte_sz, mte_sz);
+  add_pair("region-id-4",   r24_base + r24_sz, 32ULL * MiB);
+  add_pair("region-id-2",   r24_base + r24_sz + 128ULL * MiB, 256ULL * MiB);
+  add_pair("region-id-81",  r24_base + r24_sz + 512ULL * MiB, 0x40000ULL);
+
+  assert(MemoryPeim(uefi_base, uefi_size) == EFI_SUCCESS);
+  assert(g_mmu_installed);
+  assert_exact_hob_accounting(guest_sz);
+
+  UINT64 sys_mem = sum_hobs_of_type(EFI_RESOURCE_SYSTEM_MEMORY);
+  UINT64 res_mem = sum_hobs_of_type(EFI_RESOURCE_MEMORY_RESERVED);
+  if (mte_inside_guest) {
+    /* Only region-id-218 below UEFI (384 MiB) + boot handoff reserved; ~1.95 GiB stays free! */
+    assert(res_mem == boot_handoff_sz + (mte_sz - uefi_size));
+    assert(range_reserved_exclusively(r24_base + r24_sz - mte_sz, uefi_base));
+    assert(range_in_system_memory(uefi_base, uefi_base + uefi_size));
+    assert(sys_mem * 100ULL >= guest_sz * 96ULL);
+  } else {
+    /* Aura trimmed mem_top below region-id-218: 0 carveout bytes stolen! */
+    assert(res_mem == boot_handoff_sz);
+    assert(sys_mem == guest_sz - boot_handoff_sz);
+    assert(sys_mem * 100ULL >= guest_sz * 99ULL);
+  }
+  /* Spot-check large Region-24 sub-regions remain ordinary allocatable RAM */
+  assert(range_in_system_memory(r24_base + 518ULL * MiB, r24_base + 998ULL * MiB));   /* region-id-46 */
+  assert(range_in_system_memory(r24_base + 999ULL * MiB, r24_base + 1511ULL * MiB));  /* region-id-48 */
+  assert(range_in_system_memory(r24_base + 1516ULL * MiB, r24_base + 1772ULL * MiB)); /* region-id-186 */
+  assert(range_in_system_memory(r24_base + 1798ULL * MiB, r24_base + 1954ULL * MiB)); /* region-id-167 */
+}
+
+/* Case 4: Real J873g (T8152 24 GiB Mac mini M6) layout including 768 MiB region-id-248
+ * and 768 MiB MTE2 tag storage region-id-218. Proves T8152 also recovers ~2.85 GiB of
+ * ordinary Region-24 RAM while strictly reserving region-id-218 when untrimmed. */
+static void test_real_mac_j873g_t8152_24gib(void *arena, UINT64 arena_sz) {
+  reset_case();
+  const UINT64 MiB = 1024ULL * 1024ULL;
+  const UINT64 r24_sz   = 0x5db5f0000ULL; /* exact J873g live-ADT region-id-24: 23,989.94 MiB */
+  const UINT64 mte_sz   = 768ULL * MiB;   /* exact J873g region-id-218: 24 GiB / 32 */
+  const UINT64 aura_off = 192ULL * MiB;
+  const UINT64 guest_sz = r24_sz - aura_off; /* untrimmed top (proxy HV path) */
+  const UINT64 base     = (UINT64)(UINTN)arena;
+  const UINT64 r24_base = base - aura_off;
+  const UINT64 boot_handoff_sz = 0x84000ULL;
+
+  setup_boot_arena(arena, arena_sz, guest_sz, 2ULL * MiB, (UINT32)(1ULL * MiB), 8ULL * MiB);
+  UINT64 uefi_size = 128ULL * MiB;
+  UINT64 uefi_base = base + guest_sz - uefi_size;
+
+  add_pair("region-id-24",  r24_base, r24_sz);
+  add_pair("region-id-353", r24_base,                 0x205f0000ULL); /* 517.94 MiB */
+  add_pair("region-id-45",  r24_base + 0x005f0000ULL,  512ULL * MiB);
+  add_pair("region-id-46",  r24_base + 0x205f0000ULL,  480ULL * MiB);
+  add_pair("region-id-47",  r24_base + 0x3e5f0000ULL,    1ULL * MiB);
+  add_pair("region-id-48",  r24_base + 0x3e6f0000ULL,  512ULL * MiB);
+  add_pair("region-id-184", r24_base + 0x5e6f0000ULL,    4ULL * MiB);
+  add_pair("region-id-185", r24_base + 0x5eaf0000ULL,    1ULL * MiB);
+  add_pair("region-id-186", r24_base + 0x5ebf0000ULL,  256ULL * MiB);
+  add_pair("region-id-167", r24_base + 0x705f4000ULL,  156ULL * MiB);
+  add_pair("region-id-248", r24_base + 0xfc5f0000ULL,  768ULL * MiB);
+  add_pair("region-id-195", r24_base + 0x12cf98000ULL,  60ULL * MiB);
+  add_pair("region-id-191", r24_base + 0x130fa8000ULL,  48ULL * MiB);
+  add_pair("region-id-180", r24_base + 0x133fa8000ULL,  32ULL * MiB);
+  add_pair("region-id-218", r24_base + r24_sz - mte_sz, mte_sz);
+  add_pair("region-id-4",   r24_base + r24_sz + 0xd0000ULL, 0x02038000ULL);
+  add_pair("region-id-2",   r24_base + r24_sz + 0x0725c000ULL, 400ULL * MiB);
+  add_pair("region-id-81",  r24_base + r24_sz + 0x20fc0000ULL, 0x40000ULL);
+
+  assert(MemoryPeim(uefi_base, uefi_size) == EFI_SUCCESS);
+  assert(g_mmu_installed);
+  assert_exact_hob_accounting(guest_sz);
+
+  UINT64 sys_mem = sum_hobs_of_type(EFI_RESOURCE_SYSTEM_MEMORY);
+  UINT64 res_mem = sum_hobs_of_type(EFI_RESOURCE_MEMORY_RESERVED);
+  assert(res_mem == boot_handoff_sz + (mte_sz - uefi_size));
+  assert(range_reserved_exclusively(r24_base + r24_sz - mte_sz, uefi_base));
+  assert(range_in_system_memory(r24_base + 0xfc5f0000ULL, r24_base + 0xfc5f0000ULL + 768ULL * MiB));
+  assert(sys_mem * 100ULL >= guest_sz * 96ULL);
+}
+
+#ifdef HOST_SOC_T602X
+/* Case 5: T602X appended ramdisk placed at FdTop inside Region-24 sub-regions
+ * (region-id-45 / region-id-46) MUST succeed, while a genuine hardware TZ
+ * conflict (region-id-2) overlapping the ramdisk MUST fail closed. */
+static void test_t602x_appended_ramdisk_with_carveouts(void *arena, UINT64 arena_sz) {
+  const UINT64 MiB = 1024ULL * 1024ULL;
+  const UINT64 base = (UINT64)(UINTN)arena;
+  const UINT64 guest_sz = 15800ULL * MiB;
+  const UINT64 fd_off = 2ULL * MiB;
+  const UINT32 fd_sz  = (UINT32)(1ULL * MiB);
+  const UINT64 ramdisk_img_sz = 4ULL * MiB;
+  const UINT64 ramdisk_res_sz = 4096ULL + ramdisk_img_sz;
+
+  /* 5a. Ramdisk sits inside region-id-45 (512 MiB) & below region-id-46/48/186/167 -> SUCCEEDS */
+  (void)NtasiValidateAppendedRamdisk;
+  reset_case();
+  setup_boot_arena(arena, arena_sz, guest_sz, fd_off, fd_sz, 10ULL * MiB);
+  UINT64 fd_top = Host_PcdFdBaseAddress + Host_PcdFdSize;
+  NTASI_APPENDED_RAMDISK_HEADER *hdr = (NTASI_APPENDED_RAMDISK_HEADER *)(UINTN)fd_top;
+  hdr->Signature  = NTASI_APPENDED_RAMDISK_SIGNATURE;
+  hdr->Version    = NTASI_APPENDED_RAMDISK_VERSION;
+  hdr->HeaderSize = 4096U;
+  hdr->ImageSize  = (UINT32)ramdisk_img_sz;
+  hdr->HeaderCrc32 = NtasiAppendedRamdiskCrc32(
+      hdr, offsetof(NTASI_APPENDED_RAMDISK_HEADER, HeaderCrc32));
+
+  add_pair("region-id-24",  base - 128ULL * MiB, guest_sz + 128ULL * MiB);
+  add_pair("region-id-45",  base - 128ULL * MiB, 512ULL * MiB); /* covers FD + appended ramdisk! */
+  add_pair("region-id-46",  base + 384ULL * MiB, 480ULL * MiB);
+  add_pair("region-id-48",  base + 865ULL * MiB, 512ULL * MiB);
+  add_pair("region-id-186", base + 1380ULL * MiB, 256ULL * MiB);
+  add_pair("region-id-167", base + 1664ULL * MiB, 156ULL * MiB);
+  add_pair("region-id-4",   base + guest_sz, 32ULL * MiB);
+  add_pair("region-id-2",   base + guest_sz + 64ULL * MiB, 256ULL * MiB);
+
+  UINT64 uefi_size = 128ULL * MiB;
+  UINT64 uefi_base = base + guest_sz - uefi_size;
+  assert(MemoryPeim(uefi_base, uefi_size) == EFI_SUCCESS);
+  assert(g_mmu_installed);
+  assert_exact_hob_accounting(guest_sz);
+  assert(g_alloc_count == 2);
+  assert(g_last_alloc_base == fd_top);
+  assert(g_last_alloc_size == ramdisk_res_sz);
+  assert(g_last_alloc_type == EfiReservedMemoryType);
+  assert(range_in_system_memory(fd_top, fd_top + ramdisk_res_sz));
+  assert(sum_hobs_of_type(EFI_RESOURCE_SYSTEM_MEMORY) * 100ULL >= guest_sz * 99ULL);
+
+  /* 5b. Genuine hardware TZ carveout (region-id-2) overlapping the appended ramdisk -> FAIL CLOSED */
+  reset_case();
+  setup_boot_arena(arena, arena_sz, guest_sz, fd_off, fd_sz, 10ULL * MiB);
+  hdr = (NTASI_APPENDED_RAMDISK_HEADER *)(UINTN)fd_top;
+  hdr->Signature  = NTASI_APPENDED_RAMDISK_SIGNATURE;
+  hdr->Version    = NTASI_APPENDED_RAMDISK_VERSION;
+  hdr->HeaderSize = 4096U;
+  hdr->ImageSize  = (UINT32)ramdisk_img_sz;
+  hdr->HeaderCrc32 = NtasiAppendedRamdiskCrc32(
+      hdr, offsetof(NTASI_APPENDED_RAMDISK_HEADER, HeaderCrc32));
+
+  add_pair("region-id-2", fd_top + 0x100000ULL, 0x200000ULL);
+  assert(MemoryPeim(uefi_base, uefi_size) == EFI_OUT_OF_RESOURCES);
+  assert(!g_mmu_installed);
+}
+#endif
+
+int main(void) {
+  const UINT64 arena_sz = 64ULL * 1024 * 1024;
+  void *arena = aligned_alloc(4096, arena_sz);
+  assert(arena != NULL);
+
+  test_allowlist_and_guards(arena, arena_sz);
+  test_real_mac_j700_t8140_8gib(arena, arena_sz);
+  test_real_mac_j813_16gib(arena, arena_sz, false);
+  test_real_mac_j813_16gib(arena, arena_sz, true);
+  test_real_mac_j873g_t8152_24gib(arena, arena_sz);
+#ifdef HOST_SOC_T602X
+  test_t602x_appended_ramdisk_with_carveouts(arena, arena_sz);
+#endif
 
   free(arena);
   printf("{\"result\":\"passed\"}\n");
@@ -785,8 +1091,9 @@ class Wave2UnificationE2ETests(unittest.TestCase):
                     exe = tdp / f"mem_{soc}"
                     cmd = [
                         "clang", "-std=c17", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
-                        "-Wno-unused-parameter", "-Wno-unused-function",
+                        "-Wno-unused-parameter",
                         "-fsanitize=address,undefined",
+                        *(["-DHOST_SOC_T602X"] if soc == "T602XFamilyPkg" else []),
                         f"-I{inc}", f"-I{tdp}",
                         f"-I{MU_ROOT / 'Silicon/Apple/AppleSiliconPkg/Include'}",
                         f"-I{MU_ROOT / f'Silicon/Apple/{soc}/Include'}",

@@ -239,11 +239,31 @@ NtasiWirelessContainsAscii (
 }
 
 //
+// Hardware-reserved /chosen/carveout-memory-map entries that must never be
+// probed or handed to UEFI/Windows as allocatable system memory (matching
+// Aura's mcc.c and kboot_mte.c):
+//   - region-id-2:   MCC TrustZone TZ1 carveout (ANS/GPU/Secure)
+//   - region-id-4:   MCC TrustZone TZ0 carveout (SEP/Secure Monitor)
+//   - region-id-218: Hardware MTE2 tag storage (dram-size / 32 at top of
+//                    region-id-24 on MTE2 SoCs such as T8142/T6050/T8152)
+//
+// Real macOS ADTs also list dozens of XNU/iBoot/Exclave software sub-regions
+// inside region-id-24 (usable OS DRAM itself), e.g. region-id-45/46/48/167/
+// 186/195/248/353 (~1.9-2.9 GiB total). Under Aura (as under Linux kboot.c),
+// macOS SPTM/Exclaves are inactive and those interior region-id-24 entries are
+// ordinary OS RAM that must remain allocatable. Real ADTs also carry
+// region-id-81 flush against PhysTop which remains mapped in RAM-HIGH.
+//
+STATIC CONST CHAR8  *CONST mHardwareReservedCarveouts[] = {
+  "region-id-2",
+  "region-id-4",
+  "region-id-218"
+};
+
+//
 // Avoid probing top-of-DRAM if it overlaps a range Aura unmaps in stage 2
-// (mcc.c unmaps region-id-2, region-id-4, and MTE region-id-218; real ADTs
-// also carry region-id-81 flush against PhysTop which remains mapped in
-// RAM-HIGH) or any /defaults/pmap-io-ranges entry (matching Aura's
-// reserve_nwh2_window() in windows_pcie_t6031.py).
+// (mHardwareReservedCarveouts) or any /defaults/pmap-io-ranges entry
+// (matching Aura's reserve_nwh2_window() in windows_pcie_t6031.py).
 //
 STATIC BOOLEAN
 NtasiWirelessOverlapsCarveout (
@@ -251,20 +271,15 @@ NtasiWirelessOverlapsCarveout (
   IN UINT32  CandidateSize
   )
 {
-  STATIC CONST CHAR8  *CarveoutNames[] = {
-    "region-id-2",
-    "region-id-4",
-    "region-id-218"
-  };
-  dt_node_t           *Carveouts;
-  dt_node_t           *Defaults;
-  CONST UINT8         *Bytes;
-  UINTN               Length;
-  UINT64              CandidateTop;
-  UINT64              Base;
-  UINT64              Size;
-  UINTN               Index;
-  UINTN               Offset;
+  dt_node_t    *Carveouts;
+  dt_node_t    *Defaults;
+  CONST UINT8  *Bytes;
+  UINTN        Length;
+  UINT64       CandidateTop;
+  UINT64       Base;
+  UINT64       Size;
+  UINTN        Index;
+  UINTN        Offset;
 
   if ((CandidateSize == 0) || (CandidateBase > MAX_UINT64 - CandidateSize)) {
     return TRUE;
@@ -274,9 +289,9 @@ NtasiWirelessOverlapsCarveout (
 
   Carveouts = dt_get ("/chosen/carveout-memory-map");
   if (Carveouts != NULL) {
-    for (Index = 0; Index < ARRAY_SIZE (CarveoutNames); Index++) {
+    for (Index = 0; Index < ARRAY_SIZE (mHardwareReservedCarveouts); Index++) {
       Length = 0;
-      Bytes  = dt_prop (Carveouts, CarveoutNames[Index], &Length);
+      Bytes  = dt_prop (Carveouts, mHardwareReservedCarveouts[Index], &Length);
       if (Bytes == NULL) {
         continue;
       }
@@ -721,27 +736,6 @@ typedef struct {
 } APPLE_ADT_CARVEOUT_CTX;
 
 STATIC BOOLEAN
-AppleMemInitStartsWithAscii (
-  IN CONST CHAR8  *Text,
-  IN CONST CHAR8  *Prefix
-  )
-{
-  UINTN  Index;
-
-  if ((Text == NULL) || (Prefix == NULL)) {
-    return FALSE;
-  }
-
-  for (Index = 0; Prefix[Index] != '\0'; Index++) {
-    if (Text[Index] != Prefix[Index]) {
-      return FALSE;
-    }
-  }
-
-  return TRUE;
-}
-
-STATIC BOOLEAN
 AppleMemInitEqualsAscii (
   IN CONST CHAR8  *Left,
   IN CONST CHAR8  *Right
@@ -762,6 +756,22 @@ AppleMemInitEqualsAscii (
       return TRUE;
     }
   }
+}
+
+STATIC BOOLEAN
+AppleMemInitIsHardwareReservedCarveout (
+  IN CONST CHAR8  *Key
+  )
+{
+  UINTN  Index;
+
+  for (Index = 0; Index < ARRAY_SIZE (mHardwareReservedCarveouts); Index++) {
+    if (AppleMemInitEqualsAscii (Key, mHardwareReservedCarveouts[Index])) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
 }
 
 STATIC VOID
@@ -878,14 +888,16 @@ ReserveAdtCarveoutCallback (
     return 0;
   }
 
-  if (!AppleMemInitStartsWithAscii (Key, "region-id-") ||
+  //
+  // Only reserve known hardware-off-limits carveouts (mHardwareReservedCarveouts:
+  // MCC TZ region-id-2/4 and MTE2 tag storage region-id-218). Do not reserve
+  // arbitrary region-id-* entries simply because they are listed: real ADTs
+  // describe ~1.9-2.9 GiB of XNU/iBoot/Exclave software sub-regions inside
+  // region-id-24 that are ordinary usable OS RAM under Aura.
+  //
+  if (!AppleMemInitIsHardwareReservedCarveout (Key) ||
       (Length != 2 * sizeof (UINT64)))
   {
-    return 0;
-  }
-
-  // region-id-24 describes usable DRAM itself, not a firmware carveout.
-  if (AppleMemInitEqualsAscii (Key, "region-id-24")) {
     return 0;
   }
 
@@ -1336,9 +1348,9 @@ MemoryPeim (
   }
 
   //
-  // Reserve iBoot / firmware carveouts listed under /chosen/carveout-memory-map
-  // that overlap guest RAM (e.g., MTE tag storage region-id-218 or exclave/TZ
-  // regions) before any platform post-MTP allocations run.
+  // Reserve known hardware-reserved carveouts under /chosen/carveout-memory-map
+  // (MCC TZ region-id-2/4 and MTE2 tag storage region-id-218) that overlap
+  // guest RAM before T602X ramdisk and platform post-MTP allocations run.
   //
   ReserveAdtCarveouts (
     PcdGet64 (PcdSystemMemoryBase),
