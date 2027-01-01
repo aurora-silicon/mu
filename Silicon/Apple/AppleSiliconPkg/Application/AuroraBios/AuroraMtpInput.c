@@ -23,6 +23,10 @@
 #include <Guid/FileInfo.h>
 #include <IndustryStandard/AuraMtpHandoff.h>
 #include <Library/AppleDTLib.h>
+#if defined(AURORA_CSM_MTP_PM2_RESET) && !defined(AURORA_BIOS_HOST_TEST)
+#include <Library/ArmHvcLib.h>
+#include <AuroraCsmCtl.h>
+#endif
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/CacheMaintenanceLib.h>
@@ -1747,6 +1751,36 @@ MtpSendResetInterface (
   return MtpSendCommCmdAndWaitAck (Ctx, Cmd, 9u, 800u);
 }
 
+#if defined(AURORA_CSM_MTP_PM2_RESET) && !defined(AURORA_BIOS_HOST_TEST)
+// Paired with aura-j516c-trackpad.patch. The prepared J516c BSP is
+// the only caller permitted to request a single off/on cycle at EL2.
+#define G7_CSM_CTL_CAP_MTP_AFE  (1ULL << 5)
+#define G7_CSM_CTL_OP_MTP_AFE   6ULL
+
+static BOOLEAN
+G7HasTrackpadReset (VOID)
+{
+  ARM_HVC_ARGS Args = { 0 };
+  Args.Arg0 = AURORA_CSM_CTL_MAGIC;
+  Args.Arg1 = AURORA_CSM_CTL_OP_QUERY;
+  ArmCallHvc (&Args);
+  return Args.Arg0 == AURORA_CSM_CTL_ACK && (Args.Arg1 & G7_CSM_CTL_CAP_MTP_AFE) != 0;
+}
+
+static BOOLEAN
+G7TrackpadReset (BOOLEAN Release)
+{
+  ARM_HVC_ARGS Args = { 0 };
+  Args.Arg0 = AURORA_CSM_CTL_MAGIC;
+  Args.Arg1 = G7_CSM_CTL_OP_MTP_AFE;
+  Args.Arg2 = Release ? 1 : 0;
+  ArmCallHvc (&Args);
+  BOOLEAN Ok = Args.Arg0 == AURORA_CSM_CTL_ACK && Args.Arg1 == 0;
+  DEBUG ((DEBUG_ERROR, "[G7] trackpad AFE release=%u ok=%u\r\n", Release, Ok));
+  return Ok;
+}
+#endif
+
 static BOOLEAN
 MtpQuerySensorDimensions (
   IN OUT AURORA_MTP_CONTEXT  *Ctx,
@@ -2128,8 +2162,16 @@ AuroraMtpHwInit (
 
         // Exact M5 transactional MultiTouch bootstrap:
         // ENABLE -> SEND_FIRMWARE -> RESET(0,WILL) -> RESET(0,HAS) -> RESET(2,WILL) -> 50ms -> RESET(2,HAS) -> READY
+        // On J516c under AuroraCsm, PM2 needs the shared active-low AFE reset between
+        // WILL and HAS for both transitions. Preserve firmware-managed PM2 on AuroraBios
+        // setup and on monitors without the dedicated capability.
         {
           UINT8    Method = Ctx->MultiTouch.HasGpio ? AURORA_MTP_POWER_DIRECT : AURORA_MTP_POWER_TRANSACT;
+#if defined(AURORA_CSM_MTP_PM2_RESET) && !defined(AURORA_BIOS_HOST_TEST)
+          BOOLEAN  Reset = Method == AURORA_MTP_POWER_TRANSACT &&
+                           Ctx->MultiTouch.Interface == 1u && G7HasTrackpadReset ();
+          BOOLEAN  Held = FALSE;
+#endif
           BOOLEAN  Ok;
 
           Ok = MtpSendEnableInterface (Ctx, Ctx->MultiTouch.Interface);
@@ -2139,12 +2181,26 @@ AuroraMtpHwInit (
           if (Ok) {
             Ok = MtpSendResetInterface (Ctx, Ctx->MultiTouch.Interface, 0u, Method, AURORA_MTP_PHASE_WILL);
           }
+#if defined(AURORA_CSM_MTP_PM2_RESET) && !defined(AURORA_BIOS_HOST_TEST)
+          if (Ok && Reset) {
+            Held = Ok = G7TrackpadReset (FALSE);
+            if (Ok) {
+              MicroSecondDelay (AURORA_MTP_POWER_SETTLE_MS * 1000u);
+            }
+          }
+#endif
           if (Ok && Method == AURORA_MTP_POWER_TRANSACT) {
             Ok = MtpSendResetInterface (Ctx, Ctx->MultiTouch.Interface, 0u, Method, AURORA_MTP_PHASE_HAS);
           }
           if (Ok) {
             Ok = MtpSendResetInterface (Ctx, Ctx->MultiTouch.Interface, 2u, Method, AURORA_MTP_PHASE_WILL);
           }
+#if defined(AURORA_CSM_MTP_PM2_RESET) && !defined(AURORA_BIOS_HOST_TEST)
+          // Unwind even if the device failed to acknowledge OFF/HAS or ON/WILL.
+          if (Held && !G7TrackpadReset (TRUE)) {
+            Ok = FALSE;
+          }
+#endif
           if (Ok && Method == AURORA_MTP_POWER_TRANSACT) {
             // Pump RX during 50 ms settle window
             UINT32  SettleStart = UefiNowMs ();
