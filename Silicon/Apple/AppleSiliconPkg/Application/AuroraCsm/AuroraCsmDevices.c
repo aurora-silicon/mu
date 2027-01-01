@@ -2049,6 +2049,11 @@ PciGetBarInfo (
     *TypeBitsOut = 0x00000008u;
     return CSM_TRUE;
   }
+  if (DevFn == (2u << 3) && BarOff == 0x18u) {
+    *SizeMaskOut = 0xFFFFF000u;
+    *TypeBitsOut = 0u;
+    return CSM_TRUE;
+  }
   // 00:03.0 NIC: AMD PCnet-PCI (BAR0=32B I/O, BAR1=32B MMIO) or Intel e1000
 #ifdef AURORA_CSM_ENABLE_PCNET
   if (CsmPcnetIsActive (M) && DevFn == ((CSM_PCI_DEV_PCNET << 3) | CSM_PCI_FN_PCNET)) {
@@ -3704,6 +3709,38 @@ VgaIoWrite (
 }
 
 // ---------------------------------------------------------------------------
+// Windows VideoPort can omit the legacy 01CEh range from assigned resources.
+// Expose the stdvga BAR2 DISPI words at +500h without changing the port
+// index seen by the BIOS. Respect PCI memory decoding and BAR relocation.
+CSM_BOOL
+CsmVgaDispiMmio (CSM_MACHINE *M, CSM_U64 Addr, CSM_U8 *Read, const CSM_U8 *Write)
+{
+  CSM_U32       Off = (CSM_U32)(Addr & 0xFFFu);
+  CSM_PCI_DEV   *D;
+  CSM_U16       Saved;
+
+  if (Off < 0x500u || Off > 0x514u || (Off & 1u) ||
+      Addr < CSM_GPA_PCI_HOLE_BASE || Addr >= CSM_GPA_IOAPIC_BASE) {
+    return CSM_FALSE;
+  }
+  CsmDevLock (M);
+  D = PciFindDev (M, 2u << 3);
+  if (!D || !(D->Cfg[4] & 2u) || CsmReadLe32 (D->Cfg + 0x18) != Addr - Off) {
+    CsmDevUnlock (M);
+    return CSM_FALSE;
+  }
+  Saved = M->Vga.BgaIndex;
+  M->Vga.BgaIndex = (CSM_U16)((Off - 0x500u) / 2u);
+  if (Read) {
+    CsmWriteLe16 (Read, (CSM_U16)VgaIoRead (M, 0x01CFu));
+  } else {
+    VgaIoWrite (M, 0x01CFu, CsmReadLe16 (Write));
+  }
+  M->Vga.BgaIndex = Saved;
+  CsmDevUnlock (M);
+  return CSM_TRUE;
+}
+
 // Top-Level x86 I/O Port Dispatch (CsmIoRead / CsmIoWrite)
 // ---------------------------------------------------------------------------
 
@@ -4335,6 +4372,7 @@ CsmDevicesInit (
   if (D) {
     CsmWriteLe16 (D->Cfg + 0x04, 0x0003u);  // IO | Mem
     CsmWriteLe32 (D->Cfg + 0x10, (CSM_U32)CSM_GPA_LFB_BASE | 0x08u);
+    CsmWriteLe32 (D->Cfg + 0x18, CSM_GPA_DISPI_BASE);
     CsmWriteLe16 (D->Cfg + 0x2C, 0x1AF4u);  // Subsys Vendor
     CsmWriteLe16 (D->Cfg + 0x2E, 0x1100u);  // Subsys ID
   }

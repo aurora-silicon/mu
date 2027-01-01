@@ -40,6 +40,7 @@
 #define CSM_GPA_PCI_HOLE_BASE  0xC0000000ULL  // 3 GiB PCI MMIO hole
 #define CSM_GPA_LFB_BASE       0xE0000000ULL  // 16 MiB VBE/GOP Linear FB
 #define CSM_GPA_LFB_SIZE       0x01000000ULL
+#define CSM_GPA_DISPI_BASE     0xFEBC0000u    // VGA BAR2, 4 KiB
 #define CSM_GPA_AHCI_ABAR      0xFEBF0000ULL  // 16 KiB AHCI 1.3 ABAR
 #define CSM_GPA_AHCI_SIZE      0x00004000ULL
 #define CSM_GPA_IOAPIC_BASE    0xFEC00000ULL  // I/O APIC MMIO
@@ -1143,6 +1144,7 @@ CSM_U32  CsmIoApicRead(CSM_MACHINE *M, CSM_U32 Off);
 void     CsmIoApicWrite(CSM_MACHINE *M, CSM_U32 Off, CSM_U32 Val);
 CSM_U64  CsmHpetRead(CSM_MACHINE *M, CSM_U32 Off, CSM_U32 Size);
 void     CsmHpetWrite(CSM_MACHINE *M, CSM_U32 Off, CSM_U32 Size, CSM_U64 Val);
+CSM_BOOL CsmVgaDispiMmio(CSM_MACHINE *M, CSM_U64 Addr, CSM_U8 *Read, const CSM_U8 *Write);
 void     CsmVgaPresentIfDirty(CSM_MACHINE *M);
 void     CsmVgaSetMode(CSM_MACHINE *M, CSM_U32 Width, CSM_U32 Height, CSM_U32 Bpp, CSM_BOOL Vbe);
 CSM_U8   CsmVgaPlanarRead(CSM_MACHINE *M, CSM_U32 Offset);
