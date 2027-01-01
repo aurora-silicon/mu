@@ -2891,7 +2891,7 @@ AuroraBiosEntryPoint (
   (VOID)AuroraMtpHwInit (&Host->Mtp);
   Host->State.Info.MtpActive    = Host->Mtp.Available;
   Host->State.Info.MtpKbReady   = Host->Mtp.Keyboard.Ready;
-  Host->State.Info.MtpTpReady   = (Host->Mtp.MultiTouch.Ready || Host->Mtp.MultiTouch.Enabled);
+  Host->State.Info.MtpTpReady   = Host->Mtp.MultiTouch.Ready;
   Host->State.Info.MtpFwLoaded  = Host->Mtp.FwLoaded;
   Host->State.Info.MtpPacketsRx = Host->Mtp.PacketsRx;
   AsciiStrCpyS (Host->State.Info.MtpFwSource, sizeof (Host->State.Info.MtpFwSource), Host->Mtp.FwSource);
