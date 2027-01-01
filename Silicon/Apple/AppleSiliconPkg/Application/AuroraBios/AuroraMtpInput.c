@@ -25,6 +25,7 @@
 #include <Library/AppleDTLib.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
+#include <IndustryStandard/AuraMtpAfeReset.h>
 #include <Library/CacheMaintenanceLib.h>
 #include <Library/DebugLib.h>
 #include <Library/DxeServicesTableLib.h>
@@ -1800,6 +1801,19 @@ MtpQuerySensorDimensions (
 }
 
 static VOID
+MtpSettle (
+  IN OUT AURORA_MTP_CONTEXT  *Ctx
+  )
+{
+  UINT32  Start = UefiNowMs ();
+
+  while ((UefiNowMs () - Start) < AURORA_MTP_POWER_SETTLE_MS) {
+    MtpDrainRx (Ctx, UefiNowMs (), NULL);
+    MicroSecondDelay (2000);
+  }
+}
+
+static VOID
 MtpConsoleControlSuspend (
   VOID
   )
@@ -2129,15 +2143,24 @@ AuroraMtpHwInit (
         // Exact M5 transactional MultiTouch bootstrap:
         // ENABLE -> SEND_FIRMWARE -> RESET(0,WILL) -> RESET(0,HAS) -> RESET(2,WILL) -> 50ms -> RESET(2,HAS) -> READY
         {
-          UINT8    Method = Ctx->MultiTouch.HasGpio ? AURORA_MTP_POWER_DIRECT : AURORA_MTP_POWER_TRANSACT;
+          UINT8    Method   = Ctx->MultiTouch.HasGpio ? AURORA_MTP_POWER_DIRECT : AURORA_MTP_POWER_TRANSACT;
+          BOOLEAN  AfeReset = (Method == AURORA_MTP_POWER_TRANSACT) && AuraMtpAfeResetOffered ();
           BOOLEAN  Ok;
 
           Ok = MtpSendEnableInterface (Ctx, Ctx->MultiTouch.Interface);
+          // Hold the AFE in reset from before the upload until the power-on is announced.
+          if (Ok && AfeReset) {
+            Ok = AuraMtpSetAfeReset (TRUE);
+            MtpSettle (Ctx);
+          }
           if (Ok) {
             Ok = MtpSendFirmwareCmd (Ctx, Ctx->MultiTouch.Interface, Ctx->StagingDva, Ctx->FwPayloadSize);
           }
           if (Ok) {
             Ok = MtpSendResetInterface (Ctx, Ctx->MultiTouch.Interface, 0u, Method, AURORA_MTP_PHASE_WILL);
+            if (AfeReset) {
+              MtpSettle (Ctx);
+            }
           }
           if (Ok && Method == AURORA_MTP_POWER_TRANSACT) {
             Ok = MtpSendResetInterface (Ctx, Ctx->MultiTouch.Interface, 0u, Method, AURORA_MTP_PHASE_HAS);
@@ -2145,13 +2168,12 @@ AuroraMtpHwInit (
           if (Ok) {
             Ok = MtpSendResetInterface (Ctx, Ctx->MultiTouch.Interface, 2u, Method, AURORA_MTP_PHASE_WILL);
           }
+          if (AfeReset) {
+            // Release the line even when a step failed.
+            Ok = (BOOLEAN)(AuraMtpSetAfeReset (FALSE) && Ok);
+          }
           if (Ok && Method == AURORA_MTP_POWER_TRANSACT) {
-            // Pump RX during 50 ms settle window
-            UINT32  SettleStart = UefiNowMs ();
-            while ((UefiNowMs () - SettleStart) < AURORA_MTP_POWER_SETTLE_MS) {
-              MtpDrainRx (Ctx, UefiNowMs (), NULL);
-              MicroSecondDelay (2000);
-            }
+            MtpSettle (Ctx);
             Ok = MtpSendResetInterface (Ctx, Ctx->MultiTouch.Interface, 2u, Method, AURORA_MTP_PHASE_HAS);
           }
 
