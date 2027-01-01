@@ -21,6 +21,8 @@
 
  DefinitionBlock("DSDT.aml", "DSDT", 0x02, "Apple", "J41x", 0x6020) {
     Scope(\_SB) {
+        // AcpiPlatformDxe sets AUSD when Aura retains the USB controllers.
+        Name (AUSD, Zero)
 
         //
         // Cluster Low Power States defined here. Seem to be the same for E-cores/P-cores?
@@ -145,7 +147,8 @@
             })
 
             Method (_STA) {
-                Return (0xF)
+                If (AUSD) { Return (Zero) }
+                Return (0x0F)
             }
         }
 
@@ -206,6 +209,7 @@
                 // With the rendezvous fix in place an A/B finally carries
                 // information: a stall now is evidence against XHC2, not noise.
 #if NTASI_ENABLE_XHC2
+                If (AUSD) { Return (Zero) }
                 Return (0x0F)
 #else
                 Return (Zero)
