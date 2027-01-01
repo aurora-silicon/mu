@@ -2337,12 +2337,7 @@ AllocateControllerMemory (
 
   Device->BounceSize = NTASI_ANS_DATA_ALIGN;
   Device->PrpList    = NULL;
-#if defined (SILICON_PLATFORM) && \
-    ((SILICON_PLATFORM == 8142) || (SILICON_PLATFORM == 6030) || \
-     (SILICON_PLATFORM == 6031) || (SILICON_PLATFORM == 6032) || \
-     (SILICON_PLATFORM == 6034) || (SILICON_PLATFORM == 8122))
-  if ((Device->NvmeHw == &ntasi_ans_hw_t8142) ||
-      (Device->NvmeHw == &ntasi_ans_hw_t603x)) {
+  if (AnsSupportsReadBatching (Device->NvmeHw)) {
     Device->PrpList = AllocateQueueMemory (Device, "prp-list", NTASI_ANS_DATA_ALIGN);
     if (Device->PrpList != NULL) {
       Device->BounceSize = NTASI_ANS_PRP_LIST_BATCH_MAX_BYTES;
@@ -2356,7 +2351,6 @@ AllocateControllerMemory (
       Device->BounceSize = NTASI_ANS_READ_BATCH_MAX_BYTES;
     }
   }
-#endif
   if (Device->Bounce == NULL) {
     Device->Bounce = AllocateQueueMemory (Device, "bounce", Device->BounceSize);
   }
@@ -4355,13 +4349,7 @@ AppleNANDStorageDxeInitialize (
                APPLE_ANS_NAMESPACE_ID
                );
   }
-#if defined (SILICON_PLATFORM) && \
-    ((SILICON_PLATFORM == 8142) || (SILICON_PLATFORM == 6030) || \
-     (SILICON_PLATFORM == 6031) || (SILICON_PLATFORM == 6032) || \
-     (SILICON_PLATFORM == 6034) || (SILICON_PLATFORM == 8122))
-  if ((Result == 0) &&
-      ((Device->NvmeHw == &ntasi_ans_hw_t8142) ||
-       (Device->NvmeHw == &ntasi_ans_hw_t603x))) {
+  if ((Result == 0) && AnsSupportsReadBatching (Device->NvmeHw)) {
     UINTN  BatchBytes = Device->BounceSize;
     int    IdCtrlStatus;
 
@@ -4423,7 +4411,6 @@ AppleNANDStorageDxeInitialize (
       }
     }
   }
-#endif
   if (Result != 0) {
     ANS_DEBUG ((DEBUG_ERROR, "AppleANS: stage \"%a\" failed: %d\n", Stage, Result));
     Status = EFI_DEVICE_ERROR;
