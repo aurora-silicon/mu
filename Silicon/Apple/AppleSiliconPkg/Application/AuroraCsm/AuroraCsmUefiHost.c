@@ -1475,6 +1475,11 @@ STATIC void UefiBspService (void *Ctx) {
     }
     __atomic_store_n (&H->BspDiskReq.State, 2u, __ATOMIC_RELEASE);
   }
+#ifdef G7_ACCEL2D
+  if (H->Machine != NULL) {
+    G7Accel2dService (H->Machine);
+  }
+#endif
 }
 
 STATIC CSM_BOOL UefiProxyDiskToBsp (UEFI_CSM_HOST_CTX *H, CSM_U32 DriveId, CSM_U64 Off, CSM_U32 Len, void *Buf, BOOLEAN IsWrite) {

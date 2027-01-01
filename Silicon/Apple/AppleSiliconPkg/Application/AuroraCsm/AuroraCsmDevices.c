@@ -2049,6 +2049,11 @@ PciGetBarInfo (
     *TypeBitsOut = 0x00000008u;
     return CSM_TRUE;
   }
+  if (DevFn == (2u << 3) && BarOff == 0x18u) {
+    *SizeMaskOut = 0xFFFFF000u;
+    *TypeBitsOut = 0u;
+    return CSM_TRUE;
+  }
   // 00:03.0 NIC: AMD PCnet-PCI (BAR0=32B I/O, BAR1=32B MMIO) or Intel e1000
 #ifdef AURORA_CSM_ENABLE_PCNET
   if (CsmPcnetIsActive (M) && DevFn == ((CSM_PCI_DEV_PCNET << 3) | CSM_PCI_FN_PCNET)) {
@@ -2137,6 +2142,34 @@ PciCfgRead (
     Val |= ((CSM_U32)D->Cfg[Reg + I] << (I * 8u));
   }
   return Val;
+}
+
+#define CSM_VGA_WDDM_VSYNC_NS  16666667ULL  // Virtual 60 Hz VSync period
+
+static void
+VgaWddmUpdateIrq (
+  CSM_MACHINE  *M
+  )
+{
+  CSM_PCI_DEV  *D;
+  CSM_BOOL     RawActive;
+  CSM_BOOL     LineActive;
+
+  if (!M) {
+    return;
+  }
+
+  D         = PciFindDev (M, 2u << 3);
+  RawActive = ((M->Vga.WddmIrqPending & M->Vga.WddmIrqEnable & CSM_VGA_WDDM_IRQ_MASK) != 0u);
+  if (D) {
+    if (RawActive) {
+      D->Cfg[0x06] |= 0x08u;
+    } else {
+      D->Cfg[0x06] &= (CSM_U8)~0x08u;
+    }
+  }
+  LineActive = RawActive && D != NULL && ((D->Cfg[0x05] & 0x04u) == 0u);
+  CsmIrqSetSource (M, CSM_IRQ_VGA, CSM_IRQ_SRC_VGA, LineActive);
 }
 
 static void
@@ -2244,6 +2277,9 @@ PciCfgWrite (
       CsmPcnetSetIrqLine (&M->Pcnet, &PcnetBus, Byte);
     }
 #endif
+  }
+  if (DevFn == (2u << 3) && Reg < 0x08u) {
+    VgaWddmUpdateIrq (M);
   }
 }
 
@@ -2551,22 +2587,35 @@ Ps2HandleMouseCmd (
     CSM_U8  Cmd = P->MouseExpectData;
     P->MouseExpectData = 0;
 
-    if (Cmd == 0xF3u) {
-      // Set Sample Rate + IntelliMouse magic knock (200, 100, 80 -> ID 0x03)
+    if (Cmd == 0xE8u) {
+      P->MouseResolution = Val & 3u;
+    } else if (Cmd == 0xF3u) {
+      // Windows 7 on J516c probes at 20, 40, 60 Hz followed by Get ID.
+      // Match the complete probe, retaining the standard 200, 100, 80
+      // IntelliMouse sequence and the three-byte stream for other clients.
       P->MouseSampleRate = Val;
-      if (P->MouseMagicIdx == 0u && Val == 200u) {
-        P->MouseMagicIdx = 1u;
-      } else if (P->MouseMagicIdx == 1u && Val == 100u) {
+      if (P->MouseMagicIdx == 1u && Val == 100u) {
         P->MouseMagicIdx = 2u;
       } else if (P->MouseMagicIdx == 2u && Val == 80u) {
-        P->MouseId       = 0x03u;
+        P->MouseId = 0x03u;
         P->MouseMagicIdx = 0u;
+      } else if (P->MouseMagicIdx == 3u && Val == 40u) {
+        P->MouseMagicIdx = 4u;
+      } else if (P->MouseMagicIdx == 4u && Val == 60u) {
+        P->MouseMagicIdx = 5u;
       } else {
-        P->MouseMagicIdx = (Val == 200u) ? 1u : 0u;
+        P->MouseMagicIdx = Val == 200u ? 1u : (Val == 20u ? 3u : 0u);
       }
     }
     Ps2PushByte (M, 0xFAu, CSM_TRUE);
     return;
+  }
+
+  if (Val == 0xF2u && P->MouseMagicIdx == 5u) {
+    P->MouseId = 0x03u;
+  }
+  if (Val != 0xF3u) {
+    P->MouseMagicIdx = 0u;
   }
 
   switch (Val) {
@@ -2586,7 +2635,7 @@ Ps2HandleMouseCmd (
     case 0xE9:  // Status Request
       Ps2PushByte (M, 0xFAu, CSM_TRUE);
       Ps2PushByte (M, P->MouseReporting ? 0x20u : 0x00u, CSM_TRUE);
-      Ps2PushByte (M, 0x02u, CSM_TRUE);  // 4 counts/mm
+      Ps2PushByte (M, P->MouseResolution, CSM_TRUE);
       Ps2PushByte (M, P->MouseSampleRate, CSM_TRUE);
       break;
 
@@ -2616,6 +2665,7 @@ Ps2HandleMouseCmd (
       break;
 
     case 0xF6:  // Set Defaults
+      P->MouseResolution = 2u;
       P->MouseReporting  = CSM_FALSE;
       P->MouseSampleRate = 100u;
       P->MouseId         = 0u;
@@ -2624,6 +2674,7 @@ Ps2HandleMouseCmd (
       break;
 
     case 0xFF:  // Reset
+      P->MouseResolution = 2u;
       P->MouseReporting  = CSM_FALSE;
       P->MouseSampleRate = 100u;
       P->MouseId         = 0u;
@@ -2882,6 +2933,12 @@ CsmDevicesProcessInput (
       if (Dy > 255)  { Dy = 255;  }
       if (Wheel < -8) { Wheel = -8; }
       if (Wheel > 7)  { Wheel = 7;  }
+
+      // A partial wheel packet would consume the next packet's header
+      // as its fourth byte and desynchronize motion and button reports.
+      if (M->Ps2.OutCount > CSM_PS2_QSIZE - (M->Ps2.MouseId == 0x03u ? 4u : 3u)) {
+        return;
+      }
 
       B0 = (CSM_U8)(0x08u | Btns | ((Dx < 0) ? 0x10u : 0u) | ((Dy < 0) ? 0x20u : 0u));
       Ps2PushByte (M, B0, CSM_TRUE);
@@ -3333,7 +3390,15 @@ CsmVgaPresentIfDirty (
   CSM_U32  *Dst;
   CSM_U32  DstCap;
 
-  if (!M || (!M->Vga.Dirty && !(M->Vga.VbeEnabled && M->Vga.LfbTlbMapped)) || !M->Host.PresentFb || !M->Vram) {
+  if (!M || !M->Host.PresentFb || !M->Vram) {
+    return;
+  }
+
+  // A different vCPU may be programming the DISPI registers. Take the
+  // geometry together, then release the lock before calling the host.
+  CsmDevLock (M);
+  if (!M->Vga.Dirty && !(M->Vga.VbeEnabled && M->Vga.LfbTlbMapped)) {
+    CsmDevUnlock (M);
     return;
   }
 
@@ -3352,6 +3417,7 @@ CsmVgaPresentIfDirty (
     CSM_U32  Y;
     CSM_U32  X;
 
+    CsmDevUnlock (M);
     if (W == 0 || H == 0 || BppBy == 0) {
       return;
     }
@@ -3424,6 +3490,8 @@ CsmVgaPresentIfDirty (
     M->Host.PresentFb (M->Host.Ctx, Dst, W, H, W);
     return;
   }
+
+  CsmDevUnlock (M);
 
   // VGA Planar 640x480x16 (Mode 12h) or 320x200x256 (Mode 13h) when Graphics Mode bit is set
   if ((M->Vga.Gc[6] & 0x01u) != 0u) {
@@ -3617,6 +3685,15 @@ VgaIoWrite (
             CSM_U32  W   = (V->BgaRegs[1] > 0) ? V->BgaRegs[1] : 640u;
             CSM_U32  H   = (V->BgaRegs[2] > 0) ? V->BgaRegs[2] : 480u;
             CSM_U32  Bpp = (V->BgaRegs[3] > 0) ? V->BgaRegs[3] : 32u;
+            // A newly enabled mode starts with tightly packed rows.
+            // Keeping the wider pitch here shears a restored desktop.
+            if (!V->VbeEnabled) {
+              V->BgaRegs[5] = 0;
+              V->BgaRegs[6] = (CSM_U16)W;
+              V->BgaRegs[7] = (CSM_U16)H;
+              V->BgaRegs[8] = 0;
+              V->BgaRegs[9] = 0;
+            }
             CsmVgaSetMode (M, W, H, Bpp, CSM_TRUE);
             if ((Val & 0x0080u) == 0 && M->Vram != NULL) {
               CSM_U64  Bytes = (CSM_U64)W * (CSM_U64)H * (CSM_U64)((Bpp + 7u) / 8u);
@@ -3628,7 +3705,7 @@ VgaIoWrite (
           } else {
             CsmVgaSetMode (M, 640u, 400u, 32u, CSM_FALSE);
           }
-        } else if (V->BgaIndex == 8u || V->BgaIndex == 9u) {
+        } else if (V->BgaIndex == 6u || V->BgaIndex == 8u || V->BgaIndex == 9u) {
           V->Dirty = CSM_TRUE;
         }
       }
@@ -3684,6 +3761,170 @@ VgaIoWrite (
 }
 
 // ---------------------------------------------------------------------------
+// Windows VideoPort can omit the legacy 01CEh range from assigned resources.
+// Expose the stdvga BAR2 DISPI words at +500h without changing the port
+// index seen by the BIOS. Respect PCI memory decoding and BAR relocation.
+CSM_BOOL
+CsmVgaDispiMmio (CSM_MACHINE *M, CSM_U64 Addr, CSM_U8 *Read, const CSM_U8 *Write)
+{
+  CSM_U32       Off = (CSM_U32)(Addr & 0xFFFu);
+  CSM_PCI_DEV   *D;
+  CSM_U16       Saved;
+
+  if (Off < 0x500u || Off > 0x514u || (Off & 1u) ||
+      Addr < CSM_GPA_PCI_HOLE_BASE || Addr >= CSM_GPA_IOAPIC_BASE) {
+    return CSM_FALSE;
+  }
+  CsmDevLock (M);
+  D = PciFindDev (M, 2u << 3);
+  if (!D || !(D->Cfg[4] & 2u) || CsmReadLe32 (D->Cfg + 0x18) != Addr - Off) {
+    CsmDevUnlock (M);
+    return CSM_FALSE;
+  }
+  Saved = M->Vga.BgaIndex;
+  M->Vga.BgaIndex = (CSM_U16)((Off - 0x500u) / 2u);
+  if (Read) {
+    CsmWriteLe16 (Read, (CSM_U16)VgaIoRead (M, 0x01CFu));
+  } else {
+    VgaIoWrite (M, 0x01CFu, CsmReadLe16 (Write));
+  }
+  M->Vga.BgaIndex = Saved;
+  CsmDevUnlock (M);
+  return CSM_TRUE;
+}
+
+#ifdef G7_ACCEL2D
+#include "G7Accel2d.inc"
+#endif
+
+CSM_BOOL
+CsmVgaWddmMmio (CSM_MACHINE *M, CSM_U64 Addr, CSM_U8 *Read, const CSM_U8 *Write)
+{
+  CSM_U32      Off = (CSM_U32)(Addr & 0xFFFu);
+  CSM_PCI_DEV  *D;
+  CSM_U32      Bar2;
+
+#ifdef G7_ACCEL2D
+  if (Off < 0x600u || Off > 0x63Cu || (Off & 3u) != 0u ||
+#else
+  if (Off < 0x600u || Off > 0x60Cu || (Off & 3u) != 0u ||
+#endif
+      Addr < CSM_GPA_PCI_HOLE_BASE || Addr >= CSM_GPA_IOAPIC_BASE) {
+    return CSM_FALSE;
+  }
+  CsmDevLock (M);
+  D = PciFindDev (M, 2u << 3);
+  if (!D || !(D->Cfg[4] & 2u)) {
+    CsmDevUnlock (M);
+    return CSM_FALSE;
+  }
+  Bar2 = CsmReadLe32 (D->Cfg + 0x18) & 0xFFFFF000u;
+  if ((CSM_U64)Bar2 != (Addr - (CSM_U64)Off)) {
+    CsmDevUnlock (M);
+    return CSM_FALSE;
+  }
+
+#ifdef G7_ACCEL2D
+  if (Off >= G7_2D_REG_BASE && Off <= G7_2D_REG_END) {
+    CSM_BOOL Kick = CSM_FALSE;
+    CSM_U32  Val  = G7Accel2dRegister (M, Off, Write != NULL, Write ? CsmReadLe32 (Write) : 0u, &Kick);
+    if (Read) CsmWriteLe32 (Read, Val);
+    CsmDevUnlock (M);
+    if (Kick) {
+      if (CsmGetVcpuId () == 0u) {
+        if (M->Host.BspService &&
+            (M->NumVcpus <= 1u || __atomic_load_n (&M->DevLockOwner, __ATOMIC_RELAXED) == 0u)) {
+          M->Host.BspService (M->Host.Ctx);
+        }
+      } else {
+        CsmWakeEvent ();
+      }
+    }
+    return CSM_TRUE;
+  }
+#endif
+  if (Read) {
+    CSM_U32  Val = 0u;
+    switch (Off) {
+      case 0x600u: Val = CSM_VGA_WDDM_ID; break;
+      case 0x604u: Val = M->Vga.WddmIrqPending & CSM_VGA_WDDM_IRQ_MASK; break;
+      case 0x608u: Val = M->Vga.WddmIrqEnable & CSM_VGA_WDDM_IRQ_MASK; break;
+      case 0x60Cu: Val = M->Vga.WddmCompletedFence; break;
+      default: break;
+    }
+    CsmWriteLe32 (Read, Val);
+  } else if (Write) {
+    CSM_U32  Val = CsmReadLe32 (Write);
+    switch (Off) {
+      case 0x600u:
+        break;
+      case 0x604u:
+        M->Vga.WddmIrqPending &= ~(Val & CSM_VGA_WDDM_IRQ_MASK);
+        VgaWddmUpdateIrq (M);
+        break;
+      case 0x608u:
+      {
+        CSM_U32  OldEn = M->Vga.WddmIrqEnable;
+        CSM_U32  NewEn = Val & CSM_VGA_WDDM_IRQ_MASK;
+        M->Vga.WddmIrqEnable = NewEn;
+        if ((OldEn & CSM_VGA_WDDM_IRQ_VSYNC) == 0u &&
+            (NewEn & CSM_VGA_WDDM_IRQ_VSYNC) != 0u)
+        {
+          M->Vga.WddmVsyncNextNs = GetNowNs (M) + CSM_VGA_WDDM_VSYNC_NS;
+        }
+        VgaWddmUpdateIrq (M);
+        break;
+      }
+      case 0x60Cu:
+        M->Vga.WddmCompletedFence = Val;
+        M->Vga.WddmIrqPending    |= CSM_VGA_WDDM_IRQ_FENCE;
+        VgaWddmUpdateIrq (M);
+        break;
+      default:
+        break;
+    }
+  }
+
+  CsmDevUnlock (M);
+  return CSM_TRUE;
+}
+
+static void
+VgaWddmTick (
+  CSM_MACHINE  *M,
+  CSM_U64      NowNs
+  )
+{
+  CSM_VGA_STATE  *V;
+
+  if (!M) {
+    return;
+  }
+
+  V = &M->Vga;
+  if ((V->WddmIrqEnable & CSM_VGA_WDDM_IRQ_VSYNC) == 0u) {
+    return;
+  }
+  if (V->WddmVsyncNextNs == 0ULL ||
+      (V->WddmVsyncNextNs > NowNs &&
+       (V->WddmVsyncNextNs - NowNs) > 2ULL * CSM_VGA_WDDM_VSYNC_NS))
+  {
+    V->WddmVsyncNextNs = NowNs + CSM_VGA_WDDM_VSYNC_NS;
+    return;
+  }
+  if (NowNs < V->WddmVsyncNextNs) {
+    return;
+  }
+
+  if ((NowNs - V->WddmVsyncNextNs) >= CSM_VGA_WDDM_VSYNC_NS) {
+    V->WddmVsyncNextNs = NowNs + CSM_VGA_WDDM_VSYNC_NS;
+  } else {
+    V->WddmVsyncNextNs += CSM_VGA_WDDM_VSYNC_NS;
+  }
+  V->WddmIrqPending |= CSM_VGA_WDDM_IRQ_VSYNC;
+  VgaWddmUpdateIrq (M);
+}
+
 // Top-Level x86 I/O Port Dispatch (CsmIoRead / CsmIoWrite)
 // ---------------------------------------------------------------------------
 
@@ -4315,8 +4556,11 @@ CsmDevicesInit (
   if (D) {
     CsmWriteLe16 (D->Cfg + 0x04, 0x0003u);  // IO | Mem
     CsmWriteLe32 (D->Cfg + 0x10, (CSM_U32)CSM_GPA_LFB_BASE | 0x08u);
+    CsmWriteLe32 (D->Cfg + 0x18, CSM_GPA_DISPI_BASE);
     CsmWriteLe16 (D->Cfg + 0x2C, 0x1AF4u);  // Subsys Vendor
     CsmWriteLe16 (D->Cfg + 0x2E, 0x1100u);  // Subsys ID
+    D->Cfg[0x3C] = CSM_IRQ_VGA;             // Interrupt Line = IRQ 10
+    D->Cfg[0x3D] = 1u;                      // Interrupt Pin = INTA#
   }
 
   // 00:03.0 Ethernet NIC: opt-in AMD PCnet-PCI (1022:2000) or default Intel 82540EM (e1000)
@@ -4419,6 +4663,7 @@ CsmDevicesInit (
   M->Ps2.MouseReporting  = CSM_FALSE;
   M->Ps2.MouseId         = 0u;
   M->Ps2.MouseSampleRate = 100u;
+  M->Ps2.MouseResolution = 2u;
 
   // --- 16550A COM1 UART ---
   M->Uart.Iir = 0x01u;
@@ -4468,6 +4713,7 @@ CsmDevicesTick (
   UartTick (M);
   CsmAhciTick (M, NowNs);
   CsmIdeTick (M, NowNs);
+  VgaWddmTick (M, NowNs);
 
 #ifdef AURORA_CSM_ENABLE_PCNET
   if (CsmPcnetIsActive (M)) {
