@@ -3772,6 +3772,10 @@ CsmVgaDispiMmio (CSM_MACHINE *M, CSM_U64 Addr, CSM_U8 *Read, const CSM_U8 *Write
   return CSM_TRUE;
 }
 
+#ifdef G7_ACCEL2D
+#include "G7Accel2d.inc"
+#endif
+
 CSM_BOOL
 CsmVgaWddmMmio (CSM_MACHINE *M, CSM_U64 Addr, CSM_U8 *Read, const CSM_U8 *Write)
 {
@@ -3779,7 +3783,11 @@ CsmVgaWddmMmio (CSM_MACHINE *M, CSM_U64 Addr, CSM_U8 *Read, const CSM_U8 *Write)
   CSM_PCI_DEV  *D;
   CSM_U32      Bar2;
 
+#ifdef G7_ACCEL2D
+  if (Off < 0x600u || Off > 0x63Cu || (Off & 3u) != 0u ||
+#else
   if (Off < 0x600u || Off > 0x60Cu || (Off & 3u) != 0u ||
+#endif
       Addr < CSM_GPA_PCI_HOLE_BASE || Addr >= CSM_GPA_IOAPIC_BASE) {
     return CSM_FALSE;
   }
@@ -3795,6 +3803,25 @@ CsmVgaWddmMmio (CSM_MACHINE *M, CSM_U64 Addr, CSM_U8 *Read, const CSM_U8 *Write)
     return CSM_FALSE;
   }
 
+#ifdef G7_ACCEL2D
+  if (Off >= G7_2D_REG_BASE && Off <= G7_2D_REG_END) {
+    CSM_BOOL Kick = CSM_FALSE;
+    CSM_U32  Val  = G7Accel2dRegister (M, Off, Write != NULL, Write ? CsmReadLe32 (Write) : 0u, &Kick);
+    if (Read) CsmWriteLe32 (Read, Val);
+    CsmDevUnlock (M);
+    if (Kick) {
+      if (CsmGetVcpuId () == 0u) {
+        if (M->Host.BspService &&
+            (M->NumVcpus <= 1u || __atomic_load_n (&M->DevLockOwner, __ATOMIC_RELAXED) == 0u)) {
+          M->Host.BspService (M->Host.Ctx);
+        }
+      } else {
+        CsmWakeEvent ();
+      }
+    }
+    return CSM_TRUE;
+  }
+#endif
   if (Read) {
     CSM_U32  Val = 0u;
     switch (Off) {

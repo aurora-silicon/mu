@@ -14,6 +14,25 @@
 #define AURORA_CSM_MACHINE_H_
 
 #include "AuroraCsmTypes.h"
+#ifdef G7_ACCEL2D
+typedef struct {
+  volatile CSM_U32 Status;        // BAR2 +0x618: G7_2D_STATUS_*
+  CSM_U32          Caps;          // BAR2 +0x614: G7_2D_CAP_*
+  CSM_U32          DescLo;        // BAR2 +0x61C: 64 KiB desc page GPA [31:0]
+  CSM_U32          DescHi;        // BAR2 +0x620: 64 KiB desc page GPA [63:32]
+  CSM_U64          DescGpa;       // Combined 64-bit guest physical address
+  CSM_U32          SubmittedSeq;  // BAR2 +0x624: last accepted submit seq
+  volatile CSM_U32 DoneSeq;       // BAR2 +0x628: last retired batch seq
+  volatile CSM_U32 LastErr;       // BAR2 +0x62C: last G7_2D_ERR_*
+  CSM_U32          SyncArg;       // BAR2 +0x634: surf_id argument for SYNC_OP
+  CSM_U32          LastSyncOp;    // BAR2 +0x630: last sync opcode
+  CSM_U32          PendingKind;   // 0=none, 1=submit, 2=sync
+  CSM_U32          PendingSeq;    // Snapshot of submit seq
+  CSM_U32          PendingSyncOp; // Snapshot of sync opcode
+  CSM_U32          PendingSyncArg;// Snapshot of sync arg
+  CSM_U64          PendingDescGpa;// Snapshot of desc GPA
+} G7_ACCEL2D_STATE;
+#endif
 #include "AuroraCsmNetPxe.h"
 #ifdef AURORA_CSM_ENABLE_PCNET
 #include "AuroraCsmPcnet.h"
@@ -583,6 +602,9 @@ typedef struct {
   CSM_U32  WddmIrqEnable;       // BAR2 +0x608: bit0=fence, bit1=vsync mask
   CSM_U32  WddmCompletedFence;  // BAR2 +0x60C: last completed fence doorbell
   CSM_U64  WddmVsyncNextNs;     // Next virtual 60 Hz VSync timestamp when bit1 enabled
+#ifdef G7_ACCEL2D
+  G7_ACCEL2D_STATE G7Accel2d;
+#endif
 } CSM_VGA_STATE;
 
 // AHCI 1.3 Port State (Port 0 = ATAPI CD-ROM, Port 1 = SATA HDD)
