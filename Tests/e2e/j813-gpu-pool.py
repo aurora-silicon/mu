@@ -194,6 +194,11 @@ def hid(table):
     return None if i < 0 else table[i + 5:table.index(b'\x00', i + 5)].decode('latin1')
 
 
+def cid(table):
+    i = table.find(b'_CID\x0d')
+    return None if i < 0 else table[i + 5:table.index(b'\x00', i + 5)].decode('latin1')
+
+
 def label_of(table):
     return (table[:4] + table[16:24]).decode('latin1')
 
@@ -203,7 +208,7 @@ def label_of(table):
 def build_pei(out, label, source_text):
     work = out / 'pei' / label
     include = work / 'include'
-    for name in ('PiPei.h', 'Base.h', 'Library/ArmMmuLib.h', 'Library/ArmPlatformLib.h',
+    for name in ('PiPei.h', 'Base.h', 'Uefi/UefiBaseType.h', 'Library/ArmMmuLib.h', 'Library/ArmPlatformLib.h',
                  'Library/DebugLib.h', 'Library/HobLib.h', 'Library/MemoryAllocationLib.h',
                  'Library/PcdLib.h', 'Library/IoLib.h', 'Library/PrintLib.h'):
         dest = include / name
@@ -217,8 +222,9 @@ def build_pei(out, label, source_text):
                '-I', str(include), '-I', str(ROOT / E2E),
                '-I', str(ROOT / 'Silicon/Apple/AppleSiliconPkg/Include'),
                '-I', str(ROOT / 'Silicon/Apple/T8142FamilyPkg/Include'),
-               '-include', str(ROOT / E2E / 'memory-peim-host.h'), str(source), str(ROOT / PEI_HOST),
-               '-o', str(binary)]
+               '-include', str(ROOT / E2E / 'memory-peim-host.h'), str(source),
+               str(ROOT / 'Silicon/Apple/AppleSiliconPkg/Library/NtasiWirelessReservationLib/NtasiWirelessReservationLib.c'),
+               str(ROOT / PEI_HOST), '-o', str(binary)]
     result = subprocess.run(command, text=True, capture_output=True)
     (work / 'compile.log').write_text(result.stdout + result.stderr)
     if result.returncode:
@@ -434,8 +440,10 @@ def check_tables(c, got, rows, pool, base_got, problems):
             for d in qword_memory(buf):
                 if d[3] >> 52 == PLACEHOLDER >> 52:
                     problems.append(f'{label_of(t)} publishes an unpatched placeholder (G8)')
-    if [hid(t) for t in installed].count('AURA8171') > 1:
-        problems.append('AURA8171 is published twice (G8)')
+    if ([hid(t) for t in installed].count('AURAAGX0') > 1 or
+            [cid(t) for t in installed].count('AURA8171') > 1 or
+            [hid(t) for t in installed].count('AURA8171') > 1):
+        problems.append('AURA8171/AURAAGX0 is published twice (G8)')
     if base_got is not None and got['installed'] != base_got['installed']:
         problems.append('installed tables differ from 094f1e5 byte for byte (G7)')
     if pool is None:
@@ -455,8 +463,8 @@ def check_tables(c, got, rows, pool, base_got, problems):
                 if overlaps(d[3], d[4] + 1, base, base + size) and lab != 'GPUP':
                     problems.append(f'{lab} has a descriptor over the pool (G6)')
     gpup = [t for t, lab in zip(installed, names) if lab == 'GPUP']
-    if len(gpup) != 1 or hid(gpup[0]) != 'AURA8171':
-        problems.append('the pool table is not one AURA8171 device')
+    if len(gpup) != 1 or hid(gpup[0]) != 'AURAAGX0' or cid(gpup[0]) != 'AURA8171':
+        problems.append('the pool table is not one canonical AURAAGX0 (CID AURA8171) device')
         return names
     mine = [d for buf in crs_buffers(gpup[0]) for d in qword_memory(buf)]
     gpuf = LOOP.patch(dict(rows)['GPUF'], LOOP.REGIONS)

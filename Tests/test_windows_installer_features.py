@@ -285,13 +285,25 @@ class WindowsInstallerFeaturesContractTest(unittest.TestCase):
             if "wireless" in on:
                 m_soc = re.search(r"(?m)^\s*DEFINE\s+PLATFORM_SOC_PKG\s*=\s*(\S+)", fdf_text)
                 self.assertIsNotNone(m_soc, f"{dev}: missing PLATFORM_SOC_PKG in FDF")
-                memlib = REPO / "Silicon" / "Apple" / m_soc.group(1) / "Library" / "MemoryInitPeiLib" / "MemoryInitPeiLib.c"
+                soc_mem_dir = REPO / "Silicon" / "Apple" / m_soc.group(1) / "Library" / "MemoryInitPeiLib"
+                memlib = soc_mem_dir / "MemoryInitPeiLib.c"
+                meminf = soc_mem_dir / "MemoryInitPeiLib.inf"
+                common_inc = REPO / "Silicon/Apple/AppleSiliconPkg/Include/Library/AppleMemoryInitPeiCommon.c.inc"
                 self.assertTrue(memlib.is_file(), f"{dev}: missing {memlib}")
+                self.assertTrue(meminf.is_file(), f"{dev}: missing {meminf}")
                 self.assertIn(
-                    "NTASI_ENABLE_WIRELESS_DART_HANDOFF",
+                    "#include <Library/AppleMemoryInitPeiCommon.c.inc>",
                     memlib.read_text(encoding="utf-8"),
-                    f"{dev}: SoC {m_soc.group(1)} MemoryInitPeiLib lacks NTASI_ENABLE_WIRELESS_DART_HANDOFF",
+                    f"{dev}: SoC {m_soc.group(1)} MemoryInitPeiLib does not include AppleMemoryInitPeiCommon.c.inc",
                 )
+                common_text = common_inc.read_text(encoding="utf-8")
+                self.assertIn("NtasiDeriveWirelessReservation", common_text)
+                self.assertIn("NtasiValidateWirelessHandoffV2ForDart", common_text)
+                self.assertNotIn("APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF", common_text)
+                inf_text = meminf.read_text(encoding="utf-8")
+                self.assertIn("NtasiWirelessReservationLib", inf_text, f"{dev}: {meminf} lacks NtasiWirelessReservationLib")
+                self.assertIn("PcdAppleWirelessDartPageTableBase", inf_text, f"{dev}: {meminf} lacks PcdAppleWirelessDartPageTableBase")
+                self.assertIn("PcdAppleWirelessDartPageTableSize", inf_text, f"{dev}: {meminf} lacks PcdAppleWirelessDartPageTableSize")
 
     def test_features_cli_lists_and_resolves_t8142_windows(self):
         proc = subprocess.run(

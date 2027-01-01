@@ -27,6 +27,8 @@
 
 UINT64   PcdSystemMemoryBase, PcdSystemMemorySize, PcdFdBaseAddress, PcdFdSize;
 UINT64   PcdBootArgsPointer, PcdAdtPointer, PcdFrameBufferAddress, PcdFrameBufferSize;
+UINT64   PcdAppleWirelessDartPageTableBase;
+UINT32   PcdAppleWirelessDartPageTableSize;
 UINT32   PcdCoreCount;
 BOOLEAN  HostPcd_PcdAppleJ813GpuLocalPool;
 BOOLEAN  HostPcd_PcdAppleJ813UnifiedDisplay = TRUE;
@@ -189,6 +191,22 @@ dt_node_prop (dt_node_t *Node, const char *Name, size_t *Length)
   /* The J813 MTP policy property is absent: the legacy handoff is admitted. */
   assert (Node == &Chosen && !strcmp (Name, "aura,windows-mtp-disabled"));
   return NULL;
+}
+
+int
+dt_node_reg (dt_node_t *Node, UINT32 Idx, UINT64 *PAddr, UINT64 *PSize)
+{
+  (void)Node; (void)Idx; (void)PAddr; (void)PSize;
+  return -1;
+}
+
+int
+dt_parse (dt_node_t *Node, int Depth, UINTN *Offp,
+          int (*CbNode)(void *, dt_node_t *, int), void *CbnArg,
+          int (*CbProp)(void *, dt_node_t *, int, const char *, void *, UINTN), void *CbpArg)
+{
+  (void)Node; (void)Depth; (void)Offp; (void)CbNode; (void)CbnArg; (void)CbProp; (void)CbpArg;
+  return 0;
 }
 
 EFI_STATUS MemoryPeim (EFI_PHYSICAL_ADDRESS Base, UINT64 Size);

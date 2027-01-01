@@ -30,10 +30,6 @@
 // Legacy Aura handoffs can be active without an /arm-io/mtp node.
 #define APPLE_MEMINIT_MTP_REQUIRE_ADT_NODE  0
 
-#if defined (NTASI_ENABLE_WIRELESS_DART_HANDOFF) && NTASI_ENABLE_WIRELESS_DART_HANDOFF
-#define APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF  1
-#endif
-
 STATIC BOOLEAN  mAppendedRamdiskCorrupt;
 STATIC UINT64   mAppendedRamdiskReservationSize;
 

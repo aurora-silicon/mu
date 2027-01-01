@@ -48,6 +48,7 @@ SOC_CPUS_ASLS = [
     ROOT / "Silicon/Apple/T6031FamilyPkg/AcpiTables/Cpus.asl",
     ROOT / "Silicon/Apple/T6032FamilyPkg/AcpiTables/Cpus.asl",
     ROOT / "Silicon/Apple/T6040FamilyPkg/AcpiTables/Cpus.asl",
+    ROOT / "Silicon/Apple/T810XFamilyPkg/AcpiTables/Cpus.asl",
     ROOT / "Silicon/Apple/T811XFamilyPkg/AcpiTables/Cpus.asl",
     ROOT / "Silicon/Apple/T8122FamilyPkg/AcpiTables/Cpus.asl",
     ROOT / "Silicon/Apple/T8132FamilyPkg/AcpiTables/Cpus.asl",
@@ -56,6 +57,9 @@ SOC_CPUS_ASLS = [
 
 CPUS_PAIRED_DSDTS = [
     ROOT / "Platform/GenericBoardPkg/AcpiTables/DSDT.asl",
+    ROOT / "Platform/MacBookAirMid2020Pkg/AcpiTables/DSDT.asl",
+    ROOT / "Platform/MacBookProLate2020Pkg/AcpiTables/DSDT.asl",
+    ROOT / "Platform/MacMini2020Pkg/AcpiTables/DSDT.asl",
     ROOT / "Platform/MacBookPro16Late2021Pkg/AcpiTables/DSDT.asl",
     ROOT / "Platform/MacStudio2022Pkg/AcpiTables/DSDT.asl",
     ROOT / "Platform/J514sBoardPkg/AcpiTables/DSDT.asl",
@@ -71,10 +75,7 @@ BOARD_CPU_DSDTS = [
     ROOT / "Platform/J813BoardPkg/AcpiTables/DSDT.asl",
     ROOT / "Platform/J815BoardPkg/AcpiTables/DSDT.asl",
     ROOT / "Platform/J804BoardPkg/AcpiTables/DSDT.asl",
-    ROOT / "Platform/MacBookAirMid2020Pkg/AcpiTables/DSDT.asl",
     ROOT / "Platform/J414sBoardPkg/AcpiTables/DSDT.asl",
-    ROOT / "Platform/MacBookProLate2020Pkg/AcpiTables/DSDT.asl",
-    ROOT / "Platform/MacMini2020Pkg/AcpiTables/DSDT.asl",
     ROOT / "Platform/MacBookProLate2025Pkg/AcpiTables/DSDT.asl",
 ]
 
@@ -655,7 +656,9 @@ class TestLps0AndLpi(unittest.TestCase):
                         self.assertIn("Name (CMAS, 0x0FFF)", dsl)
                     if cpus_asl.parent.parent.name == "T6031FamilyPkg":
                         self.assertIn("Name (CMAS, 0xFFFF)", dsl)
-        # Ensure no DSDT paired with Cpus.asl defines \_SB.PLPI or \_SB.DIE0 (AE_ALREADY_EXISTS).
+                    if cpus_asl.parent.parent.name == "T810XFamilyPkg":
+                        self.assertIn("Name (CMAS, 0xFF)", dsl)
+        # Ensure no DSDT paired with Cpus.asl defines \_SB.PLPI, \_SB.DIE0, or duplicate ACPI0007.
         for dsdt in CPUS_PAIRED_DSDTS:
             with self.subTest(paired_dsdt=str(dsdt.relative_to(ROOT))):
                 text = dsdt.read_text(encoding="utf-8")
@@ -668,6 +671,11 @@ class TestLps0AndLpi(unittest.TestCase):
                     text,
                     r"\bDevice\s*\(\s*DIE0\s*\)",
                     f"{dsdt} must not collide with Cpus.asl on \\_SB.DIE0",
+                )
+                self.assertNotIn(
+                    '"ACPI0007"',
+                    text,
+                    f"{dsdt} must not duplicate ACPI0007 devices emitted by SoC Cpus.asl",
                 )
 
     def test_j414s_usb_ownership(self) -> None:

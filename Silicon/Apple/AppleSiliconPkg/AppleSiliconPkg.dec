@@ -191,7 +191,8 @@
   # The board DSDT defines \_SB.PCEN and gates PCI0 on it: AcpiPlatformDxe sets
   # PCEN, and publishes MCFG, only when PEI published the wireless DART
   # reservation HOB, i.e. it authenticated the NWH2 descriptor Aura writes after
-  # powering the PCIe root complex. Needs NTASI_ENABLE_WIRELESS_DART_HANDOFF.
+  # powering the PCIe root complex. PEI validates NWH2 unconditionally across
+  # all SoCs (failing closed when absent or unmapped).
   gAppleSiliconPkgTokenSpaceGuid.PcdApplePcieHandoffAcpiPolicy|FALSE|BOOLEAN|0x00004794
   # USB2 PHY host-mode bring-up on ATC ports with a USB2 event block, for boards
   # whose USB2 goes through an eUSB2 repeater (J514s). The defaults keep the
@@ -326,10 +327,11 @@
   # PcdFrameBufferAddress above: MemoryInitPeiLib.c derives both values at
   # boot from boot-args (mem_size_actual) and PcdSystemMemoryBase/Size,
   # the same live inputs SystemMemoryTop already comes from, and
-  # AcpiPlatformDxe reads the result back to publish DRT0. Zero/zero means
-  # "not derived this boot" (NTASI_ENABLE_WIRELESS_DART_HANDOFF built out,
-  # or the boot-args inputs did not clear m1n1's own reservation
-  # validator) -- never a signal to fall back to a guessed address.
+  # AcpiPlatformDxe reads the result back via the reservation HOB to publish
+  # DRT0. Zero/zero means "not derived or authenticated this boot" (e.g., no
+  # NWH2 descriptor installed, standalone HV without mapped RAM-HIGH, or the
+  # boot-args/carveout inputs did not clear validation) -- never a signal to
+  # fall back to a guessed address.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleWirelessDartPageTableBase|0x0|UINT64|0x00003910
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleWirelessDartPageTableSize|0x0|UINT32|0x00003911
 

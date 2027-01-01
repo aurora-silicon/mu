@@ -25,7 +25,8 @@ DefinitionBlock ("GPUP.aml", "SSDT", 2, "AURORA", "AURA817P", 1)
     {
         Device (GPU0)
         {
-            Name (_HID, "AURA8171")
+            Name (_HID, "AURAAGX0")
+            Name (_CID, "AURA8171")
             Name (_UID, Zero)
             Name (_CCA, One)
             Name (_STA, 0x0F)

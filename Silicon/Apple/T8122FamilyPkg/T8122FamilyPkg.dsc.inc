@@ -43,16 +43,13 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSartVersion|2
 
   #
-  # Boot args and ADT pointers. These are FixedAtBuild -- unlike the memory base
-  # above they are not patched at runtime, so a value outside DRAM is fatal
-  # rather than merely wrong. DRAM + 0x220000000, the offset both proven
-  # families use.
+  # EarlySetup copies the boot arguments and ADT here before MemoryPeim
+  # reserves them. Use the 8 GiB-safe layout relative to T8122 DRAM (matching
+  # T811X and T8140) so 8 GiB and >= 16 GiB M3 machines share one layout
+  # clear of the FD (0x10030000000) and J613 MTP staging (0x10100000000).
   #
-  # Used on a 16GB J613. The offset needs more than 8.5GB of DRAM (and the
-  # SEC stack below more than 12GB), so an 8GB M3 machine cannot use either.
-  #
-  gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer|0x10220000000
-  gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer|0x10220004000
+  gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer|0x10120000000
+  gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer|0x10120004000
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuIdentifier|"T8122"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuModel|"Apple M3"
 
@@ -67,9 +64,9 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdInitializeRamdisk|TRUE
 
   #
-  # SEC phase stack, DRAM + 12GB, matching both proven families.
+  # SEC phase stack PCD, DRAM + 5 GiB (inside 8 GiB DRAM, matching T811X/T8140).
   #
-  gAppleSiliconPkgTokenSpaceGuid.PcdSecPhaseStackBase|0x10300000000
+  gAppleSiliconPkgTokenSpaceGuid.PcdSecPhaseStackBase|0x10140000000
 
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount|8|UINT32|0x00004406
   gAppleSiliconPkgTokenSpaceGuid.PcdClusterCount|2|UINT32|0x00004407
