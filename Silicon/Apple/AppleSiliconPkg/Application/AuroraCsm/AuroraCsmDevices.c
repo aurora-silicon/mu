@@ -3333,7 +3333,15 @@ CsmVgaPresentIfDirty (
   CSM_U32  *Dst;
   CSM_U32  DstCap;
 
-  if (!M || (!M->Vga.Dirty && !(M->Vga.VbeEnabled && M->Vga.LfbTlbMapped)) || !M->Host.PresentFb || !M->Vram) {
+  if (!M || !M->Host.PresentFb || !M->Vram) {
+    return;
+  }
+
+  // A different vCPU may be programming the DISPI registers. Take the
+  // geometry together, then release the lock before calling the host.
+  CsmDevLock (M);
+  if (!M->Vga.Dirty && !(M->Vga.VbeEnabled && M->Vga.LfbTlbMapped)) {
+    CsmDevUnlock (M);
     return;
   }
 
@@ -3352,6 +3360,7 @@ CsmVgaPresentIfDirty (
     CSM_U32  Y;
     CSM_U32  X;
 
+    CsmDevUnlock (M);
     if (W == 0 || H == 0 || BppBy == 0) {
       return;
     }
@@ -3424,6 +3433,8 @@ CsmVgaPresentIfDirty (
     M->Host.PresentFb (M->Host.Ctx, Dst, W, H, W);
     return;
   }
+
+  CsmDevUnlock (M);
 
   // VGA Planar 640x480x16 (Mode 12h) or 320x200x256 (Mode 13h) when Graphics Mode bit is set
   if ((M->Vga.Gc[6] & 0x01u) != 0u) {
@@ -3617,6 +3628,15 @@ VgaIoWrite (
             CSM_U32  W   = (V->BgaRegs[1] > 0) ? V->BgaRegs[1] : 640u;
             CSM_U32  H   = (V->BgaRegs[2] > 0) ? V->BgaRegs[2] : 480u;
             CSM_U32  Bpp = (V->BgaRegs[3] > 0) ? V->BgaRegs[3] : 32u;
+            // A newly enabled mode starts with tightly packed rows.
+            // Keeping the wider pitch here shears a restored desktop.
+            if (!V->VbeEnabled) {
+              V->BgaRegs[5] = 0;
+              V->BgaRegs[6] = (CSM_U16)W;
+              V->BgaRegs[7] = (CSM_U16)H;
+              V->BgaRegs[8] = 0;
+              V->BgaRegs[9] = 0;
+            }
             CsmVgaSetMode (M, W, H, Bpp, CSM_TRUE);
             if ((Val & 0x0080u) == 0 && M->Vram != NULL) {
               CSM_U64  Bytes = (CSM_U64)W * (CSM_U64)H * (CSM_U64)((Bpp + 7u) / 8u);
@@ -3628,7 +3648,7 @@ VgaIoWrite (
           } else {
             CsmVgaSetMode (M, 640u, 400u, 32u, CSM_FALSE);
           }
-        } else if (V->BgaIndex == 8u || V->BgaIndex == 9u) {
+        } else if (V->BgaIndex == 6u || V->BgaIndex == 8u || V->BgaIndex == 9u) {
           V->Dirty = CSM_TRUE;
         }
       }
