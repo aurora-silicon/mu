@@ -74,6 +74,14 @@ class TestBiosConfigNvramSync(unittest.TestCase):
             before_console.index("HaveBiosCfg = AuroraLoadBiosConfig (&BiosCfg);"),
         )
 
+        # Regression guard: Banner must be zero-initialized before FastBoot / BootSplashLogo=0
+        # skips AuroraDrawBootCornerBanner() and later calls AuroraClearBootCornerBanner(&Banner).
+        check_boot_req = bds.split("\nAuroraCheckBiosBootRequest (", 1)[1].split("\nSTATIC\n", 1)[0]
+        self.assertLess(
+            check_boot_req.index("ZeroMem (&Banner, sizeof (Banner));"),
+            check_boot_req.index("AuroraClearBootCornerBanner (&Banner);"),
+        )
+
     def test_host_build_and_run_passes(self) -> None:
         self.assertTrue(SOURCE.is_file(), f"missing {SOURCE}")
         self.assertTrue(HEADER.is_file(), f"missing {HEADER}")

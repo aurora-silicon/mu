@@ -3036,6 +3036,8 @@ AuroraCheckBiosBootRequest (
   UINT32                   TimeoutMs  = 0;
   UINT32                   ElapsedMs  = 0;
 
+  ZeroMem (&Banner, sizeof (Banner));
+
   // 0. Direct-to-BIOS build flag (e.g. interactive BIOS showcase boot).
   if (FixedPcdGetBool (PcdAuroraBootToBios)) {
     DEBUG ((DEBUG_ERROR, "[Bds] PcdAuroraBootToBios=TRUE -> entering Aurora UEFI Setup\n"));
