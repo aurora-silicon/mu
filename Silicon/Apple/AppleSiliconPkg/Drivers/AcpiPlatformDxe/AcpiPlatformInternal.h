@@ -21,13 +21,6 @@ AppleAnsAddMemoryResource (
   IN UINT64                  Length
   );
 
-#if NTASI_ENABLE_DISPLAY_ACPI_PUBLICATION && (NTASI_GPU_ACPI_HID != 24)
-EFI_STATUS
-NtasiInstallDisplayTable (
-  IN EFI_ACPI_TABLE_PROTOCOL  *AcpiTable
-  );
-#endif
-
 #if NTASI_GPU_RESOURCE_PROFILE
 EFI_STATUS
 NtasiPublishGpuIfEnabled (

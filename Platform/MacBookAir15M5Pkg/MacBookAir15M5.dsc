@@ -12,6 +12,7 @@
   DEFINE T8142_BOARD_PKG         = J815BoardPkg
   SECURE_BOOT_ENABLE             = TRUE
   DEFINE T8142_SYSTEM_MEMORY_SIZE = 0x800000000
+  DEFINE APPLE_PLATFORM_LEGACY_FEATURE_FLAGS = FALSE
   # Platform/Features.py (Tools/mu-build j815) enables the Windows feature set
   # (storage, battery, t8142-windows) while keeping NTASI_J813_DISPLAY_DEVICE=FALSE.
   DEFINE NTASI_ENABLE_N1_BUS          = FALSE
@@ -32,25 +33,10 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber|"Mac17,4"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku|"MacBook Air (Mac17,4)"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosDisplayProductName|TRUE
-  # Boot Windows deterministically. The J815's internal ESP is shared with Linux,
-  # whose \EFI\BOOT\BOOTAA64.EFI (GRUB) MsBootPolicy otherwise reaches first.
-  # With this TRUE, the HDD boot element boots \EFI\Microsoft\Boot\bootmgfw.efi
-  # only and skips every filesystem that lacks it, as on the M4 Airs.
-  gAppleSiliconPkgTokenSpaceGuid.PcdForceWindowsBootManager|TRUE
+  # PcdForceWindowsBootManager|TRUE is inherited from ApplePlatformDefaults.post.dsc.inc
+  # so the shared Linux/Windows ESP deterministically boots \EFI\Microsoft\Boot\bootmgfw.efi.
 !include MacBookAirFamilyPkg/T8142MacBookAir.dsc.inc
 
 [PcdsFixedAtBuild.common]
   # Deliberately after the !includes so machine console scaling wins over family defaults.
   gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor|2
-
-[BuildOptions.common]
-  #
-  # J815 ASL feature switches reach the ASL preprocessor through this one ASLPP_FLAGS line;
-  # a second ASLPP_FLAGS line would replace it rather than append.
-  #
-  DEFINE J815_ASL_BASE = -DNTASI_J815_ASL=1
-  DEFINE J815_ASL_AUDIO = -DNTASI_J815_ASL=1
-!if $(NTASI_J813_AUDIO) == TRUE
-  DEFINE J815_ASL_AUDIO = -DNTASI_J813_AUDIO=1
-!endif
-  GCC:*_*_AARCH64_ASLPP_FLAGS = $(J815_ASL_BASE) $(J815_ASL_AUDIO)

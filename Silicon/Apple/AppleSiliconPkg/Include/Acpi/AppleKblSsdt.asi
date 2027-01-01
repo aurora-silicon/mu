@@ -1,0 +1,145 @@
+/** @file
+  Shared Apple Silicon Keyboard Backlight (FPWM) SSDT template (NTAS0051).
+
+  Include from a board package's AcpiTables/KBL.asl after defining:
+    #define APPLE_KBL_OEM_TABLE_ID   "<OEM table ID, e.g. J813KBL>"
+    #define APPLE_KBL_PWM_BASE       <64-bit FPWM register base>
+    #define APPLE_KBL_PWM_LIMIT      <64-bit FPWM inclusive end>
+    #define APPLE_KBL_PMGR0_BASE     <64-bit PMGR window 0 base>
+    #define APPLE_KBL_PMGR0_LIMIT    <64-bit PMGR window 0 inclusive end>
+
+  Optional overrides:
+    #define APPLE_KBL_OEM_ID         "Apple" (or "AURORA")
+    #define APPLE_KBL_PWM_SIZE       0x0000000000004000
+    #define APPLE_KBL_PMGR0_SIZE     0x0000000000000004
+    #define APPLE_KBL_PMGR1_BASE     <optional 3rd window PMGR parent base>
+    #define APPLE_KBL_PMGR1_LIMIT    <optional 3rd window inclusive end>
+    #define APPLE_KBL_PMGR1_SIZE     0x0000000000000004
+    #define APPLE_KBL_PS_SIO_OFFSET  <optional legacy _DSD ps_sio offset>
+    #define APPLE_KBL_PS_FPWM0_OFFSET <optional legacy _DSD ps_fpwm0 offset>
+    #define APPLE_KBL_STATIC_STA     1 (Name (_STA, 0x0F) before _CRS vs Method)
+
+  Copyright (c) 2026 Aurora Silicon
+  SPDX-License-Identifier: BSD-2-Clause-Patent OR MIT
+**/
+
+#ifndef APPLE_KBL_OEM_TABLE_ID
+#error "Define APPLE_KBL_OEM_TABLE_ID before including Acpi/AppleKblSsdt.asi"
+#endif
+
+#ifndef APPLE_KBL_PWM_BASE
+#error "Define APPLE_KBL_PWM_BASE before including Acpi/AppleKblSsdt.asi"
+#endif
+
+#ifndef APPLE_KBL_PWM_LIMIT
+#error "Define APPLE_KBL_PWM_LIMIT before including Acpi/AppleKblSsdt.asi"
+#endif
+
+#ifndef APPLE_KBL_PMGR0_BASE
+#error "Define APPLE_KBL_PMGR0_BASE before including Acpi/AppleKblSsdt.asi"
+#endif
+
+#ifndef APPLE_KBL_PMGR0_LIMIT
+#error "Define APPLE_KBL_PMGR0_LIMIT before including Acpi/AppleKblSsdt.asi"
+#endif
+
+#ifndef APPLE_KBL_OEM_ID
+#define APPLE_KBL_OEM_ID  "Apple"
+#endif
+
+#ifndef APPLE_KBL_PWM_SIZE
+#define APPLE_KBL_PWM_SIZE  0x0000000000004000
+#endif
+
+#ifndef APPLE_KBL_PMGR0_SIZE
+#define APPLE_KBL_PMGR0_SIZE  0x0000000000000004
+#endif
+
+#ifndef APPLE_KBL_PMGR1_SIZE
+#define APPLE_KBL_PMGR1_SIZE  0x0000000000000004
+#endif
+
+DefinitionBlock ("KBL.aml", "SSDT", 0x02, APPLE_KBL_OEM_ID, APPLE_KBL_OEM_TABLE_ID, 0x00000001)
+{
+    Scope (\_SB)
+    {
+        Device (KBL0)
+        {
+            Name (_HID, "NTAS0051")
+            Name (_UID, Zero)
+            Name (_CCA, One)
+#ifdef APPLE_KBL_STATIC_STA
+            Name (_STA, 0x0F)
+#endif
+
+            Name (_CRS, ResourceTemplate ()
+            {
+                QWordMemory (
+                    ResourceConsumer,
+                    PosDecode,
+                    MinFixed,
+                    MaxFixed,
+                    NonCacheable,
+                    ReadWrite,
+                    0x0000000000000000,
+                    APPLE_KBL_PWM_BASE,
+                    APPLE_KBL_PWM_LIMIT,
+                    0x0000000000000000,
+                    APPLE_KBL_PWM_SIZE
+                    )
+                QWordMemory (
+                    ResourceConsumer,
+                    PosDecode,
+                    MinFixed,
+                    MaxFixed,
+                    NonCacheable,
+                    ReadWrite,
+                    0x0000000000000000,
+                    APPLE_KBL_PMGR0_BASE,
+                    APPLE_KBL_PMGR0_LIMIT,
+                    0x0000000000000000,
+                    APPLE_KBL_PMGR0_SIZE
+                    )
+#ifdef APPLE_KBL_PMGR1_BASE
+                QWordMemory (
+                    ResourceConsumer,
+                    PosDecode,
+                    MinFixed,
+                    MaxFixed,
+                    NonCacheable,
+                    ReadWrite,
+                    0x0000000000000000,
+                    APPLE_KBL_PMGR1_BASE,
+                    APPLE_KBL_PMGR1_LIMIT,
+                    0x0000000000000000,
+                    APPLE_KBL_PMGR1_SIZE
+                    )
+#endif
+            })
+
+            Name (_DSD, Package ()
+            {
+                ToUUID ("daffd814-6eba-4d8c-8a91-bc9bbf4aa301"),
+                Package ()
+                {
+                    Package () { "ntasp,kbl-pwm-clock-hz", 24000000 },
+                    Package () { "ntasp,kbl-pwm-period-ns", 40000 },
+                    Package () { "ntasp,kbl-max-brightness", 255 },
+#ifdef APPLE_KBL_PS_SIO_OFFSET
+                    Package () { "ntasp,kbl-ps-sio-offset", APPLE_KBL_PS_SIO_OFFSET },
+                    Package () { "ntasp,kbl-ps-fpwm0-offset", APPLE_KBL_PS_FPWM0_OFFSET },
+#endif
+                    Package () { "ntasp,preboot-owner", "none" },
+                    Package () { "ntasp,preboot-handoff-required", Zero }
+                }
+            })
+
+#ifndef APPLE_KBL_STATIC_STA
+            Method (_STA, 0, NotSerialized)
+            {
+                Return (0x0F)
+            }
+#endif
+        }
+    }
+}

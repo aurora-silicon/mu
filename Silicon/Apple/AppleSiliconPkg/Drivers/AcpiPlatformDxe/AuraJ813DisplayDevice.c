@@ -26,8 +26,6 @@ AppleJ813DisplayTableAdmitted (
   IN       UINTN                        Size
   )
 {
-  UINT32  Value;
-
   if (!AuraAcpiTableHeaderValid (Table, Size)) {
     return FALSE;
   }
@@ -36,24 +34,9 @@ AppleJ813DisplayTableAdmitted (
     return TRUE;
   }
 
-  /* Selection, not successful GPU publication: failure cannot republish a
-   * second owner. BasicDisplay retains the POST framebuffer. */
-  if (AppleJ813UnifiedDisplaySelected () ||
-      !FixedPcdGetBool (PcdAppleJ813DisplayDevice)) {
-    return FALSE;
-  }
-
-  Value = 0;
-  if (!AuraDtReadU32 ("/chosen", "chip-id", &Value) || (Value != 0x8142)) {
-    DEBUG ((DEBUG_ERROR, "Aura J813 display: not T8142 (chip-id 0x%x); AURA8180 withheld\n", Value));
-    return FALSE;
-  }
-
-  if (!AuraDtHasDisplayPairWithCompatible ()) {
-    DEBUG ((DEBUG_ERROR, "Aura J813 display: ADT has no dcp/disp0; AURA8180 withheld\n"));
-    return FALSE;
-  }
-
-  DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura J813 display: publishing AURA8180\n"));
-  return TRUE;
+  /* Legacy split display SSDT (AURA818D) is retired: internal DCP scanout is
+   * owned exclusively by unified AURAAGX0/AURA8171 (GPUF/GPUP). Always
+   * withhold fail-closed so no phantom unbound device is exposed. */
+  DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura J813 display: withholding retired legacy split display SSDT\n"));
+  return FALSE;
 }

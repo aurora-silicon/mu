@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Offline check of the J813 DCP SSDT: DISP.asl compiled by iasl, its _CRS
-parsed independently and compared with the AppleDisplay contract, and the
-real admission code run against fixture ADTs."""
+"""Offline check of the J813 DCP display windows inside unified GPUF.asl
+(AURAAGX0 / _CID AURA8171) and fail-closed withholding of retired AURA818D in
+AuraJ813DisplayDevice.c."""
 import argparse
 import hashlib
 import json
@@ -15,9 +15,8 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 TABLES = ROOT / "Platform/J813BoardPkg/AcpiTables"
-ASL = TABLES / "DISP.asl"
+ASL = TABLES / "GPUF.asl"
 SOURCE = ROOT / "Silicon/Apple/AppleSiliconPkg/Drivers/AcpiPlatformDxe/AuraJ813DisplayDevice.c"
-# The display-owner selection the admission code consults (no marker: legacy).
 SELECTION = SOURCE.with_name("AuraJ813UnifiedDisplay.c")
 
 # AppleDisplayJ813Core.h role order; t8142-j813-display.dtsi (linux e50ba38).
@@ -61,7 +60,7 @@ def descriptors(table):
 
 def crs_items(table):
     """Walk the _CRS resource template item by item (ACPI 6.4.1/6.4.3).
-    Returns [(kind, bytes)]; kind is 'qword-memory', 'end' or 'other:<tag>'."""
+    Returns [(kind, bytes)]; kind is 'qword-memory', 'interrupt', 'end' or 'other:<tag>'."""
     at = table.find(b"_CRS")
     assert at > 0 and table[at + 4] == 0x11, "_CRS is not a Buffer"
     i = at + 5
@@ -74,7 +73,12 @@ def crs_items(table):
         tag = table[i]
         if tag & 0x80:
             length = 3 + struct.unpack_from("<H", table, i + 1)[0]
-            kind = "qword-memory" if tag == 0x8A and table[i + 3] == 0 else f"other:{tag:#x}"
+            if tag == 0x8A and table[i + 3] == 0:
+                kind = "qword-memory"
+            elif tag == 0x89:
+                kind = "interrupt"
+            else:
+                kind = f"other:{tag:#x}"
         else:
             length = 1 + (tag & 7)
             kind = "end" if (tag >> 3) == 0x0F else f"other:{tag:#x}"
@@ -89,6 +93,12 @@ def contract_from_header(path):
     values = dict(re.findall(r"#define (ASI_J813_\w+) UINT64_C\((0x[0-9a-fA-F]+)\)", text))
     return [(name, int(values[f"ASI_J813_{name}_BASE"], 16),
              int(values[f"ASI_J813_{name}_LENGTH"], 16)) for name, _, _ in EXPECTED]
+
+
+def synthetic_retired_disp_ssdt():
+    hdr = bytearray(struct.pack("<4sIBB6s8sI4sI", b"SSDT", 36, 2, 0, b"AURORA", b"AURA818D", 1, b"AURA", 1))
+    hdr[9] = (-sum(hdr)) & 0xFF
+    return bytes(hdr)
 
 
 def main():
@@ -116,21 +126,24 @@ def main():
         assert ok, what
 
     try:
-        check(run(["iasl", "-p", out / "DISP", ASL], "iasl-disp.log") == 0, "DISP.asl compiles")
-        table = (out / "DISP.aml").read_bytes()
+        check(not (TABLES / "DISP.asl").exists(), "legacy split DISP.asl retired")
+        check(not (TABLES / "GPU.asl").exists(), "legacy split GPU.asl retired")
+        check(run(["iasl", "-vw", "6035", "-p", out / "GPUF", ASL], "iasl-gpuf.log") == 0, "GPUF.asl compiles")
+        table = (out / "GPUF.aml").read_bytes()
         report["aml_sha256"] = hashlib.sha256(table).hexdigest()
-        check(table[:4] == b"SSDT" and table[16:24] == b"AURA818D", "SSDT AURA818D")
-        check(b"AURA8180" in table, "_HID AURA8180")
+        check(table[:4] == b"SSDT" and table[16:24] == b"AURA817F", "SSDT AURA817F")
+        check(b"AURAAGX0" in table and b"AURA8171" in table, "_HID AURAAGX0 / _CID AURA8171")
         memory = descriptors(table)
         items = crs_items(table)
         report["crs_items"] = [kind for kind, _ in items]
-        check([kind for kind, _ in items] == ["qword-memory"] * len(EXPECTED) + ["end"],
-              "_CRS holds only the QWord memory windows (no interrupt)")
-        check(len(memory) == len(EXPECTED), f"{len(memory)} memory windows")
-        for (mn, mx, ln), (name, base, size) in zip(memory, EXPECTED):
+        check([kind for kind, _ in items] == ["qword-memory"] * (9 + len(EXPECTED)) + ["interrupt", "end"],
+              "_CRS holds 9 GPU + 7 DCP QWord windows and 1 Interrupt descriptor")
+        check(len(memory) == 9 + len(EXPECTED), f"{len(memory)} memory windows")
+        disp_memory = memory[9:]
+        for (mn, mx, ln), (name, base, size) in zip(disp_memory, EXPECTED):
             check((mn, mx, ln) == (base, base + size - 1, size), f"{name} {base:#x}+{size:#x}")
         spans = sorted((b, b + s, n) for n, b, s in EXPECTED)
-        check(all(a[1] <= b[0] for a, b in zip(spans, spans[1:])), "windows do not overlap")
+        check(all(a[1] <= b[0] for a, b in zip(spans, spans[1:])), "display windows do not overlap")
         by_name = {n: (b, s) for n, b, s in EXPECTED}
         for sub, base, size, parent in INSIDE:
             pb, ps = by_name[parent]
@@ -139,13 +152,13 @@ def main():
             check(contract_from_header(args.contract) == EXPECTED,
                   "matches AppleDisplayJ813Core.h")
             report["contract_sha256"] = sha(args.contract)
-        # No overlap with the GPU device's fixed windows in the same image.
-        check(run(["iasl", "-p", out / "GPU", TABLES / "GPU.asl"], "iasl-gpu.log") == 0,
-              "GPU.asl compiles")
-        gpu = descriptors((out / "GPU.aml").read_bytes())
-        fixed = [(mn, mx) for mn, mx, _ in gpu if mn < (1 << 60)]
-        check(all(mx < b or e <= mn for mn, mx in fixed for b, e, _ in spans),
-              "no overlap with AURA8170 fixed windows")
+        # No overlap between the 3 fixed GPU MMIO windows (0..2) and the 7 DCP windows (9..15).
+        fixed_gpu = [(mn, mx) for mn, mx, _ in memory[:9] if mn < (1 << 60)]
+        check(all(mx < b or e <= mn for mn, mx in fixed_gpu for b, e, _ in spans),
+              "no overlap between GPU fixed MMIO and DCP windows")
+
+        retired_aml = out / "retired-AURA818D.aml"
+        retired_aml.write_bytes(synthetic_retired_disp_ssdt())
 
         cc = os.environ.get("CC", "clang")
         for pcd in (1, 0):
@@ -157,8 +170,8 @@ def main():
                        HERE / "harness.c", SOURCE, SELECTION, "-o", binary],
                       f"build-pcd{pcd}.log") == 0,
                   f"harness builds with PCD {pcd}")
-            check(run([binary, out / "DISP.aml"], f"run-pcd{pcd}.log") == 0,
-                  f"admission cases pass with PCD {pcd}")
+            check(run([binary, retired_aml], f"run-pcd{pcd}.log") == 0,
+                  f"fail-closed withholding checks pass with PCD {pcd}")
             log = (out / f"run-pcd{pcd}.log").read_text()
             report[f"admission_checks_pcd{pcd}"] = int(log.strip().splitlines()[-1].split()[-1])
         report["resources"] = [{"role": n, "base": hex(b), "size": hex(s)} for n, b, s in EXPECTED]

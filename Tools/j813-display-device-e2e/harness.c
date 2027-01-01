@@ -1,11 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * Host harness for AcpiPlatformDxe/AuraJ813DisplayDevice.c. Feeds the real
- * DISP.aml (compiled by run.py with iasl) through
- * AppleJ813DisplayTableAdmitted() with a fixture ADT, one fault per case.
- * The table is never patched, so every admitted copy must equal the input.
+ * Host harness for AcpiPlatformDxe/AuraJ813DisplayDevice.c. Verifies that any
+ * retired split AURA818D SSDT is withheld fail-closed regardless of PCD or ADT
+ * state, while unrelated SSDTs pass through untouched.
  *
- * usage: harness <DISP.aml>
+ * usage: harness <retired-AURA818D.aml>
  */
 #include <Uefi.h>
 #include <IndustryStandard/Acpi.h>
@@ -18,8 +17,6 @@
 BOOLEAN AppleJ813DisplayTableAdmitted(const EFI_ACPI_DESCRIPTION_HEADER *Table,
                                       UINTN Size);
 
-/* No /chosen aura,windows-unified-display-v1 marker: AuraJ813UnifiedDisplay.c
- * keeps the legacy AURA8180 selection this harness checks. */
 dt_node_t *dt_get(const char *name)
 {
     (void)name;
@@ -76,7 +73,6 @@ static struct prop props[] = {
     {"/arm-io/disp0", "compatible", 0x70736964, 4, 1}, /* "disp" */
 };
 #define NPROPS (sizeof(props) / sizeof(props[0]))
-static struct prop saved[NPROPS];
 static uint8_t scratch[NPROPS][4];
 
 void *dt_get_prop(const char *device, const char *prop, size_t *size)
@@ -90,16 +86,6 @@ void *dt_get_prop(const char *device, const char *prop, size_t *size)
         }
     return NULL;
 }
-
-#if HOST_PCD_PcdAppleJ813DisplayDevice
-static struct prop *find(const char *node, const char *name)
-{
-    for (size_t i = 0; i < NPROPS; i++)
-        if (!strcmp(props[i].node, node) && !strcmp(props[i].name, name))
-            return &props[i];
-    abort();
-}
-#endif
 
 static uint8_t *aml;
 static size_t aml_size;
@@ -128,45 +114,21 @@ int main(int argc, char **argv)
         return 2;
     }
     fclose(f);
-    memcpy(saved, props, sizeof(props));
 
-#if HOST_PCD_PcdAppleJ813DisplayDevice
-    check(try_table(copy, aml_size) == 1 && memcmp(copy, aml, aml_size) == 0,
-          "J813 with ADT dcp/disp0: admitted, unchanged");
-
-#define CASE(mutation, what)                          \
-    do                                                \
-    {                                                 \
-        memcpy(props, saved, sizeof(props));          \
-        mutation;                                     \
-        check(try_table(copy, aml_size) == 0, what);  \
-    } while (0)
-    CASE(find("/chosen", "chip-id")->value = 0x8152, "other chip: withheld");
-    CASE(find("/chosen", "chip-id")->present = 0, "no chip-id: withheld");
-    CASE(find("/chosen", "chip-id")->width = 8, "malformed chip-id: withheld");
-    memcpy(props, saved, sizeof(props));
-    find("/chosen", "board-id")->value = 0x26;
-    check(try_table(copy, aml_size) == 1 && memcmp(copy, aml, aml_size) == 0,
-          "other T8142 board (J815) with ADT dcp/disp0: admitted, unchanged");
-    CASE(find("/arm-io/dcp", "compatible")->present = 0, "no ADT dcp: withheld");
-    CASE(find("/arm-io/disp0", "compatible")->present = 0, "no ADT disp0: withheld");
-    CASE(find("/arm-io/dcp", "compatible")->width = 0, "empty dcp compatible: withheld");
-    memcpy(props, saved, sizeof(props));
-    check(try_table(copy, aml_size - 1) == 0, "table longer than buffer: withheld");
+    check(try_table(copy, aml_size) == 0 && memcmp(copy, aml, aml_size) == 0,
+          "retired AURA818D withheld fail-closed and untouched");
+    check(try_table(copy, aml_size - 1) == 0,
+          "truncated AURA818D withheld fail-closed");
     {
         /* Any other table passes through untouched. */
         EFI_ACPI_DESCRIPTION_HEADER other = {0};
         memcpy(&other.Signature, "SSDT", 4);
-        memcpy(&other.OemTableId, "AURA817G", 8);
+        memcpy(&other.OemTableId, "AURA817F", 8);
         other.Length = sizeof(other);
-        props[0].value = 0x8103; /* even on another machine */
         check(AppleJ813DisplayTableAdmitted(&other, sizeof(other)) == 1,
-              "other tables pass through");
+              "non-AURA818D tables pass through");
     }
-#else
-    check(try_table(copy, aml_size) == 0 && memcmp(copy, aml, aml_size) == 0,
-          "PcdAppleJ813DisplayDevice FALSE: withheld and untouched");
-#endif
+
     printf("RESULT %s %d\n", failures ? "FAIL" : "PASS", checks);
     free(copy);
     free(aml);

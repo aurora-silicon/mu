@@ -78,7 +78,7 @@ def _usb3_pipe_mask(on):
 
 
 DERIVED = {
-    "BLD_*_NTASI_GPU_ACPI_HID": lambda on: "24" if "gpu-acpi" in on else "23",
+    "BLD_*_NTASI_GPU_ACPI_HID": lambda on: "24",
     "BLD_*_NTASI_USB3_PIPE_SWITCH_PORT_MASK": _usb3_pipe_mask,
     # A routed mux switch is only ever correct on a port m1n1 has brought a
     # tunnel up on, so it is off unless something asks. 0x0 makes the Mu driver

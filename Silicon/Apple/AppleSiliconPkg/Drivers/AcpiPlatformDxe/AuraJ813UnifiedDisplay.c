@@ -2,13 +2,12 @@
 /*
  * J813 display ownership selection.
  *
- * The legacy selection (AURA8170 render GPU + AURA8180 DCP) is the default.
- * The unified selection (AURA8171, both resource sets in one device) needs an
- * image built with PcdAppleJ813UnifiedDisplay and the host's
- * aura,windows-unified-display-v1 marker in /chosen holding exactly a 4-byte
- * little-endian 1.  Anything else keeps the legacy selection.  The ADT is
- * read once and the answer latched, so the display table (stored first) and
- * the two GPU tables can never disagree.
+ * The unified selection (AURAAGX0 / _CID AURA8171, both GPU and DCP resource
+ * sets in one device) requires an image built with PcdAppleJ813UnifiedDisplay
+ * and the host's aura,windows-unified-display-v1 marker in /chosen holding
+ * exactly a 4-byte little-endian 1. Anything else withholds AURA8171 so
+ * Windows falls back cleanly to BasicDisplay. The ADT is read once and the
+ * answer latched, so all GPU/display admission helpers agree.
  */
 #include <Uefi.h>
 #include <Library/AppleDTLib.h>
@@ -34,7 +33,7 @@ ReadSelection (
 
   State = AuraGpuReadUnifiedMarkerState (&Length, &Value);
   if (State == AuraUnifiedMarkerAbsent) {
-    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura display: no unified marker; legacy AURA8170/AURA8180 selection\n"));
+    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura display: no unified marker; unified AURA8171 withheld\n"));
     return FALSE;
   }
 
@@ -53,7 +52,7 @@ ReadSelection (
     return FALSE;
   }
 
-  DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura display: unified marker set; AURA8170/AURA8180 withheld, AURA8171 selected\n"));
+  DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura display: unified marker set; AURA8171 selected\n"));
   return TRUE;
 }
 
