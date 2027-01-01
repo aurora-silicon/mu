@@ -386,6 +386,151 @@ TestErrorPropagation (
   assert (AuroraSyncEspBiosConfigToNvramWithOps (&EspCfg, &Ops) == AURORA_BIOS_NVRAM_SYNC_ERROR);
 }
 
+static void
+TestInternalGptEspCandidateClassification (
+  void
+  )
+{
+  /* Only non-removable GPT ESP on internal storage qualifies. */
+  assert (AuroraIsInternalGptEspCandidate (TRUE, FALSE, TRUE, FALSE, FALSE));
+
+  /* Reject missing BlockIo, removable media, non-ESP FAT32, USB/SD/eMMC, RAM-disk/CDROM/FV. */
+  assert (!AuroraIsInternalGptEspCandidate (FALSE, FALSE, TRUE, FALSE, FALSE));
+  assert (!AuroraIsInternalGptEspCandidate (TRUE, TRUE, TRUE, FALSE, FALSE));
+  assert (!AuroraIsInternalGptEspCandidate (TRUE, FALSE, FALSE, FALSE, FALSE));
+  assert (!AuroraIsInternalGptEspCandidate (TRUE, FALSE, TRUE, TRUE, FALSE));
+  assert (!AuroraIsInternalGptEspCandidate (TRUE, FALSE, TRUE, FALSE, TRUE));
+}
+
+typedef struct {
+  BOOLEAN             HaveInternalEsp;
+  AURORA_BIOS_CONFIG  InternalEspCfg;
+  BOOLEAN             HaveNvram;
+  AURORA_BIOS_CONFIG  NvramCfg;
+  BOOLEAN             HaveFallbackMedia;
+  AURORA_BIOS_CONFIG  FallbackCfg;
+  UINTN               MirrorCalls;
+  AURORA_BIOS_CONFIG  MirroredCfg;
+} FAKE_LOAD_ENV;
+
+static BOOLEAN
+FakeLoadInternalEsp (
+  void                *Ctx,
+  AURORA_BIOS_CONFIG  *Cfg
+  )
+{
+  FAKE_LOAD_ENV  *Env = (FAKE_LOAD_ENV *)Ctx;
+
+  if (!Env->HaveInternalEsp) {
+    return FALSE;
+  }
+  *Cfg = Env->InternalEspCfg;
+  return TRUE;
+}
+
+static BOOLEAN
+FakeLoadNvram (
+  void                *Ctx,
+  AURORA_BIOS_CONFIG  *Cfg
+  )
+{
+  FAKE_LOAD_ENV  *Env = (FAKE_LOAD_ENV *)Ctx;
+
+  if (!Env->HaveNvram) {
+    return FALSE;
+  }
+  *Cfg = Env->NvramCfg;
+  return TRUE;
+}
+
+static BOOLEAN
+FakeLoadFallback (
+  void                *Ctx,
+  AURORA_BIOS_CONFIG  *Cfg
+  )
+{
+  FAKE_LOAD_ENV  *Env = (FAKE_LOAD_ENV *)Ctx;
+
+  if (!Env->HaveFallbackMedia) {
+    return FALSE;
+  }
+  *Cfg = Env->FallbackCfg;
+  return TRUE;
+}
+
+static void
+FakeMirror (
+  void                      *Ctx,
+  const AURORA_BIOS_CONFIG  *EspCfg
+  )
+{
+  FAKE_LOAD_ENV  *Env = (FAKE_LOAD_ENV *)Ctx;
+
+  Env->MirrorCalls++;
+  Env->MirroredCfg = *EspCfg;
+}
+
+static void
+TestLoadPrecedenceInternalEspThenNvramThenFallback (
+  void
+  )
+{
+  FAKE_LOAD_ENV                Env;
+  AURORA_BIOS_CONFIG_LOAD_OPS  Ops;
+  AURORA_BIOS_CONFIG           Out;
+  BOOLEAN                      Mirrored = FALSE;
+
+  memset (&Env, 0, sizeof (Env));
+  Ops.LoadInternalEsp   = FakeLoadInternalEsp;
+  Ops.LoadNvram         = FakeLoadNvram;
+  Ops.LoadFallbackMedia = FakeLoadFallback;
+  Ops.MirrorToNvram     = FakeMirror;
+  Ops.Ctx               = &Env;
+
+  /* 1. No internal ESP, persistent NVRAM has ExternalUsbBoot=0, USB stick tries ExternalUsbBoot=1:
+   *    NVRAM MUST win over removable media and nothing is mirrored. */
+  Env.HaveInternalEsp = FALSE;
+  Env.HaveNvram       = TRUE;
+  MakeValidConfig (&Env.NvramCfg);
+  Env.NvramCfg.ExternalUsbBoot = 0u;
+  FinalizeConfig (&Env.NvramCfg);
+
+  Env.HaveFallbackMedia = TRUE;
+  MakeValidConfig (&Env.FallbackCfg);
+  Env.FallbackCfg.ExternalUsbBoot = 1u;
+  FinalizeConfig (&Env.FallbackCfg);
+
+  assert (AuroraLoadBiosConfigWithOps (&Out, &Ops, &Mirrored) == AURORA_BIOS_CFG_SOURCE_NVRAM);
+  assert (Out.ExternalUsbBoot == 0u);
+  assert (Env.MirrorCalls == 0u);
+  assert (!Mirrored);
+
+  /* 2. Neither internal ESP nor NVRAM exists: fallback/removable media is used for this boot
+   *    and NEVER mirrored into persistent NVRAM. */
+  Env.HaveNvram = FALSE;
+  assert (AuroraLoadBiosConfigWithOps (&Out, &Ops, &Mirrored) == AURORA_BIOS_CFG_SOURCE_FALLBACK_MEDIA);
+  assert (Out.ExternalUsbBoot == 1u);
+  assert (Env.MirrorCalls == 0u);
+  assert (!Mirrored);
+
+  /* 3. Internal GPT ESP present: wins over both NVRAM and fallback, mirrors once per boot. */
+  Env.HaveInternalEsp = TRUE;
+  Env.HaveNvram       = TRUE;
+  MakeValidConfig (&Env.InternalEspCfg);
+  Env.InternalEspCfg.BootSplashLogo = 0u;
+  FinalizeConfig (&Env.InternalEspCfg);
+
+  assert (AuroraLoadBiosConfigWithOps (&Out, &Ops, &Mirrored) == AURORA_BIOS_CFG_SOURCE_INTERNAL_ESP);
+  assert (Out.BootSplashLogo == 0u);
+  assert (Env.MirrorCalls == 1u);
+  assert (Mirrored);
+  assert (memcmp (&Env.MirroredCfg, &Env.InternalEspCfg, sizeof (Out)) == 0);
+
+  /* Second call does not re-mirror. */
+  assert (AuroraLoadBiosConfigWithOps (&Out, &Ops, &Mirrored) == AURORA_BIOS_CFG_SOURCE_INTERNAL_ESP);
+  assert (Env.MirrorCalls == 1u);
+}
+
 int
 main (
   void
@@ -398,7 +543,9 @@ main (
   TestOversizedCorruptNvramReplaced ();
   TestInvalidEspConfigIgnored ();
   TestErrorPropagation ();
+  TestInternalGptEspCandidateClassification ();
+  TestLoadPrecedenceInternalEspThenNvramThenFallback ();
 
-  printf ("PASS: AuroraBiosConfig ESP->NVRAM sync host tests (7/7)\n");
+  printf ("PASS: AuroraBiosConfig ESP->NVRAM sync host tests (9/9)\n");
   return 0;
 }

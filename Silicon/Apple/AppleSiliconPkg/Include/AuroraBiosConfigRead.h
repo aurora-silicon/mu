@@ -197,6 +197,86 @@ AuroraSyncEspBiosConfigToNvramWithOps (
   return AURORA_BIOS_NVRAM_SYNC_UPDATED;
 }
 
+typedef enum {
+  AURORA_BIOS_CFG_SOURCE_NONE = 0,
+  AURORA_BIOS_CFG_SOURCE_INTERNAL_ESP,
+  AURORA_BIOS_CFG_SOURCE_NVRAM,
+  AURORA_BIOS_CFG_SOURCE_FALLBACK_MEDIA
+} AURORA_BIOS_CFG_SOURCE;
+
+typedef struct {
+  BOOLEAN  (*LoadInternalEsp)(
+    VOID                *Ctx,
+    AURORA_BIOS_CONFIG  *Cfg
+    );
+  BOOLEAN  (*LoadNvram)(
+    VOID                *Ctx,
+    AURORA_BIOS_CONFIG  *Cfg
+    );
+  BOOLEAN  (*LoadFallbackMedia)(
+    VOID                *Ctx,
+    AURORA_BIOS_CONFIG  *Cfg
+    );
+  VOID     (*MirrorToNvram)(
+    VOID                      *Ctx,
+    const AURORA_BIOS_CONFIG  *EspCfg
+    );
+  VOID     *Ctx;
+} AURORA_BIOS_CONFIG_LOAD_OPS;
+
+// Matches AppleEspNvramDxe InspectVolumeCandidate(): only non-removable GPT ESP
+// partitions on internal storage (rejecting USB/SD/eMMC and RAM-disk/CDROM/FV)
+// qualify as the trusted internal ESP for persistent NVRAM mirroring.
+static inline BOOLEAN
+AuroraIsInternalGptEspCandidate (
+  BOOLEAN  HasBlockIo,
+  BOOLEAN  RemovableMedia,
+  BOOLEAN  IsGptEsp,
+  BOOLEAN  HasExternalBus,
+  BOOLEAN  HasNonDiskMedia
+  )
+{
+  return (BOOLEAN)(HasBlockIo && !RemovableMedia && IsGptEsp && !HasExternalBus && !HasNonDiskMedia);
+}
+
+// Strict config load precedence:
+//   1. Internal GPT ESP \EFI\Aurora\bios.cfg (mirrored once into UEFI NVRAM)
+//   2. Persistent UEFI NVRAM AuroraBiosConfig variable
+//   3. Fallback / removable media \EFI\Aurora\bios.cfg (never mirrored)
+static inline AURORA_BIOS_CFG_SOURCE
+AuroraLoadBiosConfigWithOps (
+  AURORA_BIOS_CONFIG                 *Cfg,
+  const AURORA_BIOS_CONFIG_LOAD_OPS  *Ops,
+  BOOLEAN                            *MirroredToNvram
+  )
+{
+  if ((Cfg == NULL) || (Ops == NULL)) {
+    return AURORA_BIOS_CFG_SOURCE_NONE;
+  }
+
+  if ((Ops->LoadInternalEsp != NULL) && Ops->LoadInternalEsp (Ops->Ctx, Cfg)) {
+    if ((Ops->MirrorToNvram != NULL) &&
+        ((MirroredToNvram == NULL) || !(*MirroredToNvram)))
+    {
+      Ops->MirrorToNvram (Ops->Ctx, Cfg);
+      if (MirroredToNvram != NULL) {
+        *MirroredToNvram = TRUE;
+      }
+    }
+    return AURORA_BIOS_CFG_SOURCE_INTERNAL_ESP;
+  }
+
+  if ((Ops->LoadNvram != NULL) && Ops->LoadNvram (Ops->Ctx, Cfg)) {
+    return AURORA_BIOS_CFG_SOURCE_NVRAM;
+  }
+
+  if ((Ops->LoadFallbackMedia != NULL) && Ops->LoadFallbackMedia (Ops->Ctx, Cfg)) {
+    return AURORA_BIOS_CFG_SOURCE_FALLBACK_MEDIA;
+  }
+
+  return AURORA_BIOS_CFG_SOURCE_NONE;
+}
+
 #ifndef AURORA_BIOS_HOST_TEST
 static inline BOOLEAN
 AuroraReadBiosConfigFromNvram (

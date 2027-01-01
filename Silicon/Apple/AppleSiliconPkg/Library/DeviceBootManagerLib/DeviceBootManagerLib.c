@@ -16,6 +16,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 
 #include <Guid/EventGroup.h>
 #include <Guid/GlobalVariable.h>
+#include <Guid/Gpt.h>
 #include <Guid/ImageAuthentication.h>
 #include <Guid/MsBootMenuGuid.h>
 
@@ -29,6 +30,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Protocol/BlockIo.h>
 #include <Protocol/FirmwareVolume2.h>
 #include <Protocol/GraphicsOutput.h>
+#include <Protocol/PartitionInfo.h>
 #include <Protocol/PciIo.h>
 #include <Protocol/PxeBaseCode.h>
 #include <Protocol/SimpleFileSystem.h>
@@ -1559,62 +1561,120 @@ AuroraMirrorEspBiosConfigToNvram (
 
 STATIC
 BOOLEAN
+AuroraIsHandleInternalGptEsp (
+  IN EFI_HANDLE  Handle
+  )
+{
+  EFI_BLOCK_IO_PROTOCOL        *BlockIo        = NULL;
+  EFI_PARTITION_INFO_PROTOCOL  *PartInfo       = NULL;
+  EFI_DEVICE_PATH_PROTOCOL     *DevPath        = NULL;
+  EFI_DEVICE_PATH_PROTOCOL     *Node;
+  BOOLEAN                      HasBlockIo      = FALSE;
+  BOOLEAN                      RemovableMedia  = FALSE;
+  BOOLEAN                      IsGptEsp        = FALSE;
+  BOOLEAN                      HasExternalBus  = FALSE;
+  BOOLEAN                      HasNonDiskMedia = FALSE;
+
+  if (!EFI_ERROR (gBS->HandleProtocol (Handle, &gEfiBlockIoProtocolGuid, (VOID **)&BlockIo)) &&
+      (BlockIo != NULL) &&
+      (BlockIo->Media != NULL))
+  {
+    HasBlockIo     = TRUE;
+    RemovableMedia = BlockIo->Media->RemovableMedia;
+  }
+
+  if (!EFI_ERROR (gBS->HandleProtocol (Handle, &gEfiPartitionInfoProtocolGuid, (VOID **)&PartInfo)) &&
+      (PartInfo != NULL) &&
+      (PartInfo->Type == PARTITION_TYPE_GPT) &&
+      ((PartInfo->System == 1) ||
+       CompareGuid (&PartInfo->Info.Gpt.PartitionTypeGUID, &gEfiPartTypeSystemPartGuid)))
+  {
+    IsGptEsp = TRUE;
+  }
+
+  if (EFI_ERROR (gBS->HandleProtocol (Handle, &gEfiDevicePathProtocolGuid, (VOID **)&DevPath)) ||
+      (DevPath == NULL))
+  {
+    return FALSE;
+  }
+
+  for (Node = DevPath; !IsDevicePathEnd (Node); Node = NextDevicePathNode (Node)) {
+    UINT8  Type    = DevicePathType (Node);
+    UINT8  SubType = DevicePathSubType (Node);
+
+    if (Type == MESSAGING_DEVICE_PATH) {
+      if ((SubType == MSG_USB_DP) ||
+          (SubType == MSG_USB_CLASS_DP) ||
+          (SubType == MSG_USB_WWID_DP) ||
+          (SubType == MSG_SD_DP) ||
+          (SubType == MSG_EMMC_DP))
+      {
+        HasExternalBus = TRUE;
+      }
+    } else if (Type == MEDIA_DEVICE_PATH) {
+      if ((SubType == MEDIA_PIWG_FW_VOL_DP) ||
+          (SubType == MEDIA_PIWG_FW_FILE_DP) ||
+          (SubType == MEDIA_CDROM_DP) ||
+          (SubType == MEDIA_RAM_DISK_DP))
+      {
+        HasNonDiskMedia = TRUE;
+      }
+    }
+  }
+
+  return AuroraIsInternalGptEspCandidate (
+           HasBlockIo,
+           RemovableMedia,
+           IsGptEsp,
+           HasExternalBus,
+           HasNonDiskMedia
+           );
+}
+
+STATIC
+BOOLEAN
 AuroraScanSimpleFsForBiosConfig (
   OUT AURORA_BIOS_CONFIG  *Cfg,
-  OUT BOOLEAN             *FromInternalEsp OPTIONAL
+  IN  BOOLEAN             InternalGptEspOnly
   )
 {
   EFI_HANDLE  *Handles = NULL;
   UINTN       Count    = 0;
-  UINTN       Pass;
   UINTN       I;
   BOOLEAN     Found    = FALSE;
-
-  if (FromInternalEsp != NULL) {
-    *FromInternalEsp = FALSE;
-  }
 
   if (EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &Count, &Handles)) || Count == 0) {
     return FALSE;
   }
 
-  // Pass 0 scans internal non-removable filesystems before removable/USB media
-  // so plugged-in external media cannot shadow the internal ESP bios.cfg.
-  for (Pass = 0; Pass < 2u && !Found; Pass++) {
-    BOOLEAN  WantRemovable = (Pass == 1u);
+  for (I = 0; I < Count && !Found; I++) {
+    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs   = NULL;
+    EFI_FILE_PROTOCOL                *Root = NULL;
+    EFI_FILE_PROTOCOL                *File = NULL;
+    AURORA_BIOS_CONFIG               Tmp;
+    UINTN                            Sz    = sizeof (Tmp);
 
-    for (I = 0; I < Count && !Found; I++) {
-      EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs   = NULL;
-      EFI_FILE_PROTOCOL                *Root = NULL;
-      EFI_FILE_PROTOCOL                *File = NULL;
-      AURORA_BIOS_CONFIG               Tmp;
-      UINTN                            Sz    = sizeof (Tmp);
-
-      if (AuroraIsFsHandleRemovable (Handles[I]) != WantRemovable) {
-        continue;
-      }
-
-      if (EFI_ERROR (gBS->HandleProtocol (Handles[I], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs)) || Fs == NULL) {
-        continue;
-      }
-      if (EFI_ERROR (Fs->OpenVolume (Fs, &Root)) || Root == NULL) {
-        continue;
-      }
-      if (!EFI_ERROR (Root->Open (Root, &File, AURORA_BIOS_CONFIG_ESP_PATH, EFI_FILE_MODE_READ, 0)) && File != NULL) {
-        ZeroMem (&Tmp, sizeof (Tmp));
-        if (!EFI_ERROR (File->Read (File, &Sz, &Tmp)) &&
-            ((Sz == sizeof (Tmp)) || AuroraBiosConfigMigrateV8InPlace (&Tmp, Sz, AuroraBdsCrc32)) &&
-            AuroraBiosConfigValidateStruct (&Tmp)) {
-          CopyMem (Cfg, &Tmp, sizeof (Tmp));
-          if (FromInternalEsp != NULL) {
-            *FromInternalEsp = !WantRemovable;
-          }
-          Found = TRUE;
-        }
-        File->Close (File);
-      }
-      Root->Close (Root);
+    if (AuroraIsHandleInternalGptEsp (Handles[I]) != InternalGptEspOnly) {
+      continue;
     }
+
+    if (EFI_ERROR (gBS->HandleProtocol (Handles[I], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs)) || Fs == NULL) {
+      continue;
+    }
+    if (EFI_ERROR (Fs->OpenVolume (Fs, &Root)) || Root == NULL) {
+      continue;
+    }
+    if (!EFI_ERROR (Root->Open (Root, &File, AURORA_BIOS_CONFIG_ESP_PATH, EFI_FILE_MODE_READ, 0)) && File != NULL) {
+      ZeroMem (&Tmp, sizeof (Tmp));
+      if (!EFI_ERROR (File->Read (File, &Sz, &Tmp)) &&
+          ((Sz == sizeof (Tmp)) || AuroraBiosConfigMigrateV8InPlace (&Tmp, Sz, AuroraBdsCrc32)) &&
+          AuroraBiosConfigValidateStruct (&Tmp)) {
+        CopyMem (Cfg, &Tmp, sizeof (Tmp));
+        Found = TRUE;
+      }
+      File->Close (File);
+    }
+    Root->Close (Root);
   }
 
   FreePool (Handles);
@@ -1625,19 +1685,19 @@ STATIC
 BOOLEAN
 AuroraLoadEspBiosConfigInternal (
   OUT AURORA_BIOS_CONFIG  *Cfg,
-  OUT BOOLEAN             *FromInternalEsp OPTIONAL
+  IN  BOOLEAN             InternalGptEspOnly
   )
 {
   STATIC BOOLEAN  BlockIoConnected = FALSE;
 
-  if (AuroraScanSimpleFsForBiosConfig (Cfg, FromInternalEsp)) {
+  if (AuroraScanSimpleFsForBiosConfig (Cfg, InternalGptEspOnly)) {
     return TRUE;
   }
 
   if (!BlockIoConnected) {
     BlockIoConnected = TRUE;
     AuroraConnectBlockIoForEsp ();
-    if (AuroraScanSimpleFsForBiosConfig (Cfg, FromInternalEsp)) {
+    if (AuroraScanSimpleFsForBiosConfig (Cfg, InternalGptEspOnly)) {
       return TRUE;
     }
   }
@@ -1647,11 +1707,46 @@ AuroraLoadEspBiosConfigInternal (
 
 STATIC
 BOOLEAN
-AuroraLoadEspBiosConfig (
+AuroraLoadInternalEspBiosConfigOp (
+  IN  VOID                *Ctx,
   OUT AURORA_BIOS_CONFIG  *Cfg
   )
 {
-  return AuroraLoadEspBiosConfigInternal (Cfg, NULL);
+  (VOID)Ctx;
+  return AuroraLoadEspBiosConfigInternal (Cfg, TRUE);
+}
+
+STATIC
+BOOLEAN
+AuroraLoadNvramBiosConfigOp (
+  IN  VOID                *Ctx,
+  OUT AURORA_BIOS_CONFIG  *Cfg
+  )
+{
+  (VOID)Ctx;
+  return AuroraLoadNvramBiosConfig (Cfg);
+}
+
+STATIC
+BOOLEAN
+AuroraLoadFallbackMediaBiosConfigOp (
+  IN  VOID                *Ctx,
+  OUT AURORA_BIOS_CONFIG  *Cfg
+  )
+{
+  (VOID)Ctx;
+  return AuroraLoadEspBiosConfigInternal (Cfg, FALSE);
+}
+
+STATIC
+VOID
+AuroraMirrorEspBiosConfigOp (
+  IN VOID                      *Ctx,
+  IN CONST AURORA_BIOS_CONFIG  *EspCfg
+  )
+{
+  (VOID)Ctx;
+  AuroraMirrorEspBiosConfigToNvram (EspCfg);
 }
 
 STATIC
@@ -1660,39 +1755,22 @@ AuroraLoadBiosConfig (
   OUT AURORA_BIOS_CONFIG  *Cfg
   )
 {
-  AURORA_BIOS_CONFIG  Tmp;
-  UINTN               VarSize         = sizeof (Tmp);
-  BOOLEAN             FromInternalEsp = FALSE;
-  EFI_STATUS          Status;
+  AURORA_BIOS_CONFIG_LOAD_OPS  Ops;
 
-  // Unify precedence with AuroraBios.c and AuroraCsmUefiHost.c: ESP bios.cfg
-  // first, then UEFI NVRAM variable. Mirror an internal ESP bios.cfg into
-  // UEFI NVRAM once per boot so NVRAM-only readers (GraphicsConsoleDxe,
-  // MsBootPolicy, MsBootPolicyLib) see offline edits to \EFI\Aurora\bios.cfg
-  // and AppleEspNvramDxe persists them on flush when changed.
-  if (AuroraLoadEspBiosConfigInternal (Cfg, &FromInternalEsp)) {
-    if (FromInternalEsp && !mEspBiosConfigSyncedToNvram) {
-      AuroraMirrorEspBiosConfigToNvram (Cfg);
-    }
-    return TRUE;
-  }
+  // Precedence:
+  // 1. Internal GPT ESP \EFI\Aurora\bios.cfg (mirrored once into UEFI NVRAM so
+  //    NVRAM-only readers see offline edits and AppleEspNvramDxe persists them).
+  // 2. Persistent UEFI NVRAM variable AuroraBiosConfig (never shadowed by USB).
+  // 3. Fallback / removable media \EFI\Aurora\bios.cfg (only when neither
+  //    internal GPT ESP nor persistent NVRAM exists; never mirrored to NVRAM).
+  Ops.LoadInternalEsp   = AuroraLoadInternalEspBiosConfigOp;
+  Ops.LoadNvram         = AuroraLoadNvramBiosConfigOp;
+  Ops.LoadFallbackMedia = AuroraLoadFallbackMediaBiosConfigOp;
+  Ops.MirrorToNvram     = AuroraMirrorEspBiosConfigOp;
+  Ops.Ctx               = NULL;
 
-  ZeroMem (&Tmp, sizeof (Tmp));
-  Status = gRT->GetVariable (
-                  AURORA_BIOS_CONFIG_VAR_NAME,
-                  &mAuroraBiosConfigGuid,
-                  NULL,
-                  &VarSize,
-                  &Tmp
-                  );
-  if (!EFI_ERROR (Status) &&
-      ((VarSize == sizeof (Tmp)) || AuroraBiosConfigMigrateV8InPlace (&Tmp, VarSize, AuroraBdsCrc32)) &&
-      AuroraBiosConfigValidateStruct (&Tmp)) {
-    CopyMem (Cfg, &Tmp, sizeof (Tmp));
-    return TRUE;
-  }
-
-  return FALSE;
+  return AuroraLoadBiosConfigWithOps (Cfg, &Ops, &mEspBiosConfigSyncedToNvram) !=
+         AURORA_BIOS_CFG_SOURCE_NONE;
 }
 
 STATIC
@@ -2965,7 +3043,7 @@ AuroraCheckBiosBootRequest (
   }
 
   // Load persistent ESP/NVRAM config first so hotkey behavior respects CsmEnable & BootTimeoutSec.
-  HaveCfg = (AuroraLoadEspBiosConfig (&Cfg) || AuroraLoadNvramBiosConfig (&Cfg));
+  HaveCfg = AuroraLoadBiosConfig (&Cfg);
   if (HaveCfg && PcdGetBool (PcdAuroraCsmEnable)) {
     CsmEnabled = (Cfg.CsmEnable != 0u);
     if (CsmEnabled && AuroraIsSecureBootEnforced ()) {

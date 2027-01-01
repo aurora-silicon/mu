@@ -45,10 +45,28 @@ def _find_host_cc() -> str:
 class TestBiosConfigNvramSync(unittest.TestCase):
     def test_bds_wires_internal_esp_mirror_helper(self) -> None:
         bds = BDS_LIB.read_text(encoding="utf-8")
+        inf = BDS_LIB.with_name("DeviceBootManagerLib.inf").read_text(encoding="utf-8")
         self.assertIn("#include <AuroraBiosConfigRead.h>", bds)
+        self.assertIn("#include <Guid/Gpt.h>", bds)
+        self.assertIn("#include <Protocol/PartitionInfo.h>", bds)
+        self.assertIn("gEfiPartTypeSystemPartGuid", inf)
+        self.assertIn("gEfiPartitionInfoProtocolGuid", inf)
         self.assertIn("AuroraSyncEspBiosConfigToNvramWithOps (EspCfg, &Ops)", bds)
-        self.assertIn("AuroraIsFsHandleRemovable (Handles[I]) != WantRemovable", bds)
-        self.assertIn("if (FromInternalEsp && !mEspBiosConfigSyncedToNvram)", bds)
+        self.assertIn("AuroraIsHandleInternalGptEsp (Handles[I]) != InternalGptEspOnly", bds)
+        self.assertIn("AuroraLoadBiosConfigWithOps (Cfg, &Ops, &mEspBiosConfigSyncedToNvram)", bds)
+        # Enforce AppleEspNvramDxe InspectVolumeCandidate exclusions (RAM-disk, CDROM, FV, USB, SD, eMMC, GPT ESP).
+        for token in (
+            "gEfiPartitionInfoProtocolGuid",
+            "gEfiPartTypeSystemPartGuid",
+            "MEDIA_RAM_DISK_DP",
+            "MEDIA_CDROM_DP",
+            "MEDIA_PIWG_FW_VOL_DP",
+            "MSG_SD_DP",
+            "MSG_EMMC_DP",
+            "MSG_USB_DP",
+            "AuroraIsInternalGptEspCandidate",
+        ):
+            self.assertIn(token, bds, token)
 
         before_console = bds.split("\nDeviceBootManagerBeforeConsole (", 1)[1].split("\n}", 1)[0]
         self.assertLess(
@@ -93,7 +111,7 @@ class TestBiosConfigNvramSync(unittest.TestCase):
                 0,
                 f"bios.cfg NVRAM sync test failed:\n{run.stdout}\n{run.stderr}",
             )
-            self.assertIn("PASS: AuroraBiosConfig ESP->NVRAM sync host tests (7/7)", run.stdout)
+            self.assertIn("PASS: AuroraBiosConfig ESP->NVRAM sync host tests (9/9)", run.stdout)
 
 
 if __name__ == "__main__":
