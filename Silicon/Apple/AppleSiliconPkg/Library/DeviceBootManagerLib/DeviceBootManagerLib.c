@@ -2349,8 +2349,7 @@ AuroraSyncJ813GpuAndDisplayAcpi (
     if ((TableHdr != NULL) &&
         (TableHdr->Signature == EFI_ACPI_6_3_SECONDARY_SYSTEM_DESCRIPTION_TABLE_SIGNATURE) &&
         ((CompareMem (TableHdr->OemTableId, "AURA817F", 8) == 0) ||
-         (CompareMem (TableHdr->OemTableId, "AURA817P", 8) == 0) ||
-         (CompareMem (TableHdr->OemTableId, "AURA817G", 8) == 0)))
+         (CompareMem (TableHdr->OemTableId, "AURA817P", 8) == 0)))
     {
       CopyMem (CurrentOemId, TableHdr->OemTableId, 8);
       Found = TRUE;
@@ -2363,8 +2362,17 @@ AuroraSyncJ813GpuAndDisplayAcpi (
   }
 
   if (Cfg->DirectScanout == 0u) {
-    TargetOemId = "AURA817G";
-  } else if (Cfg->GpuLocalPoolEnable != 0u) {
+    Status = AcpiTable->UninstallAcpiTable (AcpiTable, TableKey);
+    DEBUG ((
+      DEBUG_ERROR,
+      "[Bds] AuroraBios GPU/Display policy: DirectScanout=0 -> uninstalled %.8a (BasicDisplay fallback, %r)\n",
+      CurrentOemId,
+      Status
+      ));
+    return;
+  }
+
+  if (Cfg->GpuLocalPoolEnable != 0u) {
     TargetOemId = "AURA817P";
   } else {
     TargetOemId = "AURA817F";

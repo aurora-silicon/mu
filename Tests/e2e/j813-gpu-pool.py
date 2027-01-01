@@ -85,10 +85,11 @@ SMALL_RAM = {'heap_top': 0x10200000000, 'iboot_top': 0x10260000000}
 GCD_NONEXISTENT, GCD_RESERVED, GCD_SYSTEM = 0, 1, 2
 HOB_SYSTEM, HOB_RESERVED = 1, 2
 
-LEGACY = ['DBG2', 'FACP', 'CPUF', 'DISP', 'DSDT', 'GPU', 'MTP', 'N1', 'SMCG']
-UNIFIED = ['DBG2', 'FACP', 'CPUF', 'DSDT', 'GPUF', 'MTP', 'N1', 'SMCG']
-POOLED = ['DBG2', 'FACP', 'CPUF', 'DSDT', 'GPUP', 'MTP', 'N1', 'SMCG']
-NO_GPU = ['DBG2', 'FACP', 'CPUF', 'DSDT', 'MTP', 'N1', 'SMCG']
+LEGACY = ['DBG2', 'FACP', 'DSDT', 'MTP', 'N1', 'SMCG']
+UNIFIED = ['DBG2', 'FACP', 'DSDT', 'GPUF', 'MTP', 'N1', 'SMCG']
+POOLED = ['DBG2', 'FACP', 'DSDT', 'GPUP', 'MTP', 'N1', 'SMCG']
+NO_GPU = ['DBG2', 'FACP', 'DSDT', 'MTP', 'N1', 'SMCG']
+RETIRED_IDS = {b'J813CPUF', b'AURA818D', b'AURA817G'}
 
 
 def minus(labels, *drop):
@@ -474,8 +475,10 @@ def check_tables(c, got, rows, pool, base_got, problems):
             [cid(t) for t in installed].count('AURA8171') > 1 or
             [hid(t) for t in installed].count('AURA8171') > 1):
         problems.append('AURA8171/AURAAGX0 is published twice (G8)')
-    if base_got is not None and got['installed'] != base_got['installed']:
-        problems.append('installed tables differ from 094f1e5 byte for byte (G7)')
+    if base_got is not None:
+        base_surviving = [h for h in base_got['installed'] if bytes.fromhex(h)[16:24] not in RETIRED_IDS]
+        if got['installed'] != base_surviving:
+            problems.append('installed tables differ from 094f1e5 byte for byte (G7)')
     if pool is None:
         return names
     base, size = pool

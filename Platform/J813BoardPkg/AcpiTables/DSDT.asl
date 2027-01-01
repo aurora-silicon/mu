@@ -17,6 +17,7 @@
  *
  **/
 #include <IndustryStandard/Acpi65.h>
+#include <Acpi/AppleDsdtCommon.asi>
 
 #ifndef J81X_DSDT_OEM_TABLE_ID
 #define J81X_DSDT_OEM_TABLE_ID  "J813"
@@ -30,11 +31,7 @@
         Name (X0EN, One)
         Name (X1EN, Zero)
         // ACPI Control-Method Power Button matching FADT EFI_ACPI_6_3_PWR_BUTTON
-        Device (PWRB) {
-            Name (_HID, EisaId ("PNP0C0C"))
-            Name (_UID, 0)
-            Name (_STA, 0x0F)
-        }
+        APPLE_DSDT_PWRB_DEVICE (0)
 
         //
         // Cluster low power states (PSCI 1.1 CPU_SUSPEND).
@@ -80,84 +77,12 @@
         // for this pairing; 995/1277 and 996/1155 are the same mechanism for
         // MTP and ANS).  997 was picked because an ADT walk shows it free.
         //
-        Device (XHC0) {
-            Name (_HID, "PNP0D15")
-            Name (_UID, Zero)
-            Name (_CCA, One)
-
-            Method (_CRS, 0, Serialized) {
-                Name (RBUF, ResourceTemplate () {
-                    QWordMemory (
-                        ResourceConsumer,     // ResourceUsage
-                        PosDecode,            // Decode
-                        MinFixed,             // IsMinFixed
-                        MaxFixed,             // IsMaxFixed
-                        NonCacheable,         // Cacheable
-                        ReadWrite,            // ReadAndWrite
-                        0,                    // AddressGranularity - GRA
-                        0x402280000,          // AddressMinimum - MIN
-                        0x4022917FF,          // AddressMaximum - MAX
-                        0,                    // AddressTranslation - TRA
-                        0x11800               // RangeLength - LEN
-                        )
-                    Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) {
-                        997
-                    }
-                })
-                Return (RBUF)
-            }
-
-            Method (_STA) {
-                If (AUSD) {
-                    Return (Zero)
-                }
-                If (LNot (X0EN)) {
-                    Return (Zero)
-                }
-                Return (0xF)
-            }
-        }
+        APPLE_DSDT_XHC_GATED_DEVICE (XHC0, Zero, 0x402280000, 0x4022917FF, 0x11800, 997, X0EN)
 
         // XHC1 -- Left-rear Type-C port (usb-drd1, 0x40A280000, GSIV 994 -> AIC 1574).
         // Enabled by AcpiPlatformDxe only when usb-drd1 survives in the guest ADT
         // (i.e. when Aura's debug proxy is not using ATC1).
-        Device (XHC1) {
-            Name (_HID, "PNP0D15")
-            Name (_UID, One)
-            Name (_CCA, One)
-
-            Method (_CRS, 0, Serialized) {
-                Name (RBUF, ResourceTemplate () {
-                    QWordMemory (
-                        ResourceConsumer,     // ResourceUsage
-                        PosDecode,            // Decode
-                        MinFixed,             // IsMinFixed
-                        MaxFixed,             // IsMaxFixed
-                        NonCacheable,         // Cacheable
-                        ReadWrite,            // ReadAndWrite
-                        0,                    // AddressGranularity - GRA
-                        0x40A280000,          // AddressMinimum - MIN
-                        0x40A2917FF,          // AddressMaximum - MAX
-                        0,                    // AddressTranslation - TRA
-                        0x11800               // RangeLength - LEN
-                        )
-                    Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) {
-                        994
-                    }
-                })
-                Return (RBUF)
-            }
-
-            Method (_STA) {
-                If (AUSD) {
-                    Return (Zero)
-                }
-                If (LNot (X1EN)) {
-                    Return (Zero)
-                }
-                Return (0xF)
-            }
-        }
+        APPLE_DSDT_XHC_GATED_DEVICE (XHC1, One, 0x40A280000, 0x40A2917FF, 0x11800, 994, X1EN)
 
         Device(COM0) {
             Name(_HID, "APPL8900") // naming it APPL8900 since the Samsung based UART was used since the 8900

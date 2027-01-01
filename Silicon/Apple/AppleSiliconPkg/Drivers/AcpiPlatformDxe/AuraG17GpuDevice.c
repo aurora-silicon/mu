@@ -246,21 +246,22 @@ AppleG17GpuTableAdmitted (
   }
 
   Kind = AuraClassifyStaticGpuDisplayTable (Table);
-  if ((Kind != AuraGpuDisplayTableJ813LegacyGpu) &&
-      (Kind != AuraGpuDisplayTableJ813UnifiedGpu) &&
+  if (Kind == AuraGpuDisplayTableJ813LegacyGpu) {
+    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura G17 GPU: withholding retired legacy split GPU SSDT\n"));
+    return FALSE;
+  }
+
+  if ((Kind != AuraGpuDisplayTableJ813UnifiedGpu) &&
       (Kind != AuraGpuDisplayTableJ813UnifiedGpuPool))
   {
     return TRUE;
   }
 
   Pooled  = (BOOLEAN)(Kind == AuraGpuDisplayTableJ813UnifiedGpuPool);
-  Unified = (BOOLEAN)(Pooled || (Kind == AuraGpuDisplayTableJ813UnifiedGpu));
-  Hid = Unified ? "AURA8171" : "AURA8170";
-  /* A unified selection never publishes either legacy device, even when a
-   * subsequent new-table/ADT/region admission fails.  Without the host's
-   * marker the unified table is withheld on every boot. */
-  if (Unified != AppleJ813UnifiedDisplaySelected () ||
-      (!Unified && !FixedPcdGetBool (PcdAppleG17GpuProbe))) {
+  Unified = TRUE;
+  Hid     = "AURA8171";
+  /* Unified AURAAGX0/AURA8171 requires the host marker and unified PCD. */
+  if (!AppleJ813UnifiedDisplaySelected ()) {
     return FALSE;
   }
   /* The pool PCD picks the one unified template: GPUF without it, GPUP with
@@ -376,8 +377,7 @@ AppleG17GpuTableAdmitted (
     return FALSE;
   }
 
-  DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura G17 GPU: J813 %a resource owner\n",
-          Unified ? "unified AURA8171" : "render AURA8170"));
+  DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura G17 GPU: J813 unified AURA8171 resource owner\n"));
   if (Pooled) {
     DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura G17 GPU: AURA8171 local-memory pool 0x%lx+0x%lx\n",
             PoolBase, PoolSize));

@@ -1,0 +1,59 @@
+/** @file
+  Shared Apple Silicon AOP Audio & Sensor Broker SSDT template (NTAS0081).
+
+  Include from a board package's AcpiTables/AOPA.asl after defining:
+    #define APPLE_AOPA_OEM_TABLE_ID "<8-char OEM table ID, e.g. J713AOPA>"
+    #define APPLE_AOPA_ASC_BASE     <64-bit AOP ASC + mailbox base>
+    #define APPLE_AOPA_ASC_LIMIT    <64-bit AOP ASC inclusive end>
+    #define APPLE_AOPA_ASC_SIZE     <64-bit AOP ASC size>
+    #define APPLE_AOPA_SRAM_BASE    <64-bit AOP SRAM base>
+    #define APPLE_AOPA_SRAM_LIMIT   <64-bit AOP SRAM inclusive end>
+    #define APPLE_AOPA_SRAM_SIZE    <64-bit AOP SRAM size>
+    #define APPLE_AOPA_DART_BASE    <64-bit DART-AOP base>
+    #define APPLE_AOPA_DART_LIMIT   <64-bit DART-AOP inclusive end>
+    #define APPLE_AOPA_DART_SIZE    <64-bit DART-AOP size>
+    #define APPLE_AOPA_ADMAC_BASE   <64-bit admac-aop/leap base>
+    #define APPLE_AOPA_ADMAC_LIMIT  <64-bit admac inclusive end>
+    #define APPLE_AOPA_ADMAC_SIZE   <64-bit admac size>
+
+  Copyright (c) 2026 Aurora Silicon
+  SPDX-License-Identifier: BSD-2-Clause-Patent OR MIT
+**/
+
+#ifndef APPLE_AOPA_OEM_TABLE_ID
+#error "Define APPLE_AOPA_OEM_TABLE_ID before including Acpi/AppleAopaSsdt.asi"
+#endif
+
+DefinitionBlock ("AOPA.aml", "SSDT", 2, "AURORA", APPLE_AOPA_OEM_TABLE_ID, 0x00000001)
+{
+    Scope (\_SB)
+    {
+        Device (AOPA)
+        {
+            Name (_HID, "NTAS0081")
+            Name (_UID, Zero)
+            Name (_CCA, One)
+
+            Name (_CRS, ResourceTemplate ()
+            {
+                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
+                    NonCacheable, ReadWrite, 0,
+                    APPLE_AOPA_ASC_BASE, APPLE_AOPA_ASC_LIMIT, 0, APPLE_AOPA_ASC_SIZE)
+                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
+                    NonCacheable, ReadWrite, 0,
+                    APPLE_AOPA_SRAM_BASE, APPLE_AOPA_SRAM_LIMIT, 0, APPLE_AOPA_SRAM_SIZE)
+                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
+                    NonCacheable, ReadWrite, 0,
+                    APPLE_AOPA_DART_BASE, APPLE_AOPA_DART_LIMIT, 0, APPLE_AOPA_DART_SIZE)
+                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
+                    NonCacheable, ReadWrite, 0,
+                    APPLE_AOPA_ADMAC_BASE, APPLE_AOPA_ADMAC_LIMIT, 0, APPLE_AOPA_ADMAC_SIZE)
+            })
+
+            Method (_STA, 0, NotSerialized)
+            {
+                Return (0x0F)
+            }
+        }
+    }
+}

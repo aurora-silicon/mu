@@ -1,5 +1,5 @@
 /** @file
-  Dynamic Display (NTAS0070) and GPU Carveout (NTAS0023/NTAS0024) ACPI Publishers.
+  Dynamic Legacy WDDM GPU + Display Carveout (NTAS0024) ACPI Publisher.
 
   Copyright (c) 2026 Aurora Silicon
   SPDX-License-Identifier: BSD-2-Clause-Patent OR MIT
@@ -26,14 +26,12 @@
 #define AURA_ACPI_PATCH_HELPERS_AML  1
 #include "AuraGpuDisplayPolicy.h"
 
-#define NTASI_BUILD_LEGACY_DISPLAY_TABLE \
-  (NTASI_ENABLE_DISPLAY_ACPI_PUBLICATION && (NTASI_GPU_ACPI_HID != 24))
 #define NTASI_BUILD_LEGACY_WDDM_GPU_TABLE \
-  (NTASI_GPU_RESOURCE_PROFILE && NTASI_ENABLE_GPU_ACPI_PUBLICATION && (NTASI_GPU_ACPI_HID == 24))
+  (NTASI_GPU_RESOURCE_PROFILE && NTASI_ENABLE_GPU_ACPI_PUBLICATION)
 #define NTASI_NEED_LEGACY_DISPLAY_HELPERS \
-  (NTASI_BUILD_LEGACY_DISPLAY_TABLE || NTASI_BUILD_LEGACY_WDDM_GPU_TABLE)
+  NTASI_BUILD_LEGACY_WDDM_GPU_TABLE
 
-#if NTASI_GPU_RESOURCE_PROFILE && (NTASI_GPU_ACPI_HID == 24)
+#if NTASI_GPU_RESOURCE_PROFILE
 STATIC CONST EFI_GUID  mNtasiGpuBackingPoolHobGuid =
   NTASI_GPU_BACKING_POOL_HOB_GUID;
 #endif
@@ -152,12 +150,11 @@ NtasiDisplayWindowsForChip (
 }
 
 //
-// Authoritative legacy DCP display window selector shared by NTAS0070
-// (NtasiInstallDisplayTable) and unified WDDM NTAS0024 (NtasiPublishGpu).
-// Use the publisher's chip identity. Require legacy mode, a matching
-// display family, /arm-io/disp0 + DCP nodes, and /arm-io/disp0 reg[0] base
-// parity so unsupported or unified-mode Macs fail closed without claiming
-// phantom MMIO windows.
+// Authoritative legacy DCP display window selector for unified WDDM NTAS0024
+// (NtasiPublishGpu). Use the publisher's chip identity. Require legacy mode,
+// a matching display family, /arm-io/disp0 + DCP nodes, and /arm-io/disp0
+// reg[0] base parity so unsupported or unified-mode Macs fail closed without
+// claiming phantom MMIO windows.
 //
 STATIC
 EFI_STATUS
@@ -187,7 +184,7 @@ NtasiSelectLegacyDisplayWindows (
     return EFI_NOT_FOUND;
   }
 
-  if (!AuraGpuIsLegacyDisplayChip (ChipId, NTASI_GPU_ACPI_HID == 24)) {
+  if (!AuraGpuIsLegacyDisplayChip (ChipId, TRUE)) {
     DEBUG ((
       DEBUG_INFO,
       "%a: unsupported display chip 0x%x, legacy %a withheld\n",
@@ -306,192 +303,6 @@ NtasiResolveBootFramebuffer (
   return EFI_SUCCESS;
 }
 
-#if NTASI_BUILD_LEGACY_DISPLAY_TABLE
-EFI_STATUS
-NtasiInstallDisplayTable (
-  IN EFI_ACPI_TABLE_PROTOCOL  *AcpiTable
-  )
-{
-  CONST struct boot_args       *BootArgs;
-  AML_ROOT_NODE_HANDLE         RootNode;
-  AML_OBJECT_NODE_HANDLE       ScopeNode;
-  AML_OBJECT_NODE_HANDLE       DeviceNode;
-  AML_OBJECT_NODE_HANDLE       CrsNode;
-  AML_OBJECT_NODE_HANDLE       DsdNode;
-  AML_OBJECT_NODE_HANDLE       DsdPackageNode;
-  EFI_ACPI_DESCRIPTION_HEADER  *Table;
-  EFI_STATUS                   Status;
-  EFI_STATUS                   DeleteStatus;
-  UINT64                       FramebufferBase;
-  UINT64                       FramebufferLength;
-  UINT32                       ChipId;
-  UINTN                        TableHandle;
-  UINTN                        Index;
-  UINTN                        DisplayCount;
-  CONST NTASI_DISPLAY_WINDOW   *DisplayWindows;
-
-  if (AcpiTable == NULL) {
-    return EFI_INVALID_PARAMETER;
-  }
-
-  if (!AuraDtReadChosenChipId (&ChipId)) {
-    return EFI_NOT_FOUND;
-  }
-
-  Status = NtasiSelectLegacyDisplayWindows (
-             "AppleDisplay ACPI",
-             "NTAS0070",
-             ChipId,
-             &DisplayWindows,
-             &DisplayCount
-             );
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-
-  Status = NtasiResolveBootFramebuffer (
-             &BootArgs, &FramebufferBase, &FramebufferLength);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-
-  RootNode      = NULL;
-  ScopeNode     = NULL;
-  DeviceNode    = NULL;
-  CrsNode       = NULL;
-  DsdNode       = NULL;
-  DsdPackageNode = NULL;
-  Table         = NULL;
-  TableHandle   = 0;
-
-  Status = AmlCodeGenDefinitionBlock ("SSDT", "Apple", "J414DSP", 3, &RootNode);
-  if (EFI_ERROR (Status)) {
-    goto Exit;
-  }
-  Status = AmlCodeGenScope ("\\_SB_", RootNode, &ScopeNode);
-  if (EFI_ERROR (Status)) {
-    goto Exit;
-  }
-  Status = AmlCodeGenDevice ("DISP", ScopeNode, &DeviceNode);
-  if (EFI_ERROR (Status)) {
-    goto Exit;
-  }
-  Status = AmlCodeGenNameString ("_HID", "NTAS0070", DeviceNode, NULL);
-  if (EFI_ERROR (Status)) {
-    goto Exit;
-  }
-  Status = AmlCodeGenNameInteger ("_UID", 0, DeviceNode, NULL);
-  if (EFI_ERROR (Status)) {
-    goto Exit;
-  }
-  Status = AmlCodeGenNameInteger ("_CCA", 1, DeviceNode, NULL);
-  if (EFI_ERROR (Status)) {
-    goto Exit;
-  }
-  Status = AmlCodeGenNameInteger ("_STA", 0x0F, DeviceNode, NULL);
-  if (EFI_ERROR (Status)) {
-    goto Exit;
-  }
-  Status = AmlCodeGenNameResourceTemplate ("_CRS", DeviceNode, &CrsNode);
-  if (EFI_ERROR (Status)) {
-    goto Exit;
-  }
-  for (Index = 0; Index < DisplayCount; Index++) {
-    Status = AppleAnsAddMemoryResource (
-               CrsNode,
-               DisplayWindows[Index].Base,
-               DisplayWindows[Index].Length
-               );
-    if (EFI_ERROR (Status)) {
-      goto Exit;
-    }
-  }
-  // Last by contract: dxgkrnl uses this resource to associate the boot GOP
-  // framebuffer with NTAS0070; AppleDisplay never maps it as DCP MMIO.
-  Status = AppleAnsAddMemoryResource (CrsNode, FramebufferBase, FramebufferLength);
-  if (EFI_ERROR (Status)) {
-    goto Exit;
-  }
-
-#if NTASI_ENABLE_DISPLAY_INTERRUPTS
-  Status = NtasiAddLegacyDisplayInterrupts (CrsNode, ChipId);
-  if (EFI_ERROR (Status)) {
-    goto Exit;
-  }
-#endif
-
-  Status = AmlCodeGenNamePackage ("_DSD", DeviceNode, &DsdNode);
-  if (EFI_ERROR (Status)) {
-    goto Exit;
-  }
-  Status = AmlAddDeviceDataDescriptorPackage (
-             &gAppleAnsDsdPropertiesGuid,
-             DsdNode,
-             &DsdPackageNode
-             );
-  if (EFI_ERROR (Status)) {
-    goto Exit;
-  }
-  Status = AmlAddNameIntegerPackage (
-             "ntasp,fb-width", BootArgs->video.width, DsdPackageNode);
-  if (EFI_ERROR (Status)) {
-    goto Exit;
-  }
-  Status = AmlAddNameIntegerPackage (
-             "ntasp,fb-height", BootArgs->video.height, DsdPackageNode);
-  if (EFI_ERROR (Status)) {
-    goto Exit;
-  }
-  Status = AmlAddNameIntegerPackage (
-             "ntasp,fb-stride", BootArgs->video.stride, DsdPackageNode);
-  if (EFI_ERROR (Status)) {
-    goto Exit;
-  }
-  Status = AmlAddNameIntegerPackage (
-             "ntasp,fb-base", FramebufferBase, DsdPackageNode);
-  if (EFI_ERROR (Status)) {
-    goto Exit;
-  }
-  Status = AmlAddNameIntegerPackage (
-             "ntasp,fb-length", FramebufferLength, DsdPackageNode);
-  if (EFI_ERROR (Status)) {
-    goto Exit;
-  }
-
-  Status = AmlSerializeDefinitionBlock (RootNode, &Table);
-  if (EFI_ERROR (Status)) {
-    goto Exit;
-  }
-  Status = AcpiTable->InstallAcpiTable (
-                        AcpiTable,
-                        Table,
-                        Table->Length,
-                        &TableHandle
-                        );
-  if (!EFI_ERROR (Status)) {
-    DEBUG ((
-      DEBUG_INFO,
-      "AppleDisplay ACPI: NTAS0070 published, framebuffer=0x%lx/+0x%lx, "
-      "seven memory resources\n",
-      FramebufferBase,
-      FramebufferLength
-      ));
-  }
-
-Exit:
-  if (Table != NULL) {
-    FreePool (Table);
-  }
-  if (RootNode != NULL) {
-    DeleteStatus = AmlDeleteTree (RootNode);
-    if (!EFI_ERROR (Status) && EFI_ERROR (DeleteStatus)) {
-      Status = DeleteStatus;
-    }
-  }
-  return Status;
-}
-#endif
-
 #endif // NTASI_NEED_LEGACY_DISPLAY_HELPERS
 
 
@@ -514,18 +325,13 @@ NtasiGpuChipId (
 }
 
 //
-// The Vulkan and WDDM front ends deliberately bind different IDs so Windows
-// can never start both on one physical adapter.  The build chooses one of
-// these exact compile-time values; accepting a free-form HID here would make
-// the sealed manifest incapable of proving what AML the firmware emits.
+// AppleAgxWddm (NTAS0024) is the sole legacy AGX GPU+Display owner; the
+// standalone Vulkan-only HID has been retired.
 //
-#if NTASI_GPU_ACPI_HID == 23
-#define NTASI_GPU_ACPI_HID_STRING  "NTAS0023"
-#elif NTASI_GPU_ACPI_HID == 24
-#define NTASI_GPU_ACPI_HID_STRING  "NTAS0024"
-#else
-#error "NTASI_GPU_ACPI_HID must be 23 (Vulkan) or 24 (WDDM)"
+#if NTASI_ENABLE_GPU_ACPI_PUBLICATION && (NTASI_GPU_ACPI_HID != 24)
+#error "Retired legacy Vulkan HID is unsupported; NTASI_GPU_ACPI_HID must be 24 (WDDM NTAS0024)"
 #endif
+#define NTASI_GPU_ACPI_HID_STRING  "NTAS0024"
 
 //
 // AppleAgxGpu's _CRS is eight memory resources in a FIXED order, matched
@@ -1181,7 +987,6 @@ NtasiResolveAndReserveGpuCarveouts (
   Handoff->ChipId     = NtasiGpuChipId ();
   Handoff->GlobalsSize = NtasiGpuGlobalsSizeForChip (Handoff->ChipId);
 
-#if NTASI_GPU_ACPI_HID == 24
   {
     EFI_HOB_GUID_TYPE  *GuidHob;
     GuidHob = GetFirstGuidHob (&mNtasiGpuBackingPoolHobGuid);
@@ -1192,7 +997,6 @@ NtasiResolveAndReserveGpuCarveouts (
       Handoff->BackingPoolPresent = TRUE;
     }
   }
-#endif
 
   DEBUG ((DEBUG_INFO, "AppleAgxGpu: bring-up starting\n"));
 
@@ -1385,7 +1189,7 @@ NtasiGpuMmioWindowsAgreeWithAdt (
     DEBUG ((
       DEBUG_ERROR,
       "AppleAgxGpu: \"/arm-io/gfx-asc\" or \"/arm-io/sgx\" missing from the live ADT; "
-      "NTAS0023 withheld\n"
+      "NTAS0024 withheld\n"
       ));
     return FALSE;
   }
@@ -1394,7 +1198,7 @@ NtasiGpuMmioWindowsAgreeWithAdt (
       (dt_node_reg (SgxNode, 0, &SgxBase0, &SgxSize0) != 0) ||
       (dt_node_reg (SgxNode, 1, &SgxBase1, &SgxSize1) != 0))
   {
-    DEBUG ((DEBUG_ERROR, "AppleAgxGpu: could not read GPU \"reg\" windows from the live ADT; NTAS0023 withheld\n"));
+    DEBUG ((DEBUG_ERROR, "AppleAgxGpu: could not read GPU \"reg\" windows from the live ADT; NTAS0024 withheld\n"));
     return FALSE;
   }
 
@@ -1419,7 +1223,7 @@ NtasiGpuMmioWindowsAgreeWithAdt (
     DEBUG ((
       DEBUG_ERROR,
       "AppleAgxGpu: published ASC window 0x%lx/+0x%lx is not inside the live ADT's gfx-asc "
-      "reg[0] [0x%lx, 0x%lx); NTAS0023 withheld\n",
+      "reg[0] [0x%lx, 0x%lx); NTAS0024 withheld\n",
       NTASI_GPU_ASC_BASE,
       NTASI_GPU_ASC_SIZE,
       AscBase,
@@ -1444,7 +1248,7 @@ NtasiGpuMmioWindowsAgreeWithAdt (
     DEBUG ((
       DEBUG_ERROR,
       "AppleAgxGpu: published SGX window [0x%lx, 0x%lx) does not contain both live sgx reg "
-      "windows; NTAS0023 withheld\n",
+      "windows; NTAS0024 withheld\n",
       NTASI_GPU_SGX_BASE,
       NTASI_GPU_SGX_BASE + NTASI_GPU_SGX_SIZE
       ));
@@ -1540,7 +1344,7 @@ NtasiGpuAllocatePlaceholderHandoff (
 
   if ((Handoff->GlobalsSize == 0) ||
       ((Handoff->GlobalsSize & (NTASI_GPU_PAGE_SIZE - 1)) != 0)) {
-    DEBUG ((DEBUG_ERROR, "AppleAgxGpu: invalid Globals aperture size 0x%lx; NTAS0023 withheld\n",
+    DEBUG ((DEBUG_ERROR, "AppleAgxGpu: invalid Globals aperture size 0x%lx; NTAS0024 withheld\n",
       Handoff->GlobalsSize));
     return FALSE;
   }
@@ -1569,7 +1373,7 @@ NtasiGpuAllocatePlaceholderHandoff (
     DEBUG ((
       DEBUG_ERROR,
       "AppleAgxGpu: could not allocate 0x%lx bytes of reserved memory for the preboot "
-      "handoff placeholders; NTAS0023 withheld\n",
+      "handoff placeholders; NTAS0024 withheld\n",
       Allocation
       ));
     return FALSE;
@@ -1601,7 +1405,7 @@ NtasiGpuAllocatePlaceholderHandoff (
   if ((Base & (NTASI_GPU_PAGE_SIZE - 1)) != 0) {
     DEBUG ((
       DEBUG_ERROR,
-      "AppleAgxGpu: reserved placeholder block 0x%lx is not %u-byte aligned; NTAS0023 withheld "
+      "AppleAgxGpu: reserved placeholder block 0x%lx is not %u-byte aligned; NTAS0024 withheld "
       "(block left reserved rather than freed; see the comment above)\n",
       Base,
       (UINT32)NTASI_GPU_PAGE_SIZE
@@ -1623,7 +1427,7 @@ NtasiGpuAllocatePlaceholderHandoff (
     DEBUG ((
       DEBUG_ERROR,
       "AppleAgxGpu: placeholder block 0x%lx/+0x%lx contains the live stack pointer 0x%lx; "
-      "NTAS0023 withheld\n",
+      "NTAS0024 withheld\n",
       Base,
       Allocation,
       CurrentStackPointer
@@ -1680,14 +1484,11 @@ STATIC
 EFI_STATUS
 NtasiInstallGpuTable (
   IN EFI_ACPI_TABLE_PROTOCOL      *AcpiTable,
-  IN NTASI_GPU_HANDOFF            *Handoff
-#if NTASI_GPU_ACPI_HID == 24
-  ,
+  IN NTASI_GPU_HANDOFF            *Handoff,
   IN CONST NTASI_DISPLAY_WINDOW   *DisplayWindows,
   IN UINTN                        DisplayCount,
   IN UINT64                       FramebufferBase,
   IN UINT64                       FramebufferLength
-#endif
   )
 {
   EFI_STATUS                   Status;
@@ -1724,7 +1525,7 @@ NtasiInstallGpuTable (
     if (!Handoff->Resources[Index].Resolved) {
       DEBUG ((
         DEBUG_ERROR,
-        "AppleAgxGpu: _CRS resource %u is unresolved; NTAS0023 withheld (the contract is "
+        "AppleAgxGpu: _CRS resource %u is unresolved; NTAS0024 withheld (the contract is "
         "exactly %u resources in a fixed order and a short list cannot be published)\n",
         (UINT32)Index,
         (UINT32)NTASI_GPU_RES_COUNT
@@ -1733,10 +1534,8 @@ NtasiInstallGpuTable (
     }
   }
 
-#if NTASI_GPU_ACPI_HID == 24
   /* The full WDDM adapter is the sole owner of AGX and the internal panel.
-   * Append the exact DCP windows and live boot framebuffer to its _CRS; do
-   * not publish a second NTAS0070 hardware consumer. */
+   * Append the exact DCP windows and live boot framebuffer to its _CRS. */
   if (!Handoff->BackingPoolPresent || (DisplayWindows == NULL) || (DisplayCount == 0)) {
     DEBUG ((DEBUG_ERROR, "AppleAgxWddm: authenticated AGBP HOB or legacy DCP windows absent; NTAS0024 withheld\n"));
     return EFI_NOT_FOUND;
@@ -1790,7 +1589,6 @@ NtasiInstallGpuTable (
     DEBUG ((DEBUG_ERROR, "AppleAgxWddm: AGBP overlaps boot framebuffer; NTAS0024 withheld\n"));
     return EFI_INVALID_PARAMETER;
   }
-#endif
 
   //
   // Last line of defence, and deliberately independent of how each resource got
@@ -1812,7 +1610,7 @@ NtasiInstallGpuTable (
         DEBUG ((
           DEBUG_ERROR,
           "AppleAgxGpu: _CRS resources %u (0x%lx/+0x%lx) and %u (0x%lx/+0x%lx) overlap; "
-          "NTAS0023 withheld\n",
+          "NTAS0024 withheld\n",
           (UINT32)Index,
           Handoff->Resources[Index].Base,
           Handoff->Resources[Index].Size,
@@ -1847,7 +1645,6 @@ NtasiInstallGpuTable (
     goto Exit;
   }
 
-#if NTASI_GPU_ACPI_HID == 24
   // Preserve the NTAS0024 instance and legacy resource contract. The AURA
   // IDs select a different install section, so give legacy WDDM its own
   // compatible ID derived from the chip in the validated handoff.
@@ -1860,7 +1657,6 @@ NtasiInstallGpuTable (
       goto Exit;
     }
   }
-#endif
 
   Status = AmlCodeGenNameInteger ("_UID", 0, DeviceNode, NULL);
   if (EFI_ERROR (Status)) {
@@ -1899,7 +1695,7 @@ NtasiInstallGpuTable (
     if (EFI_ERROR (Status)) {
       DEBUG ((
         DEBUG_ERROR,
-        "AppleAgxGpu: _CRS resource %u (0x%lx/+0x%lx) refused: %r; NTAS0023 withheld\n",
+        "AppleAgxGpu: _CRS resource %u (0x%lx/+0x%lx) refused: %r; NTAS0024 withheld\n",
         (UINT32)Index,
         Handoff->Resources[Index].Base,
         Handoff->Resources[Index].Size,
@@ -1909,7 +1705,6 @@ NtasiInstallGpuTable (
     }
   }
 
-#if NTASI_GPU_ACPI_HID == 24
   for (Index = 0; Index < DisplayCount; Index++) {
     Status = AppleAnsAddMemoryResource (
                CrsNode,
@@ -1943,7 +1738,6 @@ NtasiInstallGpuTable (
     DEBUG ((DEBUG_ERROR, "AppleAgxWddm: AGBP _CRS resource refused: %r; NTAS0024 withheld\n", Status));
     goto Exit;
   }
-#endif
 
   //
   // One level-triggered, active-high, exclusive vector: the AGX ASC mailbox
@@ -1963,11 +1757,11 @@ NtasiInstallGpuTable (
              NULL
              );
   if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "AppleAgxGpu: interrupt descriptor refused: %r; NTAS0023 withheld\n", Status));
+    DEBUG ((DEBUG_ERROR, "AppleAgxGpu: interrupt descriptor refused: %r; NTAS0024 withheld\n", Status));
     goto Exit;
   }
 
-#if NTASI_GPU_ACPI_HID == 24 && NTASI_ENABLE_DISPLAY_INTERRUPTS
+#if NTASI_ENABLE_DISPLAY_INTERRUPTS
   {
     //
     // The unified node also owns DCP, so it must carry DCP's vectors: 911 is
@@ -2103,11 +1897,7 @@ NtasiInstallGpuTable (
       "uat_ttbs=0x%lx/+0x%lx uat_pagetables=0x%lx/+0x%lx uat_handoff=0x%lx/+0x%lx (live ADT); "
       "hw_data_a=0x%lx hw_data_b=0x%lx globals=0x%lx (%a). preboot-handoff-present=%u\n",
       NTASI_GPU_ACPI_HID_STRING,
-#if NTASI_GPU_ACPI_HID == 24
       (UINT32)(NTASI_GPU_RES_COUNT + DisplayCount + 2),
-#else
-      (UINT32)NTASI_GPU_RES_COUNT,
-#endif
       (UINT32)NTASI_GPU_PUBLISHED_GSIV,
       (UINT32)NtasiGpuMailboxAic (Handoff->ChipId),
       Handoff->Resources[NTASI_GPU_RES_TTBS].Base,
@@ -2149,13 +1939,11 @@ NtasiPublishGpu (
   IN NTASI_GPU_HANDOFF        *Handoff
   )
 {
-  EFI_STATUS  Status;
-#if NTASI_GPU_ACPI_HID == 24
+  EFI_STATUS                  Status;
   CONST NTASI_DISPLAY_WINDOW  *DisplayWindows;
   UINTN                       DisplayCount;
   UINT64                      FramebufferBase;
   UINT64                      FramebufferLength;
-#endif
 
   if (!NtasiGpuMmioWindowsAgreeWithAdt ()) {
     return EFI_NOT_FOUND;
@@ -2179,7 +1967,6 @@ NtasiPublishGpu (
     return EFI_NOT_FOUND;
   }
 
-#if NTASI_GPU_ACPI_HID == 24
   //
   // Validate WDDM prerequisites (AGBP HOB, live-ADT legacy DCP windows, and
   // boot framebuffer) BEFORE allocating placeholder reserved pages so a
@@ -2211,15 +1998,12 @@ NtasiPublishGpu (
     return Status;
   }
 
-#endif
-
   if (!Handoff->PrebootHandoffPresent) {
     if (!NtasiGpuAllocatePlaceholderHandoff (Handoff, NtasiCurrentStackPointer ())) {
       return EFI_NOT_FOUND;
     }
   }
 
-#if NTASI_GPU_ACPI_HID == 24
   Status = NtasiInstallGpuTable (
              AcpiTable,
              Handoff,
@@ -2228,9 +2012,6 @@ NtasiPublishGpu (
              FramebufferBase,
              FramebufferLength
              );
-#else
-  Status = NtasiInstallGpuTable (AcpiTable, Handoff);
-#endif
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "AppleAgxGpu: %a SSDT installation failed: %r\n", NTASI_GPU_ACPI_HID_STRING, Status));
   }

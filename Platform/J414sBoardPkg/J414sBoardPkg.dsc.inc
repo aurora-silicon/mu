@@ -11,6 +11,8 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 #
 
+!include GenericBoardPkg/GenericBoardPkg.dsc.inc
+
 [PcdsFixedAtBuild.common]
   #
   # USB. Three DWC3 controllers behind six DARTs. Read off J414s; the other

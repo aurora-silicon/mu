@@ -56,7 +56,7 @@ sys.path.insert(0, str(REPO / "Platform"))
 
 # Tables that only make sense on a machine with a lid, an internal keyboard and
 # a keyboard backlight. A desktop gets the package without them.
-LAPTOP_ONLY = ("KBL.asl", "LIDA.asl", "PBTN.asl", "MTP.asl")
+LAPTOP_ONLY = ("KBL.asl", "PBTN.asl", "MTP.asl")
 
 
 def dt_facts(dts: Path) -> dict:

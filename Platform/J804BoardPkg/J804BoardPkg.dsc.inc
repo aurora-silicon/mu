@@ -5,6 +5,8 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 #
 
+!include GenericBoardPkg/GenericBoardPkg.dsc.inc
+
 [PcdsFixedAtBuild.common]
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Controllers|4
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Darts|8
@@ -22,13 +24,11 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrResetBase|0x3007008A0
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieStBase|0x300700EA0
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieStSysBase|0x300701280
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieSt1SysBase|0
 
   # Reserved 8 MiB MTP SCM-over-RTKit ring & staging carveout (DRAM + 512 MiB).
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase|0x10020000000
 
-  # J804 DSDT (AUSD/X1EN/X3EN) and CPUF/MTP/N1 SSDTs participate in Aura runtime policies.
+  # J804 DSDT (AUSD/X1EN/X3EN) and MTP/N1 SSDTs participate in Aura runtime policies.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsbDisabledAcpiPolicy|TRUE
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleCpuFreqAcpiPolicy|TRUE
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpAcpiPolicy|TRUE
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleN1BusHandoff|TRUE

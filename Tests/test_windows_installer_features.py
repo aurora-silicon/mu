@@ -161,6 +161,7 @@ class WindowsInstallerFeaturesContractTest(unittest.TestCase):
             ("Platform/MacBookAir15M5Pkg/MacBookAir15M5.dsc", "J815BoardPkg"),
         ):
             dsc = (REPO / rel).read_text(encoding="utf-8")
+            dsc_all = _read_with_includes(REPO / rel)
             self.assertRegex(
                 dsc,
                 r"(?m)^\s*DEFINE\s+NTASI_AURA_WINDOWS\s*=\s*TRUE\s*$",
@@ -171,7 +172,8 @@ class WindowsInstallerFeaturesContractTest(unittest.TestCase):
                 r"(?m)^\s*DEFINE\s+NTASI_J813_DISPLAY_DEVICE\s*=\s*FALSE\s*$",
                 f"{rel}: expected DEFINE NTASI_J813_DISPLAY_DEVICE = FALSE",
             )
-            self.assertIn("-DNTASI_J813_AUDIO=1", dsc, f"{rel}: missing ASLPP NTASI_J813_AUDIO forwarding")
+            self.assertIn("-DNTASI_J813_AUDIO=1", dsc_all, f"{rel}: missing ASLPP NTASI_J813_AUDIO forwarding")
+            self.assertIn("AuraArmExceptionLib/AuraArmExceptionLib.inf", dsc_all, f"{rel}: missing AuraArmExceptionLib")
 
             audio_asl = (REPO / "Platform" / board / "AcpiTables" / "AUDIO.asl").read_text(encoding="utf-8")
             sens_asl = (REPO / "Platform" / board / "AcpiTables" / "SENS.asl").read_text(encoding="utf-8")
@@ -187,7 +189,8 @@ class WindowsInstallerFeaturesContractTest(unittest.TestCase):
             "PcdAppleJ813DisplayDevice|$(NTASI_J813_DISPLAY_DEVICE)",
             "PcdAppleJ813UnifiedDisplay|$(NTASI_J813_UNIFIED_DISPLAY)",
             "PcdAppleJ813GpuLocalPool|$(NTASI_J813_GPU_LOCAL_POOL)",
-            "AuraArmExceptionLib/AuraArmExceptionLib.inf",
+            "-DNTASI_J813_AUDIO=1",
+            "!include ApplePlatformDefaults.post.dsc.inc",
         ):
             self.assertIn(line, inc, f"T8142MacBookAir.dsc.inc missing {line}")
 

@@ -1037,8 +1037,10 @@ Done:
   return Status;
 }
 
-// The manual-DVFS owner SSDT is absent unless Aura explicitly transfers
-// ownership. Legacy and malformed markers never enable it.
+// Retired manual-DVFS owner SSDTs (*CPUF: legacy AURA8142 / NTAS0031) are
+// always withheld fail-closed. AppleCpuFreqPep is a boot-start Windows PEP
+// (PoFxRegisterPlugin) that reads CPU cluster topology directly from Aura's
+// live ADT and accepts only ACPI0007 processor nodes.
 STATIC
 BOOLEAN
 AppleCpuFreqTableAdmitted (
@@ -1046,36 +1048,15 @@ AppleCpuFreqTableAdmitted (
   IN UINTN                              Size
   )
 {
-  CONST VOID  *Property;
-  UINTN       Length;
-  UINT32       Value;
-
   if (Size < sizeof (*Table)) {
     return FALSE;
   }
-  if ((Table->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')) ||
-      !FixedPcdGetBool (PcdAppleCpuFreqAcpiPolicy) ||
-      (CompareMem ((CONST CHAR8 *)&Table->OemTableId + 4, "CPUF", 4) != 0))
+  if ((Table->Signature == SIGNATURE_32 ('S', 'S', 'D', 'T')) &&
+      (CompareMem ((CONST CHAR8 *)&Table->OemTableId + 4, "CPUF", 4) == 0))
   {
-    return TRUE;
-  }
-  Property = dt_get_prop ("/chosen", "aura,windows-cpufreq-v1", &Length);
-  if ((Property == NULL) || (Length != sizeof (Value))) {
+    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura CPU frequency: withholding retired CPUF SSDT (handled by boot-start PEP)\n"));
     return FALSE;
   }
-  CopyMem (&Value, Property, sizeof (Value));
-  if (Value != 1) {
-    return FALSE;
-  }
-  Property = dt_get_prop ("/chosen", "chip-id", &Length);
-  if ((Property == NULL) || (Length != sizeof (Value))) {
-    return FALSE;
-  }
-  CopyMem (&Value, Property, sizeof (Value));
-  if (Value != FixedPcdGet32 (PcdAppleSocIdentifier)) {
-    return FALSE;
-  }
-  DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura CPU frequency: SoC 0x%x manual ownership; publishing AURA8142\n", Value));
   return TRUE;
 }
 
@@ -1763,19 +1744,6 @@ AcpiPlatformEntryPoint (
       CurrentTable = NULL;
     }
   }
-
-#if NTASI_ENABLE_DISPLAY_ACPI_PUBLICATION && (NTASI_GPU_ACPI_HID != 24)
-  // NTAS0070 must be generated from the live boot framebuffer. dxgkrnl marks
-  // a POST display PDO only when one translated memory resource contains the
-  // boot framebuffer interval; a static ASL table cannot satisfy that rule.
-  if (AuraGpuDynamicFallbackAllowed (StaticGpuTableSeen, StaticGpuTableInstalled)) {
-    Status = NtasiInstallDisplayTable (AcpiTable);
-    if (EFI_ERROR (Status) && (Status != EFI_NOT_FOUND)) {
-      DEBUG ((DEBUG_ERROR, "AppleDisplay ACPI: SSDT installation failed: %r\n", Status));
-      return EFI_ABORTED;
-    }
-  }
-#endif
 
   // Publish ANS after the static namespace has been installed.  Failure is
   // fatal when the ADT contains ANS: silently omitting the boot controller

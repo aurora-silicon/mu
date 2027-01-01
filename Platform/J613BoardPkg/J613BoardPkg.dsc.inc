@@ -10,12 +10,12 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 #
 
+!include GenericBoardPkg/GenericBoardPkg.dsc.inc
+
 [PcdsFixedAtBuild.common]
   # Two Type-C / Thunderbolt DWC3 controllers (usb-drd0..1) behind four DARTs.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Controllers|2
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Darts|4
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsb3PipeSwitchPortMask|0
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsb4RoutedPipeSwitchPortMask|0
 
   #
   # Same atc-phy,t8122 as J514s, so start from its USB2 host settings: force only
@@ -34,13 +34,7 @@
   #
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsFat32DataWriteVolumeLabel|"WINESP"
 
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPublishedInterrupt|0
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsExpectedPhysicalInterrupt|0
-
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrResetBase|0
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieStBase|0
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieStSysBase|0
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieSt1SysBase|0
+  # ANS interrupt/PMGR bases inherit GenericBoardPkg's 0 ("not pinned") defaults.
 
   # PCI0 and MCFG only when Aura powered apcie and handed its DART over.
   gAppleSiliconPkgTokenSpaceGuid.PcdApplePcieHandoffAcpiPolicy|TRUE

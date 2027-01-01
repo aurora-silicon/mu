@@ -5,8 +5,8 @@
   Follows the 4-tier unified layout (J813BoardPkg / J516cBoardPkg):
     - 12 CPUs across 3 asymmetric clusters (6E + 2P + 4M), matching
       T8152FamilyPkg/AcpiTables/{MADT_Static,PPTT}.aslc.
-    - No inline _CPC by default: CPU DVFS is owned by AppleCpuFreqPep.sys via
-      CPUF.asl (ACPI\AURA8142), gated by /chosen/aura,windows-cpufreq-v1.
+    - No inline _CPC by default: CPU DVFS is owned by boot-start PEP
+      AppleCpuFreqPep.sys (ADT-driven; no ACPI device required).
     - XHC1 (usb-drd1) and XHC3 (usb-drd3) use unified _HID "PNP0D15" and are
       dynamically gated by AcpiPlatformDxe via AUSD / X1EN / X3EN from live ADT
       presence (keeping usb-drd0 proxy hidden).
@@ -17,6 +17,8 @@
   Copyright (c) 2026 Aurora Silicon
   SPDX-License-Identifier: BSD-2-Clause-Patent OR MIT
 **/
+
+#include <Acpi/AppleDsdtCommon.asi>
 
 DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", "J804", 0x8152)
 {
@@ -70,136 +72,11 @@ DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", "J804", 0x8152)
             Device (CP11) { Name (_HID, "ACPI0007") Name (_UID, 11) Method (_LPI, 0, NotSerialized) { Return (PLPI) } Name (_STA, 0x0F) }
         }
 
-        //
-        // XHC1 -- Left-front Type-C port (ADT /arm-io/usb-drd1, reg[0]=0x40A430000
-        // size 0x11800, GSIV 995 -> physical AIC 1692).
-        //
-        Device (XHC1)
-        {
-            Name (_HID, "PNP0D15")
-            Name (_UID, One)
-            Name (_CCA, One)
+        // XHC1 (usb-drd1, GSIV 995) and XHC3 (usb-drd3, GSIV 997).
+        APPLE_DSDT_XHC_GATED_DEVICE (XHC1, One, 0x000000040A430000, 0x000000040A4417FF, 0x0000000000011800, 995, X1EN)
+        APPLE_DSDT_XHC_GATED_DEVICE (XHC3, 3,   0x0000000412430000, 0x00000004124417FF, 0x0000000000011800, 997, X3EN)
 
-            Method (_CRS, 0, Serialized)
-            {
-                Name (RBUF, ResourceTemplate ()
-                {
-                    QWordMemory (
-                        ResourceConsumer,
-                        PosDecode,
-                        MinFixed,
-                        MaxFixed,
-                        NonCacheable,
-                        ReadWrite,
-                        0,
-                        0x000000040A430000,
-                        0x000000040A4417FF,
-                        0,
-                        0x0000000000011800
-                        )
-                    Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive)
-                    {
-                        995
-                    }
-                })
-                Return (RBUF)
-            }
-
-            Method (_STA, 0, NotSerialized)
-            {
-                If (AUSD)
-                {
-                    Return (Zero)
-                }
-                If (LNot (X1EN))
-                {
-                    Return (Zero)
-                }
-                Return (0x0F)
-            }
-        }
-
-        //
-        // XHC3 -- Right-side Type-C port (ADT /arm-io/usb-drd3, reg[0]=0x412430000
-        // size 0x11800, GSIV 997 -> physical AIC 1834).
-        //
-        Device (XHC3)
-        {
-            Name (_HID, "PNP0D15")
-            Name (_UID, 3)
-            Name (_CCA, One)
-
-            Method (_CRS, 0, Serialized)
-            {
-                Name (RBUF, ResourceTemplate ()
-                {
-                    QWordMemory (
-                        ResourceConsumer,
-                        PosDecode,
-                        MinFixed,
-                        MaxFixed,
-                        NonCacheable,
-                        ReadWrite,
-                        0,
-                        0x0000000412430000,
-                        0x00000004124417FF,
-                        0,
-                        0x0000000000011800
-                        )
-                    Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive)
-                    {
-                        997
-                    }
-                })
-                Return (RBUF)
-            }
-
-            Method (_STA, 0, NotSerialized)
-            {
-                If (AUSD)
-                {
-                    Return (Zero)
-                }
-                If (LNot (X3EN))
-                {
-                    Return (Zero)
-                }
-                Return (0x0F)
-            }
-        }
-
-        //
-        // COM0 -- T8152 uart0 (0x331200000, GSIV 993 -> AIC 1397; trapped as
-        // Aura's vUART when running under the hypervisor).
-        //
-        Device (COM0)
-        {
-            Name (_HID, "APPL8900")
-            Name (_UID, Zero)
-            Name (_CRS, ResourceTemplate ()
-            {
-                QWordMemory (
-                    ResourceConsumer,
-                    PosDecode,
-                    MinFixed,
-                    MaxFixed,
-                    NonCacheable,
-                    ReadWrite,
-                    0,
-                    0x0000000331200000,
-                    0x0000000331200FFF,
-                    0,
-                    0x0000000000001000
-                    )
-                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive)
-                {
-                    993
-                }
-            })
-            Method (_STA, 0, NotSerialized)
-            {
-                Return (0x0F)
-            }
-        }
+        // COM0 -- T8152 uart0 (0x331200000, GSIV 993 -> AIC 1397; trapped as vUART).
+        APPLE_DSDT_COM0_IRQ_DEVICE (0x0000000331200000, 0x0000000331200FFF, 0x0000000000001000, 993)
     }
 }

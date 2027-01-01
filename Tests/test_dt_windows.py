@@ -88,8 +88,13 @@ def table_windows() -> list[tuple[int, int]]:
 
 
 def keyboard_windows() -> list[tuple[int, int]]:
-    """KBL0's windows as (base, size), read from its five-QWORD descriptors."""
-    text = KBL.read_text(encoding="utf-8")
+    """KBL0's windows as (base, size), read from its preprocessed five-QWORD descriptors."""
+    inc = REPO / "Silicon/Apple/AppleSiliconPkg/Include"
+    pp = subprocess.run(
+        ["clang", "-E", "-P", "-x", "c", f"-I{inc}", f"-I{KBL.parent}", str(KBL)],
+        capture_output=True, text=True, check=True,
+    )
+    text = pp.stdout
     text = text[text.index("DefinitionBlock"):]
     out = []
     for body in re.findall(r'QWordMemory\s*\((.*?)\)', text, re.S):

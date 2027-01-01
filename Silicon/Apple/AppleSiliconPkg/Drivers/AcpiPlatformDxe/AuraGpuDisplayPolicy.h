@@ -102,10 +102,10 @@ AuraIsStaticGpuSsdt (
                    (Kind == AuraGpuDisplayTableBoardUnifiedGpu));
 }
 
-/* Dynamic GPU/display publishers (legacy NTAS0070/NTAS0023/NTAS0024 and
- * generic AURAAGX0) may run only when the board neither shipped a static GPU
- * SSDT nor already installed one. A board whose static fail-closed gate
- * withheld its GPU SSDT must never silently fall back to another publisher. */
+/* Dynamic GPU/display publishers (legacy WDDM NTAS0024 and generic AURAAGX0)
+ * may run only when the board neither shipped a static GPU SSDT nor already
+ * installed one. A board whose static fail-closed gate withheld its GPU SSDT
+ * must never silently fall back to another publisher. */
 AURA_ACPI_HELPER_FN BOOLEAN
 AuraGpuDynamicFallbackAllowed (
   IN BOOLEAN  StaticGpuTableSeen,
@@ -115,9 +115,9 @@ AuraGpuDynamicFallbackAllowed (
   return (BOOLEAN)(!StaticGpuTableSeen && !StaticGpuTableInstalled);
 }
 
-/* Legacy NTAS GPU/display publishers (NTAS0070, NTAS0023, NTAS0024) are
- * allowed only when unified display mode (/chosen/aura,windows-unified-display-v1
- * == 1) is NOT active. Absent or malformed markers fail closed to legacy mode. */
+/* Legacy WDDM NTAS0024 GPU+display publisher is allowed only when unified
+ * display mode (/chosen/aura,windows-unified-display-v1 == 1) is NOT active.
+ * Absent or malformed markers fail closed to legacy mode. */
 AURA_ACPI_HELPER_FN BOOLEAN
 AuraGpuDisplayLegacyModeAllowed (
   VOID

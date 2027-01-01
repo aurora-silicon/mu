@@ -17,7 +17,6 @@
 
 [Sources]
   ANE.asl
-  CPUF.asl
   DBG2.aslc
   DSDT.asl
   ISP.asl

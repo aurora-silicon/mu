@@ -1,0 +1,168 @@
+/** @file
+  Shared Apple Silicon DSDT device building blocks (PWRB, COM0, PCI0, XHCn).
+
+  Used by GenericBoardPkg and measured board packages to eliminate duplicated
+  DSDT device boilerplate while preserving exact per-board AML bytes.
+
+  Copyright (c) 2026 Aurora Silicon
+  SPDX-License-Identifier: BSD-2-Clause-Patent OR MIT
+**/
+
+#ifndef APPLE_DSDT_COMMON_ASI_
+#define APPLE_DSDT_COMMON_ASI_
+
+#define APPLE_DSDT_PWRB_DEVICE(UidExpr)                                       \
+    Device (PWRB)                                                             \
+    {                                                                         \
+        Name (_HID, EisaId ("PNP0C0C"))                                       \
+        Name (_UID, UidExpr)                                                  \
+        Name (_STA, 0x0F)                                                     \
+    }
+
+#define APPLE_DSDT_COM0_DEVICE(Base, Limit, Size)                             \
+    Device (COM0)                                                             \
+    {                                                                         \
+        Name (_HID, "APPL8900")                                               \
+        Name (_UID, Zero)                                                     \
+        Name (_CRS, ResourceTemplate ()                                       \
+        {                                                                     \
+            QWordMemory (                                                     \
+                ResourceConsumer, PosDecode, MinFixed, MaxFixed,              \
+                NonCacheable, ReadWrite, 0,                                   \
+                Base, Limit, 0, Size                                          \
+                )                                                             \
+        })                                                                    \
+        Method (_STA)                                                         \
+        {                                                                     \
+            Return (0x0F)                                                     \
+        }                                                                     \
+    }
+
+#define APPLE_DSDT_COM0_IRQ_DEVICE(Base, Limit, Size, Gsiv)                   \
+    Device (COM0)                                                             \
+    {                                                                         \
+        Name (_HID, "APPL8900")                                               \
+        Name (_UID, Zero)                                                     \
+        Name (_CRS, ResourceTemplate ()                                       \
+        {                                                                     \
+            QWordMemory (                                                     \
+                ResourceConsumer, PosDecode, MinFixed, MaxFixed,              \
+                NonCacheable, ReadWrite, 0,                                   \
+                Base, Limit, 0, Size                                          \
+                )                                                             \
+            Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive)        \
+            {                                                                 \
+                Gsiv                                                          \
+            }                                                                 \
+        })                                                                    \
+        Method (_STA, 0, NotSerialized)                                       \
+        {                                                                     \
+            Return (0x0F)                                                     \
+        }                                                                     \
+    }
+
+#define APPLE_DSDT_PCI0_PCD_DEVICE()                                          \
+    Device (PCI0)                                                             \
+    {                                                                         \
+        Name (_HID, EISAID ("PNP0A08"))                                       \
+        Name (_CID, EISAID ("PNP0A03"))                                       \
+        Name (_SEG, Zero)                                                     \
+        Name (_BBN, Zero)                                                     \
+        Name (_UID, "PCI0")                                                   \
+        Name (_CCA, One)                                                      \
+        Method (_CBA, 0, NotSerialized)                                       \
+        {                                                                     \
+            Return (FixedPcdGet64 (PcdPciExpressBaseAddress))                 \
+        }                                                                     \
+        Name (_CRS, ResourceTemplate ()                                       \
+        {                                                                     \
+            WordBusNumber (ResourceProducer, MinFixed, MaxFixed, PosDecode,   \
+                0,                                                            \
+                FixedPcdGet32 (PcdPciBusMin),                                 \
+                FixedPcdGet32 (PcdPciBusMax),                                 \
+                0,                                                            \
+                FixedPcdGet32 (PcdPciBusCount))                               \
+            QWordMemory (ResourceProducer, PosDecode, MinFixed, MaxFixed,     \
+                NonCacheable, ReadWrite, 0,                                   \
+                FixedPcdGet64 (PcdPciMmio32Base),                             \
+                FixedPcdGet64 (PcdPciMmio32Limit),                            \
+                FixedPcdGet64 (PcdPciMmio32Translation),                      \
+                FixedPcdGet64 (PcdPciMmio32Size))                             \
+            QWordMemory (ResourceProducer, PosDecode, MinFixed, MaxFixed,     \
+                Prefetchable, ReadWrite, 0,                                   \
+                FixedPcdGet64 (PcdPciMmio64Base),                             \
+                FixedPcdGet64 (PcdPciMmio64Limit),                            \
+                FixedPcdGet64 (PcdPciMmio64Translation),                      \
+                FixedPcdGet64 (PcdPciMmio64Size))                             \
+        })                                                                    \
+        Method (_STA)                                                         \
+        {                                                                     \
+            Return (0xF)                                                      \
+        }                                                                     \
+    }
+
+#define APPLE_DSDT_PCI0_FIXED_DEVICE(                                         \
+    BusMin, BusMax, BusCnt,                                                   \
+    M32Base, M32Limit, M32Trans, M32Size,                                     \
+    M64Base, M64Limit, M64Trans, M64Size,                                     \
+    StaMethodBody)                                                            \
+    Device (PCI0)                                                             \
+    {                                                                         \
+        Name (_HID, EISAID ("PNP0A08"))                                       \
+        Name (_CID, EISAID ("PNP0A03"))                                       \
+        Name (_SEG, Zero)                                                     \
+        Name (_BBN, Zero)                                                     \
+        Name (_UID, "PCI0")                                                   \
+        Name (_CCA, One)                                                      \
+        Method (_CBA, 0, NotSerialized)                                       \
+        {                                                                     \
+            Return (FixedPcdGet64 (PcdPciExpressBaseAddress))                 \
+        }                                                                     \
+        Name (_CRS, ResourceTemplate ()                                       \
+        {                                                                     \
+            WordBusNumber (ResourceProducer, MinFixed, MaxFixed, PosDecode,   \
+                0, BusMin, BusMax, 0, BusCnt)                                 \
+            QWordMemory (ResourceProducer, PosDecode, MinFixed, MaxFixed,     \
+                NonCacheable, ReadWrite, 0,                                   \
+                M32Base, M32Limit, M32Trans, M32Size)                         \
+            QWordMemory (ResourceProducer, PosDecode, MinFixed, MaxFixed,     \
+                Prefetchable, ReadWrite, 0,                                   \
+                M64Base, M64Limit, M64Trans, M64Size)                         \
+        })                                                                    \
+        Method (_STA)                                                         \
+        {                                                                     \
+            StaMethodBody                                                     \
+        }                                                                     \
+    }
+
+#define APPLE_DSDT_XHC_GATED_DEVICE(DevName, Uid, Base, Limit, Size, Gsiv, EnVar) \
+    Device (DevName)                                                          \
+    {                                                                         \
+        Name (_HID, "PNP0D15")                                                \
+        Name (_UID, Uid)                                                      \
+        Name (_CCA, One)                                                      \
+        Method (_CRS, 0, Serialized)                                          \
+        {                                                                     \
+            Name (RBUF, ResourceTemplate ()                                   \
+            {                                                                 \
+                QWordMemory (                                                 \
+                    ResourceConsumer, PosDecode, MinFixed, MaxFixed,          \
+                    NonCacheable, ReadWrite, 0,                               \
+                    Base, Limit, 0, Size                                      \
+                    )                                                         \
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive)    \
+                {                                                             \
+                    Gsiv                                                      \
+                }                                                             \
+            })                                                                \
+            Return (RBUF)                                                     \
+        }                                                                     \
+        Method (_STA)                                                         \
+        {                                                                     \
+            If (AUSD) { Return (Zero) }                                       \
+            If (LNot (EnVar)) { Return (Zero) }                               \
+            Return (0x0F)                                                     \
+        }                                                                     \
+    }
+
+#endif /* APPLE_DSDT_COMMON_ASI_ */

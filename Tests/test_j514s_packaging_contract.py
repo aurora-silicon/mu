@@ -19,6 +19,8 @@ unpowered root complex, or J516s reporting J514s's interrupt aliases.
 
 from pathlib import Path
 import re
+import subprocess
+import tempfile
 import unittest
 
 
@@ -59,6 +61,19 @@ def pcd_value(dsc: Path, pcd: str) -> str | None:
     return value
 
 
+def preprocess_dsdt(dsdt: Path) -> str:
+    inc = ROOT / "Silicon/Apple/AppleSiliconPkg/Include"
+    with tempfile.TemporaryDirectory() as td:
+        fake_inc = Path(td)
+        (fake_inc / "IndustryStandard").mkdir(parents=True, exist_ok=True)
+        (fake_inc / "IndustryStandard/Acpi65.h").write_text("", encoding="utf-8")
+        return subprocess.run(
+            ["clang", "-E", "-P", "-x", "c", f"-I{inc}", f"-I{fake_inc}", f"-I{dsdt.parent}",
+             "-DNTASI_SOC_HAS_PCIE=1", str(dsdt)],
+            capture_output=True, text=True, check=True,
+        ).stdout
+
+
 class J514sPackagingContract(unittest.TestCase):
     def test_board_carries_no_fadt(self) -> None:
         self.assertNotIn("FADT.aslc", sources(BOARD_TABLES_INF))
@@ -76,7 +91,7 @@ class J514sPackagingContract(unittest.TestCase):
         self.assertEqual(pcd_value(BOARD_DSC_INC, PCIE_PCD), "TRUE")
         self.assertRegex(PLATFORM_DSC.read_text(),
                          r"DEFINE NTASI_ENABLE_WIRELESS_DART_HANDOFF = 1\b")
-        dsdt = BOARD_DSDT.read_text()
+        dsdt = preprocess_dsdt(BOARD_DSDT)
         self.assertRegex(dsdt, r"Name \(PCEN, Zero\)")
         pci0 = dsdt[dsdt.index("Device (PCI0)"):]
         pci0 = pci0[:pci0.index("Device (", len("Device (PCI0)"))]
@@ -89,11 +104,7 @@ class J514sPackagingContract(unittest.TestCase):
                 continue
             with self.subTest(board=dsc_inc.parent.name):
                 dsdt = dsc_inc.parent / "AcpiTables/DSDT.asl"
-                text = dsdt.read_text()
-                for inc in re.findall(r'(?m)^\s*#include\s+"([^"]+)"', text):
-                    target = (dsdt.parent / inc).resolve()
-                    if target.is_file():
-                        text += "\n" + target.read_text()
+                text = preprocess_dsdt(dsdt)
                 self.assertRegex(text, r"Name \(PCEN, Zero\)")
 
     def test_typec_quirks_are_board_pcds(self) -> None:
