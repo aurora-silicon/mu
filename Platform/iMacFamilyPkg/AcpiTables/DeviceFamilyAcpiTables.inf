@@ -13,7 +13,7 @@
 [Defines]
   INF_VERSION                    = 0x00010005
   BASE_NAME                      = DeviceFamilyAcpiTables
-  FILE_GUID                      = 87db9f37-b4a8-54ef-aebe-10fbb25ae182
+  FILE_GUID                      = 2f0f9a5f-f300-420a-9284-41898e9c376a
   MODULE_TYPE                    = USER_DEFINED
   VERSION_STRING                 = 1.0
 

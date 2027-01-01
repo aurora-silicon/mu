@@ -8,7 +8,7 @@
 [Defines]
   INF_VERSION                    = 0x00010005
   BASE_NAME                      = CPUAcpiTables
-  FILE_GUID                      = eb623dc4-a1d7-5e62-89a3-715ada83a10a
+  FILE_GUID                      = d1430d86-24a4-4c2f-8f22-d24376e2e888
   MODULE_TYPE                    = USER_DEFINED
   VERSION_STRING                 = 1.0
 
