@@ -490,7 +490,7 @@ static void test_real_mac_j700_t8140_8gib(void *arena, UINT64 arena_sz) {
   const UINT64 guest_sz = r24_sz - aura_off; /* 7,598 MiB */
   const UINT64 base     = (UINT64)(UINTN)arena;
   const UINT64 r24_base = base - aura_off;
-  const UINT64 boot_handoff_sz = 0x84000ULL;
+  const UINT64 boot_handoff_sz = 0x404000ULL;
 
   setup_boot_arena(arena, arena_sz, guest_sz, 2ULL * MiB, (UINT32)(1ULL * MiB), 8ULL * MiB);
   UINT64 uefi_base = base + guest_sz - 128ULL * MiB;
@@ -526,7 +526,7 @@ static void test_real_mac_j700_t8140_8gib(void *arena, UINT64 arena_sz) {
 
   UINT64 sys_mem = sum_hobs_of_type(EFI_RESOURCE_SYSTEM_MEMORY);
   UINT64 res_mem = sum_hobs_of_type(EFI_RESOURCE_MEMORY_RESERVED);
-  /* Only boot_args + ADT copy (0x84000) is reserved; ZERO Region-24 sub-regions stolen! */
+  /* Only boot_args + fixed 4 MiB ADT window (0x404000) is reserved; ZERO Region-24 sub-regions stolen! */
   assert(res_mem == boot_handoff_sz);
   assert(sys_mem == guest_sz - boot_handoff_sz);
   assert(sys_mem * 100ULL >= guest_sz * 99ULL);
@@ -543,7 +543,7 @@ static void test_real_mac_j813_16gib(void *arena, UINT64 arena_sz, bool mte_insi
   const UINT64 guest_sz = mte_inside_guest ? (r24_sz - aura_off) : (r24_sz - mte_sz - aura_off);
   const UINT64 base     = (UINT64)(UINTN)arena;
   const UINT64 r24_base = base - aura_off;
-  const UINT64 boot_handoff_sz = 0x84000ULL;
+  const UINT64 boot_handoff_sz = 0x404000ULL;
 
   setup_boot_arena(arena, arena_sz, guest_sz, 2ULL * MiB, (UINT32)(1ULL * MiB), 8ULL * MiB);
   UINT64 uefi_size = 128ULL * MiB;
@@ -606,7 +606,7 @@ static void test_real_mac_j873g_t8152_24gib(void *arena, UINT64 arena_sz) {
   const UINT64 guest_sz = r24_sz - aura_off; /* untrimmed top (proxy HV path) */
   const UINT64 base     = (UINT64)(UINTN)arena;
   const UINT64 r24_base = base - aura_off;
-  const UINT64 boot_handoff_sz = 0x84000ULL;
+  const UINT64 boot_handoff_sz = 0x404000ULL;
 
   setup_boot_arena(arena, arena_sz, guest_sz, 2ULL * MiB, (UINT32)(1ULL * MiB), 8ULL * MiB);
   UINT64 uefi_size = 128ULL * MiB;
