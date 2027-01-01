@@ -8,15 +8,15 @@
 - 24-byte ADT -> 12-byte AppleDpAudio.sys tunable packing, zero-pad stop,
   SizeBytes!=4 / misaligned / OOB (>16 KiB) / >32-bit Mask/Value rejection,
   and 128-entry cap per section.
-- GSIV bounds [32, 1020) and T6050/T6051 alias mapping (1092/1164/1236/1308 ->
-  1015/1016/1017/1018).
+- GSIV bounds [32, 1020) (fail-closed for PhysIrq < 32 or >= 1020).
 - Unified DPE0 (AURA8181) probing for unindexed /arm-io/dcpext (slot 0) and
   indexed /arm-io/dcpext0..3 gated by live dart,t8110 / dart,t6000 (rejecting
-  dart,gen3 / dart,t8152 / dart,t8020 fail-closed).
-- Unified DPAU (AURA8183) across T8142 (2 ports, 5-slot _CRS + PMGR_PA section)
-  and T6050/T6051 (4 ports, 4-slot _CRS avoiding AURAUSB4 PMGR + PMGR_PA section),
-  requiring dart,t8110 on dart-dispext{p}-isoc, plus gBS->FreePages() rollback
-  on any SSDT install or AML failure.
+  dart,gen3 / dart,t8152 / dart,t8020 fail-closed), including 4-port DPE0 on
+  T6050/T6051 while DPAU fails closed on T6050/T6051.
+- Standard 5-slot _CRS DPAU (AURA8183) matching Glass AppleDpAudio.sys v1,
+  requiring dart,t8110 on dart-dispext{p}-isoc, PMGR resolution via named
+  domain or power-gates, and gBS->FreePages() rollback on any SSDT install
+  or AML failure.
 """
 
 from pathlib import Path
@@ -625,12 +625,12 @@ static int TestT8142AndTunables(void) {
   WANT(gInstalled[1].HasDsdHandoffBase && gInstalled[1].DsdHandoffBase == (UINT64)(UINTN)gHandoffStorage);
   WANT(gInstalled[1].HasDsdHandoffSize && gInstalled[1].DsdHandoffSize == AURA_DPAU_HANDOFF_SIZE);
 
-  /* Handoff page wire-format verification */
+  /* Handoff page wire-format verification (Version 1: CED + SSW tunable sections only) */
   const AURA_DPAU_HANDOFF_HEADER *Hdr = (const AURA_DPAU_HANDOFF_HEADER *)gHandoffStorage;
   WANT(Hdr->Magic == AURA_DPAU_HANDOFF_MAGIC);
   WANT(Hdr->Version == AURA_DPAU_HANDOFF_VERSION);
   WANT(Hdr->PortMask == 0x3U);
-  WANT(Hdr->SectionCount == 4U); /* port0 CED, port0 SSW, port0 PMGR_PA, port1 PMGR_PA */
+  WANT(Hdr->SectionCount == 2U); /* port0 CED, port0 SSW */
   WANT(Hdr->TotalBytes <= AURA_DPAU_HANDOFF_SIZE);
 
   UINT32 Len = 0;
@@ -643,18 +643,11 @@ static int TestT8142AndTunables(void) {
   const AURA_DPAU_TUNABLE_ENTRY *SswOut = (const AURA_DPAU_TUNABLE_ENTRY *)FindSection(Hdr, AURA_DPAU_SEC_SSW_TUNABLES, 0, &Len);
   WANT(SswOut != NULL && Len == AURA_DPAU_MAX_TUNABLES * sizeof(AURA_DPAU_TUNABLE_ENTRY));
   WANT(SswOut[0].Offset == 0U && SswOut[127].Offset == 127U * 4U);
-
-  const UINT8 *Pmgr0 = (const UINT8 *)FindSection(Hdr, AURA_DPAU_SEC_PMGR_PA, 0, &Len);
-  WANT(Pmgr0 != NULL && Len == 8U);
-  UINT64 Pa0 = 0; memcpy(&Pa0, Pmgr0, 8); WANT(Pa0 == 0x700420ULL);
-  const UINT8 *Pmgr1 = (const UINT8 *)FindSection(Hdr, AURA_DPAU_SEC_PMGR_PA, 1, &Len);
-  WANT(Pmgr1 != NULL && Len == 8U);
-  UINT64 Pa1 = 0; memcpy(&Pa1, Pmgr1, 8); WANT(Pa1 == 0x7003B0ULL);
   return 0;
 }
 
-/* ---- Test 2: T6050 & T6051 4-port DPE0 + 4-slot DPAU + AIC alias + dp-audio power-gates PMGR ---- */
-static int TestT605xFourPortsAndAliases(UINT32 ChipId) {
+/* ---- Test 2: T6050 & T6051 publish 4-port DPE0 while failing closed for DPAU ---- */
+static int TestT605xPublishes4PortDpe0AndFailsClosedDpau(UINT32 ChipId, BOOLEAN ValidIrq) {
   static const char CompatT8110[] = "dart,t8110";
   static const char *DcpPaths[4]     = { "/arm-io/dcpext0", "/arm-io/dcpext1", "/arm-io/dcpext2", "/arm-io/dcpext3" };
   static const char *DartDcpPaths[4] = { "/arm-io/dart-dcpext0", "/arm-io/dart-dcpext1", "/arm-io/dart-dcpext2", "/arm-io/dart-dcpext3" };
@@ -663,8 +656,8 @@ static int TestT605xFourPortsAndAliases(UINT32 ChipId) {
   static const char *IsocPaths[4]    = { "/arm-io/dart-dispext0-isoc", "/arm-io/dart-dispext1-isoc", "/arm-io/dart-dispext2-isoc", "/arm-io/dart-dispext3-isoc" };
   static const char *CedPaths[4]     = { "/arm-io/admac-dispext0-ced-ssw", "/arm-io/admac-dispext1-ced-ssw", "/arm-io/admac-dispext2-ced-ssw", "/arm-io/admac-dispext3-ced-ssw" };
   static const char *DpAudPaths[4]   = { "/arm-io/dp-audio1", "/arm-io/dp-audio2", "/arm-io/dp-audio3", "/arm-io/dp-audio4" };
-  static const UINT32 PhysIrqs[4]    = { 1092U, 1164U, 1236U, 1308U };
-  static const UINT32 WantGsivs[4]   = { 1015U, 1016U, 1017U, 1018U };
+  static const UINT32 HighIrqs[4]    = { 1092U, 1164U, 1236U, 1308U };
+  static const UINT32 LowIrqs[4]     = { 894U, 969U, 970U, 971U };
   static UINT8 ChipProp[4];
   static UINT8 IrqProps[4][4];
   static UINT8 GateProps[4][4];
@@ -676,17 +669,16 @@ static int TestT605xFourPortsAndAliases(UINT32 ChipId) {
   dt_node_t *chosen = AddNode("/chosen");
   AddProp(chosen, "chip-id", ChipProp, sizeof(ChipProp));
 
-  /* Synthetic /arm-io/pmgr with ps-groups (group 0 -> reg[0] = 0x50000000, size 0x100000). */
   memset(PmgrDevs, 0, sizeof(PmgrDevs));
   memset(PmgrGroups, 0, sizeof(PmgrGroups));
   PutLe32(PmgrGroups + 0, 0U);
   for (UINT32 p = 0; p < 4U; p++) {
     UINT16 GateId = (UINT16)(0x100U + p);
     UINT32 RegOff = 0x1200U + p * 8U;
-    PutLe32(PmgrDevs + p * 48U + 16U, RegOff);     /* group 0, offset RegOff */
-    PutLe16(PmgrDevs + p * 48U + 26U, GateId);     /* Id2 */
+    PutLe32(PmgrDevs + p * 48U + 16U, RegOff);
+    PutLe16(PmgrDevs + p * 48U + 26U, GateId);
     PutLe32(GateProps[p], GateId);
-    PutLe32(IrqProps[p], PhysIrqs[p]);
+    PutLe32(IrqProps[p], ValidIrq ? LowIrqs[p] : HighIrqs[p]);
   }
   dt_node_t *pmgr = AddNode("/arm-io/pmgr");
   AddReg(pmgr, 0x50000000ULL, 0x100000ULL);
@@ -716,33 +708,58 @@ static int TestT605xFourPortsAndAliases(UINT32 ChipId) {
   }
 
   WANT(AuraInstallDcpExtTables(&gAcpiProto) == EFI_SUCCESS);
-  WANT(gInstalledCount == 2U);
-  WANT(gInstalled[0].DsdMask == 0xFULL);
-
-  /* T6050/T6051: 4-slot _CRS (NO PMGR in _CRS) -> 1 handoff + 16 MMIO + 4 aliased IRQs */
-  WANT(gInstalled[1].MmioCount == 17U);
-  WANT(gInstalled[1].IrqCount == 4U);
-  for (UINT32 p = 0; p < 4U; p++) {
-    WANT(gInstalled[1].Irqs[p] == WantGsivs[p]);
-  }
-  for (UINT32 m = 1; m < gInstalled[1].MmioCount; m++) {
-    WANT(gInstalled[1].Mmio[m].Base < 0x50000000ULL); /* PMGR never claimed in _CRS */
-  }
-
-  /* All 4 PMGR PAs delivered via AURA_DPAU_SEC_PMGR_PA = 3 in handoff page */
-  const AURA_DPAU_HANDOFF_HEADER *Hdr = (const AURA_DPAU_HANDOFF_HEADER *)gHandoffStorage;
-  WANT(Hdr->Magic == AURA_DPAU_HANDOFF_MAGIC && Hdr->PortMask == 0xFU && Hdr->SectionCount == 4U);
-  for (UINT32 p = 0; p < 4U; p++) {
-    UINT32 Len = 0;
-    const UINT8 *Sec = (const UINT8 *)FindSection(Hdr, AURA_DPAU_SEC_PMGR_PA, (UINT16)p, &Len);
-    WANT(Sec != NULL && Len == 8U);
-    UINT64 Pa = 0; memcpy(&Pa, Sec, 8);
-    WANT(Pa == 0x50001200ULL + (UINT64)p * 8ULL);
-  }
+  /* 4-port DPE0 published; DPAU fails closed with zero handoff pages allocated. */
+  WANT(gInstalledCount == 1U);
+  WANT(strcmp(gInstalled[0].OemTableId, "AURADPE0") == 0);
+  WANT(strcmp(gInstalled[0].DevName, "DPE0") == 0);
+  WANT(strcmp(gInstalled[0].Hid, "AURA8181") == 0);
+  WANT(!gInstalled[0].HasCrs);
+  WANT(gInstalled[0].HasDsdMask && gInstalled[0].DsdMask == 0xFULL);
+  WANT(gLivePages == 0 && gAmlAllocTrees == 0);
   return 0;
 }
 
-/* ---- Test 3: GSIV bounds [32, 1020) and chip-gated alias rejection ---- */
+/* ---- Test 2b: PMGR resolution via power-gates (M3-M6 u16id layout) into 5-slot _CRS ---- */
+static int TestPmgrGateFallbackInto5SlotCrs(void) {
+  static const char CompatT8110[] = "dart,t8110";
+  static UINT8 ChipProp[4], IrqProp[4], GateProp[4], PmgrDevs[48], PmgrGroups[12];
+  ResetAll();
+  PutLe32(ChipProp, 0x8142U);
+  PutLe32(IrqProp, 894U);
+  PutLe32(GateProp, 0x142U);
+  memset(PmgrDevs, 0, sizeof(PmgrDevs));
+  memset(PmgrGroups, 0, sizeof(PmgrGroups));
+  PutLe32(PmgrGroups + 0, 0U);
+  PutLe32(PmgrDevs + 16U, 0x1208U);
+  PutLe16(PmgrDevs + 26U, 0x142U);
+
+  AddProp(AddNode("/chosen"), "chip-id", ChipProp, 4U);
+  dt_node_t *pmgr = AddNode("/arm-io/pmgr");
+  AddReg(pmgr, 0x50000000ULL, 0x100000ULL);
+  AddProp(pmgr, "devices", PmgrDevs, sizeof(PmgrDevs));
+  AddProp(pmgr, "ps-groups", PmgrGroups, sizeof(PmgrGroups));
+
+  AddNode("/arm-io/dcpext0");
+  AddProp(AddNode("/arm-io/dart-dcpext0"), "compatible", CompatT8110, sizeof(CompatT8110));
+  AddProp(AddNode("/arm-io/dart-dispext0"), "compatible", CompatT8110, sizeof(CompatT8110));
+  dt_node_t *a0 = AddNode("/arm-io/admac-dispext0");
+  AddReg(a0, 0x140000ULL, 0x24000ULL);
+  AddProp(a0, "interrupts", IrqProp, 4U);
+  dt_node_t *i0 = AddNode("/arm-io/dart-dispext0-isoc");
+  AddReg(i0, 0x180000ULL, 0x20000ULL);
+  AddProp(i0, "compatible", CompatT8110, sizeof(CompatT8110));
+  dt_node_t *c0 = AddNode("/arm-io/admac-dispext0-ced-ssw");
+  AddReg(c0, 0x2F4000ULL, 0x4000ULL);
+  AddReg(c0, 0x1A0000ULL, 0x4000ULL);
+  AddProp(AddNode("/arm-io/dp-audio1"), "power-gates", GateProp, 4U);
+
+  WANT(AuraInstallDcpExtTables(&gAcpiProto) == EFI_SUCCESS);
+  WANT(gInstalledCount == 2U && gInstalled[1].MmioCount == 6U);
+  WANT(gInstalled[1].Mmio[5].Base == 0x50001208ULL && gInstalled[1].Mmio[5].Length == 4ULL);
+  return 0;
+}
+
+/* ---- Test 3: GSIV bounds [32, 1020) strictly enforced (PhysIrq >= 1020 fails closed) ---- */
 static int TestGsivBounds(void) {
   static const char CompatT8110[] = "dart,t8110";
   static UINT8 ChipProp[4], IrqProp[4];
@@ -753,10 +770,12 @@ static int TestGsivBounds(void) {
     { 0x8142U, 894U,  TRUE,  894U  },
     { 0x8142U, 1019U, TRUE,  1019U },
     { 0x8142U, 1020U, FALSE, 0U    },
-    { 0x8142U, 1092U, FALSE, 0U    }, /* alias only for T6050/T6051 */
-    { 0x6050U, 1092U, TRUE,  1015U },
-    { 0x6050U, 1093U, FALSE, 0U    },
-    { 0x6051U, 1308U, TRUE,  1018U },
+    { 0x8142U, 1092U, FALSE, 0U    },
+    { 0x8142U, 1164U, FALSE, 0U    },
+    { 0x8142U, 1236U, FALSE, 0U    },
+    { 0x8142U, 1308U, FALSE, 0U    },
+    { 0x6050U, 1092U, FALSE, 0U    },
+    { 0x6051U, 1308U, FALSE, 0U    },
   };
   for (UINT32 k = 0; k < sizeof(Cases) / sizeof(Cases[0]); k++) {
     ResetAll();
@@ -934,8 +953,10 @@ static int TestErrorPathsAndFreePagesRollback(void) {
 
 int main(void) {
   if (TestT8142AndTunables() != 0) return 1;
-  if (TestT605xFourPortsAndAliases(0x6050U) != 0) return 1;
-  if (TestT605xFourPortsAndAliases(0x6051U) != 0) return 1;
+  if (TestT605xPublishes4PortDpe0AndFailsClosedDpau(0x6050U, FALSE) != 0) return 1;
+  if (TestT605xPublishes4PortDpe0AndFailsClosedDpau(0x6050U, TRUE) != 0) return 1;
+  if (TestT605xPublishes4PortDpe0AndFailsClosedDpau(0x6051U, FALSE) != 0) return 1;
+  if (TestPmgrGateFallbackInto5SlotCrs() != 0) return 1;
   if (TestGsivBounds() != 0) return 1;
   if (TestDpe0UnificationAndFailClosed() != 0) return 1;
   if (TestErrorPathsAndFreePagesRollback() != 0) return 1;
