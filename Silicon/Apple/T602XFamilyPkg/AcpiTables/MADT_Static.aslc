@@ -80,14 +80,14 @@ MULTIPLE_APIC_DESCRIPTION_TABLE Madt = {
     // Note: The GIC Structure of the primary CPU must be the first entry (see note in 5.2.12.14 GICC Structure of
     //       ACPI v5.1).
     //
-    // PMU is intentionally not exposed through the temporary GIC carrier.  It
-    // is an Apple processor-local FIQ and becomes available through native AIC.
+    // Standard ARMv8 PMU PPI (GSIV 23); Windows hvaa64.exe requires a PPI in [16..31].
     // Cores are ordered by cluster, with dense OS-visible UIDs.
     //
+#define T6020_J414S_PMU_IRQ  23
 #define T6020_J414S_GICC(LogicalUid, AdtCpuId, Aff2, Aff1, Aff0, Efficiency)   \
     EFI_ACPI_6_3_GICC_STRUCTURE_INIT(                                         \
         LogicalUid, LogicalUid, GET_MPIDR(0, Aff2, Aff1, Aff0),               \
-        EFI_ACPI_6_3_GIC_ENABLED, 0 /* PMU not exposed by carrier */, 0,       \
+        EFI_ACPI_6_3_GIC_ENABLED, T6020_J414S_PMU_IRQ, 0,                     \
         0, 0, 25, 0 /* discover GICR via type-0x0e entry */, Efficiency, 0),
     T6020_J414S_CPU_LIST(T6020_J414S_GICC)
 #undef T6020_J414S_GICC

@@ -1,158 +1,210 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
-// RAM disk, GOP, twelve CPUs, and prepared USB/NVMe/SMC controllers.
-DefinitionBlock ("", "DSDT", 2, "AURORA", "J873WIN", 1)
+/** @file
+  Unified Differentiated System Description Table (DSDT) for the
+  Mac mini (M6, 2026 / J873gAP / T8152 / Mac18,5).
+
+  Follows the 4-tier unified layout (T8152FamilyPkg + MacMiniFamilyPkg):
+    - 12 CPUs across 3 asymmetric clusters (6E + 2P + 4M), matching
+      T8152FamilyPkg/AcpiTables/{MADT_Static,PPTT}.aslc.
+    - Desktop chassis: PWRB (PNP0C0C), no battery / LID0 / MTP0 / KBL0.
+    - XHC1 (usb-drd1) and XHC3 (usb-drd3) use unified _HID "PNP0D15" and are
+      dynamically gated by AcpiPlatformDxe via AUSD / X1EN / X3EN from live ADT
+      presence (keeping usb-drd0 proxy hidden).
+    - SMCG (NTAS0052) is published by SMCG.asl; ANS0 (NTAS2004), TYPC, USB4,
+      GPU/Display, and media SSDTs are published dynamically by AcpiPlatformDxe.
+
+  Copyright (c) 2026 Aurora Silicon
+  SPDX-License-Identifier: BSD-2-Clause-Patent OR MIT
+**/
+
+DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", "J873", 0x8152)
 {
     Scope (\_SB)
     {
-        Device (CPU6)
+        // AcpiPlatformDxe sets AUSD for Aura's explicit no-USB policy, and sets
+        // X1EN/X3EN from live guest ADT presence (usb-drd0 proxy stays hidden).
+        Name (AUSD, Zero)
+        Name (X1EN, One)
+        Name (X3EN, One)
+
+        // Per-processor low power states (PSCI 1.1 FFixedHW).
+#include <Acpi/AppleLpiStates.asi>
+
+        Device (PWRB)
         {
-            Name (_HID, "ACPI0007")
-            Name (_UID, 6)
+            Name (_HID, EisaId ("PNP0C0C"))
+            Name (_UID, Zero)
             Name (_STA, 0x0F)
         }
-        Device (CPU7)
+
+        // Cluster 0: 6 E-cores (ADT cpu0..cpu5, MPIDR 0x00000..0x00005).
+        Device (CLU0)
         {
-            Name (_HID, "ACPI0007")
-            Name (_UID, 7)
+            Name (_HID, "ACPI0010")
+            Name (_UID, 0x100)
             Name (_STA, 0x0F)
+
+            Device (CPU0) { Name (_HID, "ACPI0007") Name (_UID, 0) Method (_LPI, 0, NotSerialized) { Return (PLPI) } Name (_STA, 0x0F) }
+            Device (CPU1) { Name (_HID, "ACPI0007") Name (_UID, 1) Method (_LPI, 0, NotSerialized) { Return (PLPI) } Name (_STA, 0x0F) }
+            Device (CPU2) { Name (_HID, "ACPI0007") Name (_UID, 2) Method (_LPI, 0, NotSerialized) { Return (PLPI) } Name (_STA, 0x0F) }
+            Device (CPU3) { Name (_HID, "ACPI0007") Name (_UID, 3) Method (_LPI, 0, NotSerialized) { Return (PLPI) } Name (_STA, 0x0F) }
+            Device (CPU4) { Name (_HID, "ACPI0007") Name (_UID, 4) Method (_LPI, 0, NotSerialized) { Return (PLPI) } Name (_STA, 0x0F) }
+            Device (CPU5) { Name (_HID, "ACPI0007") Name (_UID, 5) Method (_LPI, 0, NotSerialized) { Return (PLPI) } Name (_STA, 0x0F) }
         }
-        Device (CP00)
+
+        // Cluster 1: 2 P-cores (ADT cpu6..cpu7, MPIDR 0x10100..0x10101; cpu6 = boot CPU).
+        Device (CLU1)
         {
-            Name (_HID, "ACPI0007")
-            Name (_UID, 0)
+            Name (_HID, "ACPI0010")
+            Name (_UID, 0x101)
             Name (_STA, 0x0F)
+
+            Device (CPU6) { Name (_HID, "ACPI0007") Name (_UID, 6) Method (_LPI, 0, NotSerialized) { Return (PLPI) } Name (_STA, 0x0F) }
+            Device (CPU7) { Name (_HID, "ACPI0007") Name (_UID, 7) Method (_LPI, 0, NotSerialized) { Return (PLPI) } Name (_STA, 0x0F) }
         }
-        Device (CP01)
+
+        // Cluster 2: 4 M-cores (ADT cpu8..cpu11, MPIDR 0x40102..0x40105).
+        Device (CLU2)
         {
-            Name (_HID, "ACPI0007")
-            Name (_UID, 1)
+            Name (_HID, "ACPI0010")
+            Name (_UID, 0x102)
             Name (_STA, 0x0F)
+
+            Device (CPU8) { Name (_HID, "ACPI0007") Name (_UID, 8)  Method (_LPI, 0, NotSerialized) { Return (PLPI) } Name (_STA, 0x0F) }
+            Device (CPU9) { Name (_HID, "ACPI0007") Name (_UID, 9)  Method (_LPI, 0, NotSerialized) { Return (PLPI) } Name (_STA, 0x0F) }
+            Device (CP10) { Name (_HID, "ACPI0007") Name (_UID, 10) Method (_LPI, 0, NotSerialized) { Return (PLPI) } Name (_STA, 0x0F) }
+            Device (CP11) { Name (_HID, "ACPI0007") Name (_UID, 11) Method (_LPI, 0, NotSerialized) { Return (PLPI) } Name (_STA, 0x0F) }
         }
-        Device (CP02)
-        {
-            Name (_HID, "ACPI0007")
-            Name (_UID, 2)
-            Name (_STA, 0x0F)
-        }
-        Device (CP03)
-        {
-            Name (_HID, "ACPI0007")
-            Name (_UID, 3)
-            Name (_STA, 0x0F)
-        }
-        Device (CP04)
-        {
-            Name (_HID, "ACPI0007")
-            Name (_UID, 4)
-            Name (_STA, 0x0F)
-        }
-        Device (CP05)
-        {
-            Name (_HID, "ACPI0007")
-            Name (_UID, 5)
-            Name (_STA, 0x0F)
-        }
-        Device (CP08)
-        {
-            Name (_HID, "ACPI0007")
-            Name (_UID, 8)
-            Name (_STA, 0x0F)
-        }
-        Device (CP09)
-        {
-            Name (_HID, "ACPI0007")
-            Name (_UID, 9)
-            Name (_STA, 0x0F)
-        }
-        Device (CP10)
-        {
-            Name (_HID, "ACPI0007")
-            Name (_UID, 10)
-            Name (_STA, 0x0F)
-        }
-        Device (CP11)
-        {
-            Name (_HID, "ACPI0007")
-            Name (_UID, 11)
-            Name (_STA, 0x0F)
-        }
+
+        //
+        // XHC1 -- ADT /arm-io/usb-drd1 (reg[0]=0x40A430000, size 0x11800,
+        // GSIV 995 -> physical AIC 1692 via T8152 CSRT).
+        //
         Device (XHC1)
         {
             Name (_HID, "PNP0D15")
-            Name (_UID, 1)
+            Name (_UID, One)
             Name (_CCA, One)
-            Name (_STA, 0x0F)
-            Name (_CRS, ResourceTemplate ()
+
+            Method (_CRS, 0, Serialized)
             {
-                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    0x40A430000, 0x40A43BFFF, 0, 0xC000)
-                // J873 Windows09 aliases physical AIC IRQ 1692.
-                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) {995}
-            })
+                Name (RBUF, ResourceTemplate ()
+                {
+                    QWordMemory (
+                        ResourceConsumer,
+                        PosDecode,
+                        MinFixed,
+                        MaxFixed,
+                        NonCacheable,
+                        ReadWrite,
+                        0,
+                        0x000000040A430000,
+                        0x000000040A4417FF,
+                        0,
+                        0x0000000000011800
+                        )
+                    Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive)
+                    {
+                        995
+                    }
+                })
+                Return (RBUF)
+            }
+
+            Method (_STA, 0, NotSerialized)
+            {
+                If (AUSD)
+                {
+                    Return (Zero)
+                }
+                If (LNot (X1EN))
+                {
+                    Return (Zero)
+                }
+                Return (0x0F)
+            }
         }
-        Device (XHC2)
+
+        //
+        // XHC3 -- ADT /arm-io/usb-drd3 (reg[0]=0x412430000, size 0x11800,
+        // GSIV 997 -> physical AIC 1834 via T8152 CSRT).
+        //
+        Device (XHC3)
         {
             Name (_HID, "PNP0D15")
-            Name (_UID, 2)
+            Name (_UID, 3)
             Name (_CCA, One)
-            Name (_STA, 0x0F)
-            Name (_CRS, ResourceTemplate ()
+
+            Method (_CRS, 0, Serialized)
             {
-                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    0x382430000, 0x38243BFFF, 0, 0xC000)
-                // m1n1 J873 Windows carrier aliases physical AIC IRQ 1763.
-                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) {997}
-            })
+                Name (RBUF, ResourceTemplate ()
+                {
+                    QWordMemory (
+                        ResourceConsumer,
+                        PosDecode,
+                        MinFixed,
+                        MaxFixed,
+                        NonCacheable,
+                        ReadWrite,
+                        0,
+                        0x0000000412430000,
+                        0x00000004124417FF,
+                        0,
+                        0x0000000000011800
+                        )
+                    Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive)
+                    {
+                        997
+                    }
+                })
+                Return (RBUF)
+            }
+
+            Method (_STA, 0, NotSerialized)
+            {
+                If (AUSD)
+                {
+                    Return (Zero)
+                }
+                If (LNot (X3EN))
+                {
+                    Return (Zero)
+                }
+                Return (0x0F)
+            }
         }
-        Device (SMC0)
+
+        //
+        // COM0 -- T8152 uart0 (0x331200000, GSIV 993 -> AIC 1397; trapped as
+        // Aura's vUART when running under the hypervisor).
+        //
+        Device (COM0)
         {
-            Name (_HID, "NTAS2032")
+            Name (_HID, "APPL8900")
             Name (_UID, Zero)
-            Name (_CCA, One)
-            Name (_STA, 0x0F)
-            // Read-only sensor driver polls the separate ASCWrap-v8 mailbox.
-            // Resource order is ASC, firmware SRAM, mailbox page.
             Name (_CRS, ResourceTemplate ()
             {
-                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    0x30C600000, 0x30C673FFF, 0, 0x74000)
-                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    0x30DE00000, 0x30DF1FFFF, 0, 0x120000)
-                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    0x30C710000, 0x30C713FFF, 0, 0x4000)
+                QWordMemory (
+                    ResourceConsumer,
+                    PosDecode,
+                    MinFixed,
+                    MaxFixed,
+                    NonCacheable,
+                    ReadWrite,
+                    0,
+                    0x0000000331200000,
+                    0x0000000331200FFF,
+                    0,
+                    0x0000000000001000
+                    )
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive)
+                {
+                    993
+                }
             })
-        }
-        Device (ANS0)
-        {
-            Name (_HID, "NTAS2004")
-            Name (_UID, Zero)
-            Name (_CCA, One)
-            Name (_STA, 0x0F)
-            Name (_CRS, ResourceTemplate ()
+            Method (_STA, 0, NotSerialized)
             {
-                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    0x321600000, 0x321673FFF, 0, 0x74000)
-                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    0x325CC0000, 0x325D1FFFF, 0, 0x60000)
-                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    0x325C50000, 0x325C5BFFF, 0, 0xC000)
-                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    0x316010000, 0x316013FFF, 0, 0x4000)
-                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite, 0,
-                    0x300700000, 0x300703FFF, 0, 0x4000)
-                // J873 Windows carrier aliases physical AIC IRQ 1349.
-                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) {996}
-            })
+                Return (0x0F)
+            }
         }
     }
 }

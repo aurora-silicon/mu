@@ -2129,6 +2129,50 @@ AllocateQueueMemory (
   return Allocation->Base;
 }
 
+STATIC BOOLEAN
+AnsSupportsReadBatching (
+  IN CONST struct ntasi_ans_hw  *NvmeHw
+  )
+{
+#if defined (APPLE_ANS_QEMU_TEST)
+  (VOID)NvmeHw;
+  return FALSE;
+#else
+  return (NvmeHw != NULL) &&
+         (NvmeHw->submission_mode == NTASI_ANS_SUBMISSION_LINEAR_NVMMU);
+#endif
+}
+
+STATIC BOOLEAN
+AnsUseColdRtkitRecovery (
+  IN CONST struct ntasi_ans_hw  *NvmeHw
+  )
+{
+#if defined (APPLE_ANS_QEMU_TEST)
+  (VOID)NvmeHw;
+  return FALSE;
+#else
+  return (NvmeHw != NULL) &&
+         (NvmeHw->submission_mode == NTASI_ANS_SUBMISSION_LINEAR_NVMMU);
+#endif
+}
+
+STATIC BOOLEAN
+AnsUseRtkitI2aEnable (
+  IN CONST struct ntasi_ans_hw  *NvmeHw,
+  IN CONST struct ntasi_asc_hw  *AscHw
+  )
+{
+  //
+  // ASCWrap-v8 (T8152, paired_128bit) uses a post-office mailbox layout where
+  // offset +0x004 is inside the 128-bit RX FIFO window rather than an
+  // I2A_CONTROL.ENABLE register. Never write BIT0 to i2a_control on v8.
+  //
+  return AnsUseColdRtkitRecovery (NvmeHw) &&
+         (AscHw != NULL) &&
+         !AscHw->paired_128bit;
+}
+
 STATIC EFI_STATUS
 AllocateControllerMemory (
   IN OUT APPLE_ANS_DEVICE *Device
@@ -2180,16 +2224,9 @@ AllocateControllerMemory (
                          );
   }
 
-  Device->BounceSize = NTASI_ANS_DATA_ALIGN;
-#if defined (SILICON_PLATFORM) && \
-    ((SILICON_PLATFORM == 8142) || (SILICON_PLATFORM == 6030) || \
-     (SILICON_PLATFORM == 6031) || (SILICON_PLATFORM == 6032) || \
-     (SILICON_PLATFORM == 6034) || (SILICON_PLATFORM == 8122))
-  if ((Device->NvmeHw == &ntasi_ans_hw_t8142) ||
-      (Device->NvmeHw == &ntasi_ans_hw_t603x)) {
-    Device->BounceSize = NTASI_ANS_READ_BATCH_MAX_BYTES;
-  }
-#endif
+  Device->BounceSize = AnsSupportsReadBatching (Device->NvmeHw)
+                           ? NTASI_ANS_READ_BATCH_MAX_BYTES
+                           : NTASI_ANS_DATA_ALIGN;
   Device->Bounce = AllocateQueueMemory (Device, "bounce", Device->BounceSize);
   if ((Device->AdminCommands == NULL) ||
       (Device->AdminCompletions == NULL) ||
@@ -4050,16 +4087,18 @@ AppleNANDStorageDxeInitialize (
                                 ? NTASI_RTKIT_BOOT_MODE_WAKE
                                 : NTASI_RTKIT_BOOT_MODE_COLD;
   //
-  // T8142 (selected at runtime from the ADT; the J813 DSC defines no
-  // SILICON_PLATFORM): the previous owner may have idled ANS (I2A disabled) or powered it
-  // off; aura re-enables I2A before every start, drains I2A before its run
-  // bit, and its cold start sends INIT.
-  // A WAKE of iBoot's session finds I2A already enabled, so this is a no-op
-  // there.
+  // A previous owner (macOS before sleep, Aura rtkit_idle()) may have idled
+  // ANS with I2A disabled or powered it off. Re-enabling I2A before start on
+  // ASCWrap-v4 (never on ASCWrap-v8 where +0x004 is not I2A_CONTROL.ENABLE),
+  // draining stale I2A messages while the core is held stopped, and sending
+  // INIT if a cold start gets no unprompted HELLO match Aura's cold-start
+  // sequence across all linear-NVMMU Apple Silicon ANS controllers (M1-M6,
+  // including T6050/T8142/T604x/T8152). On a warm WAKE of iBoot's live
+  // session, I2A is already enabled and boot_mode != COLD, so these are
+  // safe no-ops.
   //
-  if ((Device->NvmeHw == &ntasi_ans_hw_t8142) ||
-      (Device->NvmeHw == &ntasi_ans_hw_t604x)) {
-    Device->Rtkit.enable_i2a         = true;
+  if (AnsUseColdRtkitRecovery (Device->NvmeHw)) {
+    Device->Rtkit.enable_i2a         = AnsUseRtkitI2aEnable (Device->NvmeHw, Device->Asc.hw);
     Device->Rtkit.cold_init_fallback = true;
     Device->Rtkit.cold_drain_stale   = true;
   }
@@ -4168,16 +4207,9 @@ AppleNANDStorageDxeInitialize (
                APPLE_ANS_NAMESPACE_ID
                );
   }
-#if defined (SILICON_PLATFORM) && \
-    ((SILICON_PLATFORM == 8142) || (SILICON_PLATFORM == 6030) || \
-     (SILICON_PLATFORM == 6031) || (SILICON_PLATFORM == 6032) || \
-     (SILICON_PLATFORM == 6034) || (SILICON_PLATFORM == 8122))
-  if ((Result == 0) &&
-      ((Device->NvmeHw == &ntasi_ans_hw_t8142) ||
-       (Device->NvmeHw == &ntasi_ans_hw_t603x))) {
+  if ((Result == 0) && AnsSupportsReadBatching (Device->NvmeHw)) {
     Result = ntasi_ans_block_set_read_batch (&Device->BlockDevice, Device->BounceSize);
   }
-#endif
   if (Result != 0) {
     ANS_DEBUG ((DEBUG_ERROR, "AppleANS: stage \"%a\" failed: %d\n", Stage, Result));
     Status = EFI_DEVICE_ERROR;

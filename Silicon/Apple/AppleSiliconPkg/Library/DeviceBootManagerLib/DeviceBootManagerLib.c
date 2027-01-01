@@ -2243,7 +2243,7 @@ AuroraApplyPerformanceProfileAcpi (
 
     IsDsdt = (TableHdr->Signature == EFI_ACPI_6_3_DIFFERENTIATED_SYSTEM_DESCRIPTION_TABLE_SIGNATURE);
     IsSens = ((TableHdr->Signature == EFI_ACPI_6_3_SECONDARY_SYSTEM_DESCRIPTION_TABLE_SIGNATURE) &&
-              (CompareMem (TableHdr->OemTableId, "J813SENS", 8) == 0));
+              (CompareMem (TableHdr->OemTableId + 4, "SENS", 4) == 0));
     if (!IsDsdt && !IsSens) {
       Index++;
       continue;

@@ -229,6 +229,13 @@ DEVICES = {
         # and AOP audio; aura-windows keeps AuraArmExceptionLib / VarPolicy on.
         "on": ("storage", "battery", "aura-windows"),
     },
+    "j873": {
+        "platform": "MacMini2026",
+        "description": "Mac mini (M6, 2026)",
+        "fd": "J873MACMINI2026_EFI.fd",
+        # No battery: this machine runs on mains.
+        "on": ("storage", "aura-windows"),
+    },
     "j714s": {
         "platform": "MacBookPro14M5Pro",
         "description": "MacBook Pro (14-inch, M5 Pro, 2026)",

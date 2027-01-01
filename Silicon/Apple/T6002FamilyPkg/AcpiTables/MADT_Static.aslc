@@ -23,12 +23,9 @@
 #include "T6002Topology.h"
 
 //
-// PMU interrupt indices. Asahi's tree expresses these as AIC_CPU_PMU_E /
-// AIC_CPU_PMU_P fiq-index affinities rather than plain GSIVs, so there is no
-// number here to copy. 0 means "no PMU interrupt", which is the honest
-// representation. Do not import the values from another SoC package.
+// Standard ARMv8 PMU PPI (GSIV 23); Windows hvaa64.exe requires a PPI in [16..31].
 //
-#define T6002_PMU_IRQ_UNKNOWN 0
+#define T6002_PMU_IRQ_UNKNOWN 23
 
 #define MADT_GICR_INIT()  {                                                    \
    EFI_ACPI_6_4_GICR,                        /* Type */                       \
