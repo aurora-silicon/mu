@@ -711,6 +711,263 @@ ReserveMtpHandoff (
   return EFI_SUCCESS;
 }
 
+typedef struct {
+  UINT64  RamBase;
+  UINT64  RamTop;
+  UINT64  FdBase;
+  UINT64  FdTop;
+  UINT64  UefiBase;
+  UINT64  UefiTop;
+} APPLE_ADT_CARVEOUT_CTX;
+
+STATIC BOOLEAN
+AppleMemInitStartsWithAscii (
+  IN CONST CHAR8  *Text,
+  IN CONST CHAR8  *Prefix
+  )
+{
+  UINTN  Index;
+
+  if ((Text == NULL) || (Prefix == NULL)) {
+    return FALSE;
+  }
+
+  for (Index = 0; Prefix[Index] != '\0'; Index++) {
+    if (Text[Index] != Prefix[Index]) {
+      return FALSE;
+    }
+  }
+
+  return TRUE;
+}
+
+STATIC BOOLEAN
+AppleMemInitEqualsAscii (
+  IN CONST CHAR8  *Left,
+  IN CONST CHAR8  *Right
+  )
+{
+  UINTN  Index;
+
+  if ((Left == NULL) || (Right == NULL)) {
+    return FALSE;
+  }
+
+  for (Index = 0; ; Index++) {
+    if (Left[Index] != Right[Index]) {
+      return FALSE;
+    }
+
+    if (Left[Index] == '\0') {
+      return TRUE;
+    }
+  }
+}
+
+STATIC VOID
+ReserveSystemMemoryOverlap (
+  IN EFI_PHYSICAL_ADDRESS  RangeBase,
+  IN EFI_PHYSICAL_ADDRESS  RangeTop
+  )
+{
+  EFI_PEI_HOB_POINTERS  NextHob;
+
+  if (RangeBase >= RangeTop) {
+    return;
+  }
+
+  //
+  // Punch out every intersection of [RangeBase, RangeTop) with current
+  // EFI_RESOURCE_SYSTEM_MEMORY HOBs. Re-scan after any split because
+  // BuildResourceDescriptorHob() appends to the HOB list.
+  //
+  for ( ; ; ) {
+    BOOLEAN  Punched;
+
+    Punched = FALSE;
+    for (NextHob.Raw = GetHobList ();
+         NextHob.Raw != NULL;
+         NextHob.Raw = GetNextHob (EFI_HOB_TYPE_RESOURCE_DESCRIPTOR, NextHob.Raw))
+    {
+      if (NextHob.ResourceDescriptor->ResourceType == EFI_RESOURCE_SYSTEM_MEMORY) {
+        UINT64  HobStart;
+        UINT64  HobTop;
+        UINT64  OvStart;
+        UINT64  OvTop;
+
+        HobStart = NextHob.ResourceDescriptor->PhysicalStart;
+        HobTop   = HobStart + NextHob.ResourceDescriptor->ResourceLength;
+        OvStart  = (RangeBase > HobStart) ? RangeBase : HobStart;
+        OvTop    = (RangeTop < HobTop) ? RangeTop : HobTop;
+
+        if ((OvStart < OvTop) && ReserveMemoryRegion (OvStart, OvTop - OvStart)) {
+          Punched = TRUE;
+          break;
+        }
+      }
+
+      NextHob.Raw = GET_NEXT_HOB (NextHob);
+    }
+
+    if (!Punched) {
+      break;
+    }
+  }
+}
+
+STATIC VOID
+ReserveRangeExcludingProtected (
+  IN CONST APPLE_ADT_CARVEOUT_CTX  *Ctx,
+  IN UINT64                        Base,
+  IN UINT64                        Top
+  )
+{
+  if (Base >= Top) {
+    return;
+  }
+
+  if ((Ctx->FdBase < Ctx->FdTop) && (Base < Ctx->FdTop) && (Ctx->FdBase < Top)) {
+    DEBUG ((DEBUG_WARN, "MemoryInitPeiLib: carveout [0x%lx, 0x%lx) overlaps FD; skipping FD\n", Base, Top));
+    if (Base < Ctx->FdBase) {
+      ReserveRangeExcludingProtected (Ctx, Base, Ctx->FdBase);
+    }
+
+    if (Top > Ctx->FdTop) {
+      ReserveRangeExcludingProtected (Ctx, Ctx->FdTop, Top);
+    }
+
+    return;
+  }
+
+  if ((Ctx->UefiBase < Ctx->UefiTop) && (Base < Ctx->UefiTop) && (Ctx->UefiBase < Top)) {
+    DEBUG ((DEBUG_WARN, "MemoryInitPeiLib: carveout [0x%lx, 0x%lx) overlaps UEFI region; skipping UEFI\n", Base, Top));
+    if (Base < Ctx->UefiBase) {
+      ReserveRangeExcludingProtected (Ctx, Base, Ctx->UefiBase);
+    }
+
+    if (Top > Ctx->UefiTop) {
+      ReserveRangeExcludingProtected (Ctx, Ctx->UefiTop, Top);
+    }
+
+    return;
+  }
+
+  ReserveSystemMemoryOverlap (Base, Top);
+}
+
+STATIC int
+ReserveAdtCarveoutCallback (
+  IN VOID         *Context,
+  IN dt_node_t    *Node,
+  IN int          Depth,
+  IN CONST CHAR8  *Key,
+  IN VOID         *Value,
+  IN UINTN        Length
+  )
+{
+  CONST APPLE_ADT_CARVEOUT_CTX  *Ctx;
+  UINT64                        Base;
+  UINT64                        Size;
+  UINT64                        Top;
+
+  (VOID)Node;
+  (VOID)Depth;
+
+  Ctx = (CONST APPLE_ADT_CARVEOUT_CTX *)Context;
+  if ((Ctx == NULL) || (Key == NULL) || (Value == NULL)) {
+    return 0;
+  }
+
+  if (!AppleMemInitStartsWithAscii (Key, "region-id-") ||
+      (Length < 2 * sizeof (UINT64)))
+  {
+    return 0;
+  }
+
+  // region-id-24 describes usable DRAM itself, not a firmware carveout.
+  if (AppleMemInitEqualsAscii (Key, "region-id-24")) {
+    return 0;
+  }
+
+  Base = NtasiWirelessReadLe64 ((CONST UINT8 *)Value);
+  Size = NtasiWirelessReadLe64 ((CONST UINT8 *)Value + sizeof (UINT64));
+  if ((Size == 0) || (Base > MAX_UINT64 - Size)) {
+    return 0;
+  }
+
+  Top = Base + Size;
+  if ((Base <= Ctx->RamBase) && (Top >= Ctx->RamTop)) {
+    return 0;
+  }
+
+  if ((Top <= Ctx->RamBase) || (Base >= Ctx->RamTop)) {
+    return 0;
+  }
+
+  if (Base < Ctx->RamBase) {
+    Base = Ctx->RamBase;
+  }
+
+  if (Top > Ctx->RamTop) {
+    Top = Ctx->RamTop;
+  }
+
+  Base &= ~(UINT64)EFI_PAGE_MASK;
+  if (Base < Ctx->RamBase) {
+    Base = (Ctx->RamBase <= MAX_UINT64 - EFI_PAGE_MASK) ?
+           ALIGN_VALUE (Ctx->RamBase, EFI_PAGE_SIZE) : Ctx->RamBase;
+  }
+
+  if (Top <= MAX_UINT64 - EFI_PAGE_MASK) {
+    Top = ALIGN_VALUE (Top, EFI_PAGE_SIZE);
+  }
+
+  if (Top > Ctx->RamTop) {
+    Top = Ctx->RamTop & ~(UINT64)EFI_PAGE_MASK;
+  }
+
+  if (Base >= Top) {
+    return 0;
+  }
+
+  ReserveRangeExcludingProtected (Ctx, Base, Top);
+  DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: reserved ADT carveout %a [0x%lx, 0x%lx)\n", Key, Base, Top));
+  return 0;
+}
+
+STATIC VOID
+ReserveAdtCarveouts (
+  IN EFI_PHYSICAL_ADDRESS  SystemMemoryBase,
+  IN EFI_PHYSICAL_ADDRESS  SystemMemoryTop,
+  IN EFI_PHYSICAL_ADDRESS  FdBase,
+  IN EFI_PHYSICAL_ADDRESS  FdTop,
+  IN EFI_PHYSICAL_ADDRESS  UefiMemoryBase,
+  IN UINT64                UefiMemorySize
+  )
+{
+  dt_node_t               *Carveouts;
+  APPLE_ADT_CARVEOUT_CTX  Ctx;
+
+  if (SystemMemoryTop <= SystemMemoryBase) {
+    return;
+  }
+
+  Carveouts = dt_get ("/chosen/carveout-memory-map");
+  if (Carveouts == NULL) {
+    return;
+  }
+
+  Ctx.RamBase  = SystemMemoryBase;
+  Ctx.RamTop   = SystemMemoryTop;
+  Ctx.FdBase   = FdBase;
+  Ctx.FdTop    = (FdTop >= FdBase) ? FdTop : FdBase;
+  Ctx.UefiBase = UefiMemoryBase;
+  Ctx.UefiTop  = (UefiMemorySize <= MAX_UINT64 - UefiMemoryBase) ?
+                 (UefiMemoryBase + UefiMemorySize) : MAX_UINT64;
+
+  dt_parse (Carveouts, -1, NULL, NULL, NULL, ReserveAdtCarveoutCallback, &Ctx);
+}
+
 EFI_STATUS
 EFIAPI
 MemoryPeim (
@@ -1078,8 +1335,22 @@ MemoryPeim (
     return Status;
   }
 
+  //
+  // Reserve iBoot / firmware carveouts listed under /chosen/carveout-memory-map
+  // that overlap guest RAM (e.g., MTE tag storage region-id-218 or exclave/TZ
+  // regions) before any platform post-MTP allocations run.
+  //
+  ReserveAdtCarveouts (
+    PcdGet64 (PcdSystemMemoryBase),
+    SystemMemoryTop,
+    PcdGet64 (PcdFdBaseAddress),
+    FdTop,
+    UefiMemoryBase,
+    UefiMemorySize
+    );
+
   // T602X keeps the ramdisk CPU-accessible as allocated system memory.
-  // Carve out the boot and MTP handoffs first, so a conflicting image
+  // Carve out the boot, MTP, and ADT carveouts first, so a conflicting image
   // cannot be split by a later reservation inside its allocation HOB.
 #ifdef APPLE_MEMINIT_CUSTOM_APPENDED_RAMDISK_HOOK
   Status = APPLE_MEMINIT_CUSTOM_APPENDED_RAMDISK_HOOK (FdTop, SystemMemoryTop, ResourceAttributes);

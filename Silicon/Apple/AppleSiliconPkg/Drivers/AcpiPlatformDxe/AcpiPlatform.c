@@ -1911,9 +1911,9 @@ AcpiPlatformEntryPoint (
     DEBUG ((DEBUG_ERROR, "Aura MESA ACPI: SSDT installation failed: %r\n", MesaAcpiStatus));
   }
 
-  // Publish resourceless AVD (\_SB.AVD0, _HID "AURAAVD0") and AVE (\_SB.AVE0,
-  // _HID "AURAAVE0") SSDTs when live ADT exposes /arm-io/avd* or /arm-io/ave*.
-  // Non-fatal by construction (empty _CRS, no IRQ).
+  // Publish resourceless media engine SSDTs (AURAAVD0, AURAAVE0, AURAJPG0,
+  // AURAPRS0, AURASCL0) when live ADT exposes enabled /arm-io/{avd,ave,jpeg,
+  // prores/apr,scaler}* nodes. Non-fatal by construction (empty _CRS, no IRQ).
   EFI_STATUS  MediaAcpiStatus = AuraInstallMediaTables (AcpiTable);
   if (EFI_ERROR (MediaAcpiStatus) && (MediaAcpiStatus != EFI_NOT_FOUND)) {
     DEBUG ((DEBUG_ERROR, "Aura Media ACPI: SSDT installation failed: %r\n", MediaAcpiStatus));

@@ -1593,13 +1593,16 @@ class Wave5J804UnificationE2ETests(unittest.TestCase):
         self.assertNotIn("0x0000000F7002C000", ane_asl)
         self.assertNotIn("0x0000000F70034000", ane_asl)
 
-        # 8. T8152 MemoryInitPeiLib reserves /chosen/carveout-memory-map entries
-        # overlapping RAM (e.g. MTE tag storage region-id-218) while skipping
-        # whole-DRAM region-id-24.
+        # 8. Shared AppleMemoryInitPeiCommon.c.inc (included by T8152 and all
+        # other SoCs) reserves /chosen/carveout-memory-map entries overlapping
+        # RAM (e.g. MTE tag storage region-id-218) while skipping whole-DRAM
+        # region-id-24.
         mem_c = (MU_ROOT / "Silicon/Apple/T8152FamilyPkg/Library/MemoryInitPeiLib/MemoryInitPeiLib.c").read_text(encoding="utf-8")
-        self.assertIn("/chosen/carveout-memory-map", mem_c)
-        self.assertIn("region-id-24", mem_c)
-        self.assertIn("ReserveAdtCarveouts", mem_c)
+        common_inc = (MU_ROOT / "Silicon/Apple/AppleSiliconPkg/Include/Library/AppleMemoryInitPeiCommon.c.inc").read_text(encoding="utf-8")
+        self.assertIn("#include <Library/AppleMemoryInitPeiCommon.c.inc>", mem_c)
+        self.assertIn("/chosen/carveout-memory-map", common_inc)
+        self.assertIn("region-id-24", common_inc)
+        self.assertIn("ReserveAdtCarveouts", common_inc)
 
 
 def write_receipt(out_dir: Path) -> None:

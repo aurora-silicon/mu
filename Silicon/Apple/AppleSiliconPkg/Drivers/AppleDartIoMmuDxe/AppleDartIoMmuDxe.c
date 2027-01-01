@@ -554,6 +554,48 @@ STATIC BOOLEAN AppleDartProbeBypass(IN APPLE_DART_INFO *Dart) {
     return (BOOLEAN)(ReadBack == Dart->TcrBypass);
 }
 
+//
+// Match a single NUL-separated string entry inside an ADT "compatible" property
+// without reading past PropertyLength.
+//
+STATIC
+BOOLEAN
+AppleDartCompatibleMatches (
+  IN CONST CHAR8  *CompatibleStr,
+  IN UINTN        CompatibleStrLength,
+  IN CONST CHAR8  *Target
+  )
+{
+  UINTN  Pos;
+  UINTN  TargetLen;
+
+  if ((CompatibleStr == NULL) || (CompatibleStrLength == 0) || (Target == NULL)) {
+    return FALSE;
+  }
+
+  TargetLen = AsciiStrLen (Target);
+  Pos       = 0;
+  while (Pos < CompatibleStrLength) {
+    UINTN  EntryStart = Pos;
+    UINTN  EntryLen;
+
+    while ((Pos < CompatibleStrLength) && (CompatibleStr[Pos] != '\0')) {
+      Pos++;
+    }
+
+    EntryLen = Pos - EntryStart;
+    if ((EntryLen == TargetLen) &&
+        (CompareMem (CompatibleStr + EntryStart, Target, TargetLen) == 0))
+    {
+      return TRUE;
+    }
+
+    Pos++;
+  }
+
+  return FALSE;
+}
+
 EFI_STATUS EFIAPI 
 AppleDartIoMmuDxeInitialize(
   IN EFI_HANDLE        ImageHandle,
@@ -699,9 +741,31 @@ AppleDartIoMmuDxeInitialize(
 
         char *CompatibleStr;
         UINTN CompatibleStrLength = 0;
+        BOOLEAN IsT8110;
+        BOOLEAN IsT6000;
+        BOOLEAN IsT8020;
+        BOOLEAN IsGen3;
         CompatibleStr = dt_node_prop(DartNode[DartIndex / 2], "compatible", &CompatibleStrLength);
 
-        if( !AsciiStrCmp(CompatibleStr ,"dart,t8110")) {
+        if ((CompatibleStr == NULL) || (CompatibleStrLength == 0)) {
+            DEBUG((DEBUG_ERROR, "%a - USB DART%d missing compatible property; leaving untouched (fail-closed)\n",
+                   __FUNCTION__, DartIndex));
+            continue;
+        }
+
+        IsGen3  = AppleDartCompatibleMatches(CompatibleStr, CompatibleStrLength, "dart,t8152") ||
+                  AppleDartCompatibleMatches(CompatibleStr, CompatibleStrLength, "dart,gen3");
+        IsT8110 = AppleDartCompatibleMatches(CompatibleStr, CompatibleStrLength, "dart,t8110");
+        IsT6000 = AppleDartCompatibleMatches(CompatibleStr, CompatibleStrLength, "dart,t6000");
+        IsT8020 = AppleDartCompatibleMatches(CompatibleStr, CompatibleStrLength, "dart,t8020");
+
+        if (IsGen3) {
+            DEBUG((DEBUG_WARN, "%a - USB DART%d uses Gen3 DART (%a); register layout unsupported, leaving untouched (fail-closed)\n",
+                   __FUNCTION__, DartIndex, CompatibleStr));
+            continue;
+        }
+
+        if (IsT8110) {
             //
             // T8110 compatible DARTs have different setup.
             //
@@ -719,7 +783,7 @@ AppleDartIoMmuDxeInitialize(
             DartInfo[DartIndex].TlbFlush = AppleDartT8110TlbFlush;
 
         }
-        else {
+        else if (IsT6000 || IsT8020) {
             DEBUG((DEBUG_INFO, "%a - Setting up T8020-compatible DART\n", __FUNCTION__));
             DartInfo[DartIndex].Nsid = 16;
             DartInfo[DartIndex].Nttbr = 4;
@@ -732,8 +796,13 @@ AppleDartIoMmuDxeInitialize(
             DartInfo[DartIndex].BypassMode = FALSE; // Assume there's no bypass mode by default.
             DartInfo[DartIndex].TlbFlush = AppleDartT8020TlbFlush;
         }
+        else {
+            DEBUG((DEBUG_ERROR, "%a - USB DART%d has unrecognized compatible (%a); refusing to touch registers (fail-closed)\n",
+                   __FUNCTION__, DartIndex, CompatibleStr));
+            continue;
+        }
 
-        if((AsciiStrCmp(CompatibleStr ,"dart,t8110") == 0) || (AsciiStrCmp(CompatibleStr ,"dart,t6000") == 0)) {
+        if (IsT8110 || IsT6000) {
             DartInfo[DartIndex].Shift = 4;
         }
 
@@ -770,7 +839,7 @@ AppleDartIoMmuDxeInitialize(
             // Bypass mode means the controllers can just DMA right into physical memory so we skip installing the IOMMU protocol.
             //
         }
-        else if(AsciiStrCmp(CompatibleStr, "dart,t8110") == 0) {
+        else if (IsT8110) {
             UINT32 Params3 = MmioRead32(DartInfo[DartIndex].BaseAddress + DART_T8110_PARAMS3);
             UINT32 VaWidth = (Params3 >> DART_T8110_PARAMS3_VA_WIDTH_SHIFT) & DART_T8110_PARAMS3_WIDTH_MASK;
             UINT32 PaWidth = (Params3 >> DART_T8110_PARAMS3_PA_WIDTH_SHIFT) & DART_T8110_PARAMS3_WIDTH_MASK;

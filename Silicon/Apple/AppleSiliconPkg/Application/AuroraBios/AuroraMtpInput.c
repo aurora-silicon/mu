@@ -1104,6 +1104,58 @@ UefiBlkIoReadBytes (
   return TRUE;
 }
 
+// Format "\EFI\Aurora\tpmtfw-<target-type>.bin" from live ADT root "target-type"
+// (ASCII-lowercased, strictly alphanumeric/'-'/'_' to prevent traversal).
+static BOOLEAN
+AuroraFormatEspBoardMtpPath (
+  OUT CHAR16       *OutPath,
+  IN  UINTN        OutCap,
+  IN  CONST CHAR8  *TargetType,
+  IN  UINTN        TargetLen
+  )
+{
+  static const CHAR16  Prefix[] = L"\\EFI\\Aurora\\tpmtfw-";
+  static const CHAR16  Suffix[] = L".bin";
+  UINTN                Pos      = 0u;
+  UINTN                Idx;
+  UINTN                Added    = 0u;
+
+  // Prefix (19) + max 24 board chars + Suffix (4) + NUL (1) = 48 CHAR16s.
+  if ((OutPath == NULL) || (OutCap < 48u) || (TargetType == NULL) || (TargetLen == 0u)) {
+    return FALSE;
+  }
+
+  for (Idx = 0u; Prefix[Idx] != L'\0'; Idx++) {
+    OutPath[Pos++] = Prefix[Idx];
+  }
+
+  for (Idx = 0u; (Idx < TargetLen) && (TargetType[Idx] != '\0'); Idx++) {
+    CHAR8  Ch = TargetType[Idx];
+    if (Added >= 24u) {
+      return FALSE;
+    }
+    if ((Ch >= 'A') && (Ch <= 'Z')) {
+      Ch = (CHAR8)(Ch - 'A' + 'a');
+    }
+    if (((Ch >= 'a') && (Ch <= 'z')) || ((Ch >= '0') && (Ch <= '9')) || (Ch == '-') || (Ch == '_')) {
+      OutPath[Pos++] = (CHAR16)(UINT8)Ch;
+      Added++;
+    } else {
+      return FALSE;
+    }
+  }
+
+  if (Added == 0u) {
+    return FALSE;
+  }
+
+  for (Idx = 0u; Suffix[Idx] != L'\0'; Idx++) {
+    OutPath[Pos++] = Suffix[Idx];
+  }
+  OutPath[Pos] = L'\0';
+  return TRUE;
+}
+
 // Try loading trackpad firmware (HIDF) from FAT ESP first, then Windows NTFS partition!
 static BOOLEAN
 LoadTrackpadFirmwareContainer (
@@ -1122,7 +1174,8 @@ LoadTrackpadFirmwareContainer (
   *OutLen = 0;
   AsciiStrCpyS (SourceOut, SourceCap, "NONE");
 
-  // 1. Check FAT ESP volumes (\EFI\Aurora\tpmtfw.bin)
+  // 1. Check FAT ESP volumes (\EFI\Aurora\tpmtfw-<target>.bin, then \EFI\Aurora\tpmtfw.bin).
+  //    Never cross-load another board's suffixed blob on a shared ESP.
   Status = gBS->LocateHandleBuffer (
                   ByProtocol,
                   &gEfiSimpleFileSystemProtocolGuid,
@@ -1131,34 +1184,34 @@ LoadTrackpadFirmwareContainer (
                   &Handles
                   );
   if (!EFI_ERROR (Status) && Handles != NULL) {
-    for (I = 0; I < Count; I++) {
-      EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs   = NULL;
-      EFI_FILE_PROTOCOL                *Root = NULL;
-      EFI_FILE_PROTOCOL                *File = NULL;
-      UINTN                            ReadSz;
+    CHAR16        BoardPath[64];
+    CONST CHAR16  *EspPaths[2];
+    UINTN         PathCount = 0u;
+    dt_node_t     *DtRoot   = dt_get ("/");
 
-      if (EFI_ERROR (gBS->HandleProtocol (Handles[I], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs)) || Fs == NULL) {
-        continue;
+    if (DtRoot != NULL) {
+      UINTN        TargetLen = 0u;
+      CONST CHAR8  *Target   = (CONST CHAR8 *)dt_node_prop (DtRoot, "target-type", &TargetLen);
+      if (AuroraFormatEspBoardMtpPath (BoardPath, ARRAY_SIZE (BoardPath), Target, TargetLen)) {
+        EspPaths[PathCount++] = BoardPath;
       }
-      if (EFI_ERROR (Fs->OpenVolume (Fs, &Root)) || Root == NULL) {
-        continue;
-      }
-      if (!EFI_ERROR (Root->Open (Root, &File, L"\\EFI\\Aurora\\tpmtfw.bin", EFI_FILE_MODE_READ, 0)) && File != NULL) {
-        ReadSz = MaxBytes;
-        if (!EFI_ERROR (File->Read (File, &ReadSz, OutBuf)) &&
-            ReadSz >= AURORA_MTP_FW_HDR_SIZE &&
-            MtpRdLe32 (OutBuf) == AURORA_MTP_FW_MAGIC) {
-          *OutLen = ReadSz;
-          AsciiStrCpyS (SourceOut, SourceCap, "ESP");
-          File->Close (File);
-          Root->Close (Root);
-          FreePool (Handles);
-          return TRUE;
+    }
+    EspPaths[PathCount++] = L"\\EFI\\Aurora\\tpmtfw.bin";
+
+    for (UINTN P = 0u; P < PathCount; P++) {
+      for (I = 0; I < Count; I++) {
+        EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs   = NULL;
+        EFI_FILE_PROTOCOL                *Root = NULL;
+        EFI_FILE_PROTOCOL                *File = NULL;
+        UINTN                            ReadSz;
+
+        if (EFI_ERROR (gBS->HandleProtocol (Handles[I], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs)) || Fs == NULL) {
+          continue;
         }
-        File->Close (File);
-      }
-      if (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x6030u) {
-        if (!EFI_ERROR (Root->Open (Root, &File, L"\\EFI\\Aurora\\tpmtfw-j514s.bin", EFI_FILE_MODE_READ, 0)) && File != NULL) {
+        if (EFI_ERROR (Fs->OpenVolume (Fs, &Root)) || Root == NULL) {
+          continue;
+        }
+        if (!EFI_ERROR (Root->Open (Root, &File, (CHAR16 *)EspPaths[P], EFI_FILE_MODE_READ, 0)) && File != NULL) {
           ReadSz = MaxBytes;
           if (!EFI_ERROR (File->Read (File, &ReadSz, OutBuf)) &&
               ReadSz >= AURORA_MTP_FW_HDR_SIZE &&
@@ -1172,22 +1225,8 @@ LoadTrackpadFirmwareContainer (
           }
           File->Close (File);
         }
+        Root->Close (Root);
       }
-      if (!EFI_ERROR (Root->Open (Root, &File, L"\\EFI\\Aurora\\tpmtfw-j516c.bin", EFI_FILE_MODE_READ, 0)) && File != NULL) {
-        ReadSz = MaxBytes;
-        if (!EFI_ERROR (File->Read (File, &ReadSz, OutBuf)) &&
-            ReadSz >= AURORA_MTP_FW_HDR_SIZE &&
-            MtpRdLe32 (OutBuf) == AURORA_MTP_FW_MAGIC) {
-          *OutLen = ReadSz;
-          AsciiStrCpyS (SourceOut, SourceCap, "ESP");
-          File->Close (File);
-          Root->Close (Root);
-          FreePool (Handles);
-          return TRUE;
-        }
-        File->Close (File);
-      }
-      Root->Close (Root);
     }
     FreePool (Handles);
   }

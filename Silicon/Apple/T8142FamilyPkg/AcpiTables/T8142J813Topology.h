@@ -74,7 +74,8 @@
 #define T8142_J813_GTDT_SECURE_EL1_GSIV      19
 #define T8142_J813_GTDT_NONSECURE_EL1_GSIV   17
 #define T8142_J813_GTDT_VIRTUAL_EL1_GSIV     18
-#define T8142_J813_GTDT_NONSECURE_EL2_GSIV   20
+#define T8142_J813_GTDT_NONSECURE_EL2_GSIV   26
+#define T8142_J813_GTDT_VIRTUAL_EL2_GSIV     28
 
 //
 // ---------------------------------------------------------------------------
