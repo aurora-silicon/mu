@@ -11,6 +11,8 @@
 #define NTASI_ANS_PRP_LIST_BATCH_MAX_BYTES (1024u * 1024u)
 #define NTASI_ANS_ADMIN_CMD_IDENTIFY 0x06u
 #define NTASI_ANS_IDENTIFY_CNS_NAMESPACE 0x00u
+#define NTASI_ANS_IDENTIFY_CNS_CONTROLLER 0x01u
+#define NTASI_ANS_ID_CTRL_MDTS_OFFSET 77u
 
 enum ntasi_ans_block_result {
     NTASI_ANS_BLOCK_OK = 0,
@@ -53,6 +55,7 @@ struct ntasi_ans_block_device {
     uint64_t *prp_list;
     uint64_t prp_list_dma;
     size_t prp_list_size;
+    size_t max_transfer_bytes;
     struct ntasi_ans_namespace media;
     bool identified;
 };
@@ -61,10 +64,18 @@ void ntasi_ans_cmd_identify_namespace(struct ntasi_ans_sqe *command,
                                       uint32_t nsid,
                                       uint64_t prp1);
 
+void ntasi_ans_cmd_identify_controller(struct ntasi_ans_sqe *command,
+                                       uint64_t prp1);
+
 int ntasi_ans_parse_identify_namespace(const void *identify_data,
                                        size_t identify_size,
                                        uint32_t nsid,
                                        struct ntasi_ans_namespace *media);
+
+int ntasi_ans_parse_identify_controller_mdts(const void *identify_data,
+                                             size_t identify_size,
+                                             uint8_t mpsmin,
+                                             size_t *max_transfer_bytes);
 
 int ntasi_ans_block_device_init(struct ntasi_ans_block_device *device,
                                 ntasi_ans_block_execute_fn execute,
@@ -75,6 +86,10 @@ int ntasi_ans_block_device_init(struct ntasi_ans_block_device *device,
 
 int ntasi_ans_block_identify(struct ntasi_ans_block_device *device,
                              uint32_t nsid);
+
+/* Query Identify Controller (CNS=0x01) MDTS and record device->max_transfer_bytes (0 = unlimited). */
+int ntasi_ans_block_identify_controller(struct ntasi_ans_block_device *device,
+                                        uint8_t mpsmin);
 
 /* Opt in only after identify and only with the full owned DMA capacity. */
 int ntasi_ans_block_set_read_batch(struct ntasi_ans_block_device *device,

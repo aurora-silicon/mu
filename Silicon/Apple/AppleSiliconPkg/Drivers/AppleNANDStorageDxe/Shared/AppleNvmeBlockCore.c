@@ -37,6 +37,45 @@ void ntasi_ans_cmd_identify_namespace(struct ntasi_ans_sqe *command,
     command->cdw10 = NTASI_ANS_IDENTIFY_CNS_NAMESPACE;
 }
 
+void ntasi_ans_cmd_identify_controller(struct ntasi_ans_sqe *command,
+                                       uint64_t prp1)
+{
+    *command = (struct ntasi_ans_sqe){0};
+    command->opcode = NTASI_ANS_ADMIN_CMD_IDENTIFY;
+    command->nsid = 0u;
+    command->prp1 = prp1;
+    command->cdw10 = NTASI_ANS_IDENTIFY_CNS_CONTROLLER;
+}
+
+int ntasi_ans_parse_identify_controller_mdts(const void *identify_data,
+                                             size_t identify_size,
+                                             uint8_t mpsmin,
+                                             size_t *max_transfer_bytes)
+{
+    const uint8_t *bytes = identify_data;
+    uint8_t mdts;
+    unsigned int shift;
+
+    if (bytes == NULL || max_transfer_bytes == NULL ||
+        identify_size < NTASI_ANS_IDENTIFY_DATA_SIZE || mpsmin > 15u)
+        return NTASI_ANS_BLOCK_ERR_ARGUMENT;
+
+    mdts = bytes[NTASI_ANS_ID_CTRL_MDTS_OFFSET];
+    if (mdts == 0u) {
+        *max_transfer_bytes = 0u;
+        return NTASI_ANS_BLOCK_OK;
+    }
+
+    /* NVMe MDTS: max transfer = 2^MDTS * 2^(12 + CAP.MPSMIN). Cap shifts safely. */
+    if ((unsigned int)mdts + (unsigned int)mpsmin >= 19u) {
+        *max_transfer_bytes = 0u;
+        return NTASI_ANS_BLOCK_OK;
+    }
+    shift = 12u + (unsigned int)mpsmin + (unsigned int)mdts;
+    *max_transfer_bytes = (size_t)1u << shift;
+    return NTASI_ANS_BLOCK_OK;
+}
+
 int ntasi_ans_parse_identify_namespace(const void *identify_data,
                                        size_t identify_size,
                                        uint32_t nsid,
@@ -114,6 +153,7 @@ int ntasi_ans_block_identify(struct ntasi_ans_block_device *device,
     device->prp_list = NULL;
     device->prp_list_dma = 0;
     device->prp_list_size = 0;
+    device->max_transfer_bytes = 0;
     memset(device->dma_buffer, 0, NTASI_ANS_IDENTIFY_DATA_SIZE);
     ntasi_ans_cmd_identify_namespace(&command, nsid, device->dma_address);
     status = device->execute(device->opaque, true, &command,
@@ -133,6 +173,33 @@ int ntasi_ans_block_identify(struct ntasi_ans_block_device *device,
     return NTASI_ANS_BLOCK_OK;
 }
 
+int ntasi_ans_block_identify_controller(struct ntasi_ans_block_device *device,
+                                        uint8_t mpsmin)
+{
+    struct ntasi_ans_sqe command;
+    size_t max_transfer_bytes = 0;
+    int status;
+
+    if (device == NULL || device->execute == NULL || device->dma_buffer == NULL ||
+        device->dma_size < NTASI_ANS_IDENTIFY_DATA_SIZE || mpsmin > 15u)
+        return NTASI_ANS_BLOCK_ERR_ARGUMENT;
+
+    memset(device->dma_buffer, 0, NTASI_ANS_IDENTIFY_DATA_SIZE);
+    ntasi_ans_cmd_identify_controller(&command, device->dma_address);
+    status = device->execute(device->opaque, true, &command,
+                             NTASI_ANS_DMA_FROM_DEVICE, NULL);
+    if (status != 0)
+        return status;
+    status = ntasi_ans_parse_identify_controller_mdts(device->dma_buffer,
+                                                      NTASI_ANS_IDENTIFY_DATA_SIZE,
+                                                      mpsmin,
+                                                      &max_transfer_bytes);
+    if (status != NTASI_ANS_BLOCK_OK)
+        return status;
+    device->max_transfer_bytes = max_transfer_bytes;
+    return NTASI_ANS_BLOCK_OK;
+}
+
 int ntasi_ans_block_set_read_batch(struct ntasi_ans_block_device *device,
                                    size_t batch_bytes)
 {
@@ -146,6 +213,7 @@ int ntasi_ans_block_set_read_batch(struct ntasi_ans_block_device *device,
         (block_size & (block_size - 1u)) != 0 ||
         batch_bytes == 0 || batch_bytes > NTASI_ANS_READ_BATCH_MAX_BYTES ||
         batch_bytes > device->dma_size ||
+        (device->max_transfer_bytes != 0 && batch_bytes > device->max_transfer_bytes) ||
         batch_bytes % NTASI_ANS_DATA_ALIGN != 0 ||
         batch_bytes % block_size != 0)
         return NTASI_ANS_BLOCK_ERR_BUFFER;
@@ -177,6 +245,7 @@ int ntasi_ans_block_set_prp_read_batch(struct ntasi_ans_block_device *device,
         (block_size & (block_size - 1u)) != 0 ||
         batch_bytes == 0 || batch_bytes > NTASI_ANS_PRP_LIST_BATCH_MAX_BYTES ||
         device->dma_size < batch_bytes ||
+        (device->max_transfer_bytes != 0 && batch_bytes > device->max_transfer_bytes) ||
         batch_bytes % NTASI_ANS_DATA_ALIGN != 0 ||
         batch_bytes % block_size != 0 ||
         (batch_bytes / block_size) > 65536u)
