@@ -20,6 +20,8 @@ static size_t mtp_length;
 
 UINT64 PcdSystemMemoryBase, PcdSystemMemorySize, PcdFdBaseAddress, PcdFdSize;
 UINT64 PcdBootArgsPointer, PcdAdtPointer, PcdFrameBufferAddress, PcdFrameBufferSize;
+UINT64 PcdAppleWirelessDartPageTableBase;
+UINT32 PcdAppleWirelessDartPageTableSize;
 UINT32 PcdCoreCount;
 /* The GPU pool has its own replay (j813-gpu-pool.py); here its gate is off. */
 BOOLEAN HostPcd_PcdAppleJ813GpuLocalPool, HostPcd_PcdAppleJ813UnifiedDisplay;
@@ -70,6 +72,15 @@ void *dt_node_prop(dt_node_t *node, const char *name, size_t *length) {
 }
 void *dt_prop(dt_node_t *node, const char *key, size_t *length) {
   (void)node; (void)key; (void)length; return NULL;
+}
+int dt_node_reg(dt_node_t *node, UINT32 idx, UINT64 *paddr, UINT64 *psize) {
+  (void)node; (void)idx; (void)paddr; (void)psize; return -1;
+}
+int dt_parse(dt_node_t *node, int depth, UINTN *offp,
+             int (*cb_node)(void*, dt_node_t*, int), void *cbn_arg,
+             int (*cb_prop)(void*, dt_node_t*, int, const char*, void*, UINTN), void *cbp_arg) {
+  (void)node; (void)depth; (void)offp; (void)cb_node; (void)cbn_arg; (void)cb_prop; (void)cbp_arg;
+  return 0;
 }
 void BuildMemoryTypeInformationHob(void) { abort(); }
 EFI_STATUS MemoryPeim(EFI_PHYSICAL_ADDRESS base, UINT64 size);

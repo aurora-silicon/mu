@@ -1141,6 +1141,7 @@ def gen_memory_init_inf(name: str) -> str:
   HobLib
   ArmMmuLib
   AppleDTLib
+  NtasiWirelessReservationLib
   PrintLib
 
 [Guids]
@@ -1173,6 +1174,10 @@ def gen_memory_init_inf(name: str) -> str:
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferAddress
   gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferSize
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount
+
+[PatchPcd]
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleWirelessDartPageTableBase
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleWirelessDartPageTableSize
 
 [Depex]
   TRUE

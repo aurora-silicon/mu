@@ -137,8 +137,11 @@ typedef union {
 #define EFIAPI
 #define TRUE true
 #define FALSE false
+#define SIZE_16KB 0x4000ULL
 #define SIZE_1GB 0x40000000ULL
 #define SIZE_2GB 0x80000000ULL
+#define SIZE_4GB 0x100000000ULL
+#define BIT0 (1U << 0)
 #define EFI_PAGE_SIZE 0x1000ULL
 #define EFI_PAGE_MASK 0xFFFULL
 #define MAX_UINT32 0xFFFFFFFFU
@@ -173,6 +176,7 @@ typedef union {
 #define EFI_RESOURCE_ATTRIBUTE_WRITE_THROUGH_CACHEABLE 8
 #define EFI_RESOURCE_ATTRIBUTE_WRITE_BACK_CACHEABLE 16
 #define EFI_RESOURCE_ATTRIBUTE_TESTED 32
+#define EfiReservedMemoryType 0
 #define EfiBootServicesData 4
 #define GET_NEXT_HOB(h) ((void *)((h).ResourceDescriptor + 1))
 
@@ -185,12 +189,16 @@ extern UINT64 Host_PcdAdtPointer;
 extern UINT64 Host_PcdAppleMtpStagingBase;
 extern UINT64 Host_PcdFrameBufferAddress;
 extern UINT64 Host_PcdFrameBufferSize;
+extern UINT64 Host_PcdAppleWirelessDartPageTableBase;
+extern UINT32 Host_PcdAppleWirelessDartPageTableSize;
 extern UINT32 Host_PcdCoreCount;
 
 #define PcdGet64(x)        (Host_##x)
 #define FixedPcdGet64(x)   (Host_##x)
 #define PcdGet32(x)        (Host_##x)
 #define FixedPcdGet32(x)   (Host_##x)
+#define PatchPcdSet64(x,v) ((Host_##x) = (UINT64)(v))
+#define PatchPcdSet32(x,v) ((Host_##x) = (UINT32)(v))
 #define FeaturePcdGet(x)   FALSE
 
 void *GetHobList(void);
@@ -216,6 +224,8 @@ UINT64 Host_PcdSystemMemoryBase, Host_PcdSystemMemorySize, Host_PcdFdBaseAddress
 UINT32 Host_PcdFdSize;
 UINT64 Host_PcdBootArgsPointer, Host_PcdAdtPointer, Host_PcdAppleMtpStagingBase;
 UINT64 Host_PcdFrameBufferAddress, Host_PcdFrameBufferSize;
+UINT64 Host_PcdAppleWirelessDartPageTableBase;
+UINT32 Host_PcdAppleWirelessDartPageTableSize;
 UINT32 Host_PcdCoreCount;
 
 static dt_node_t g_chosen, g_mtp;
@@ -276,6 +286,20 @@ void *dt_node_prop(dt_node_t *node, const char *name, size_t *length) {
     return g_mtp_prop;
   }
   return NULL;
+}
+void *dt_prop(dt_node_t *node, const char *key, UINTN *length) {
+  (void)node; (void)key; (void)length;
+  return NULL;
+}
+int dt_node_reg(dt_node_t *node, UINT32 idx, UINT64 *paddr, UINT64 *psize) {
+  (void)node; (void)idx; (void)paddr; (void)psize;
+  return -1;
+}
+int dt_parse(dt_node_t *node, int depth, UINTN *offp,
+             int (*cb_node)(void*, dt_node_t*, int), void *cbn_arg,
+             int (*cb_prop)(void*, dt_node_t*, int, const char*, void*, UINTN), void *cbp_arg) {
+  (void)node; (void)depth; (void)offp; (void)cb_node; (void)cbn_arg; (void)cb_prop; (void)cbp_arg;
+  return 0;
 }
 void BuildMemoryTypeInformationHob(void) { abort(); }
 
@@ -1299,6 +1323,7 @@ class Wave4UnificationE2ETests(unittest.TestCase):
             for hdr in (
                 "PiPei.h",
                 "Base.h",
+                "Uefi/UefiBaseType.h",
                 "Library/ArmMmuLib.h",
                 "Library/ArmPlatformLib.h",
                 "Library/DebugLib.h",
@@ -1324,7 +1349,9 @@ class Wave4UnificationE2ETests(unittest.TestCase):
                     f"-I{MU_ROOT / 'Silicon/Apple/AppleSiliconPkg/Include'}",
                     f"-I{MU_ROOT / 'Silicon/Apple/T811XFamilyPkg/Include'}",
                     "-include", str(tdp / "t811x_host.h"),
-                    str(src), str(host_c), "-o", str(exe),
+                    str(src),
+                    str(MU_ROOT / "Silicon/Apple/AppleSiliconPkg/Library/NtasiWirelessReservationLib/NtasiWirelessReservationLib.c"),
+                    str(host_c), "-o", str(exe),
                 ],
                 check=True,
             )

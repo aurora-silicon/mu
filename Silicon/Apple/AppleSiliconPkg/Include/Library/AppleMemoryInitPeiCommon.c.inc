@@ -8,7 +8,6 @@
     - defining APPLE_MEMINIT_MAP_MMIO_RANGES() using MAP_DEVICE_RANGE(Base, Size)
     - optionally defining:
         APPLE_MEMINIT_SOC_NAME
-        APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF
         APPLE_MEMINIT_WIRELESS_DART_BASE
         APPLE_MEMINIT_ENABLE_AGBP / APPLE_MEMINIT_AGBP_GENERATION /
           APPLE_MEMINIT_AGBP_ALLOW_LOWER_GUEST_BASE
@@ -44,10 +43,8 @@
 #include <IndustryStandard/GpuBackingPool.h>
 #endif
 
-#if defined (APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF) && APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF
 #include <Library/NtasiWirelessReservationLib.h>
 #include <IndustryStandard/WirelessHandoff.h>
-#endif
 
 #ifndef APPLE_MEMINIT_SOC_NAME
 #define APPLE_MEMINIT_SOC_NAME  "Apple"
@@ -188,10 +185,259 @@ NtasiValidateEarlyGpuBackingPool (
 }
 #endif
 
-#if defined (APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF) && APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF
 STATIC CONST EFI_GUID  mNtasiWirelessDartReservationHobGuid =
   NTASI_WIRELESS_DART_RESERVATION_HOB_GUID;
+
+STATIC UINT64
+NtasiWirelessReadLe64 (
+  IN CONST UINT8  *Bytes
+  )
+{
+  UINT64  Value;
+  UINTN   Byte;
+
+  Value = 0;
+  for (Byte = 0; Byte < sizeof (UINT64); Byte++) {
+    Value |= (UINT64)Bytes[Byte] << (8 * Byte);
+  }
+
+  return Value;
+}
+
+STATIC BOOLEAN
+NtasiWirelessContainsAscii (
+  IN CONST CHAR8  *Haystack,
+  IN UINTN        HaystackLen,
+  IN CONST CHAR8  *Needle,
+  IN UINTN        NeedleLen
+  )
+{
+  UINTN  Index;
+  UINTN  Sub;
+
+  if ((Haystack == NULL) || (Needle == NULL) || (NeedleLen == 0) || (HaystackLen < NeedleLen)) {
+    return FALSE;
+  }
+
+  for (Index = 0; Index + NeedleLen <= HaystackLen; Index++) {
+    if (Haystack[Index] == '\0') {
+      break;
+    }
+
+    for (Sub = 0; Sub < NeedleLen; Sub++) {
+      if (Haystack[Index + Sub] != Needle[Sub]) {
+        break;
+      }
+    }
+
+    if (Sub == NeedleLen) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+//
+// Avoid probing top-of-DRAM if it overlaps a range Aura unmaps in stage 2
+// (mcc.c unmaps region-id-2, region-id-4, and MTE region-id-218; real ADTs
+// also carry region-id-81 flush against PhysTop which remains mapped in
+// RAM-HIGH) or any /defaults/pmap-io-ranges entry (matching Aura's
+// reserve_nwh2_window() in windows_pcie_t6031.py).
+//
+STATIC BOOLEAN
+NtasiWirelessOverlapsCarveout (
+  IN UINT64  CandidateBase,
+  IN UINT32  CandidateSize
+  )
+{
+  STATIC CONST CHAR8  *CarveoutNames[] = {
+    "region-id-2",
+    "region-id-4",
+    "region-id-218"
+  };
+  dt_node_t           *Carveouts;
+  dt_node_t           *Defaults;
+  CONST UINT8         *Bytes;
+  UINTN               Length;
+  UINT64              CandidateTop;
+  UINT64              Base;
+  UINT64              Size;
+  UINTN               Index;
+  UINTN               Offset;
+
+  if ((CandidateSize == 0) || (CandidateBase > MAX_UINT64 - CandidateSize)) {
+    return TRUE;
+  }
+
+  CandidateTop = CandidateBase + CandidateSize;
+
+  Carveouts = dt_get ("/chosen/carveout-memory-map");
+  if (Carveouts != NULL) {
+    for (Index = 0; Index < ARRAY_SIZE (CarveoutNames); Index++) {
+      Length = 0;
+      Bytes  = dt_prop (Carveouts, CarveoutNames[Index], &Length);
+      if (Bytes == NULL) {
+        continue;
+      }
+
+      if (Length != 2 * sizeof (UINT64)) {
+        return TRUE;
+      }
+
+      Base = NtasiWirelessReadLe64 (Bytes);
+      Size = NtasiWirelessReadLe64 (Bytes + sizeof (UINT64));
+      if (Size == 0) {
+        continue;
+      }
+
+      if (Base > MAX_UINT64 - Size) {
+        return TRUE;
+      }
+
+      if ((Base < CandidateTop) && (CandidateBase < Base + Size)) {
+        return TRUE;
+      }
+    }
+  }
+
+  Defaults = dt_get ("/defaults");
+  if (Defaults != NULL) {
+    Length = 0;
+    Bytes  = dt_prop (Defaults, "pmap-io-ranges", &Length);
+    if (Bytes != NULL) {
+      if ((Length % 24) != 0) {
+        return TRUE;
+      }
+
+      for (Offset = 0; Offset < Length; Offset += 24) {
+        Base = NtasiWirelessReadLe64 (Bytes + Offset);
+        Size = NtasiWirelessReadLe64 (Bytes + Offset + sizeof (UINT64));
+        if (Size == 0) {
+          continue;
+        }
+
+        if (Base > MAX_UINT64 - Size) {
+          return TRUE;
+        }
+
+        if ((Base < CandidateTop) && (CandidateBase < Base + Size)) {
+          return TRUE;
+        }
+      }
+    }
+  }
+
+  return FALSE;
+}
+
+//
+// Probing [PhysTop - 64 KiB, PhysTop) reads above SystemMemoryTop (RAM-HIGH).
+// Proxy Aura / m1n1 HV maps RAM-HIGH (less MCC carveouts) and appends
+// " on aura hypervisor" / " on m1n1 hypervisor" to /product/product-name.
+// Standalone C-native Aura (hv_windows_start) maps ONLY [guest_phys_base,
+// mem_top) in Stage 2, never modifies /product/product-name, and inserts
+// /chosen/aura,windows-secboot-v1 and /chosen/aura,windows-psci-suspend-v1.
+// Reading RAM-HIGH under standalone Aura without an explicit wireless-handoff
+// mapping faults with "HV: Unmapped IPA".
+//
+STATIC BOOLEAN
+NtasiWirelessProbeAllowed (
+  VOID
+  )
+{
+  STATIC CONST CHAR8  *StandaloneHvMarkers[] = {
+    "aura,windows-secboot-v1",
+    "aura,windows-psci-suspend-v1",
+    "aura,rtc-hvc-v1",
+    "aura,rtc-tad-v1",
+    "aura,boot-epoch",
+    "aura,windows-cpufreq-v1",
+    "aura,windows-gpu-fw-v1",
+    "aura,windows-n1-v1",
+    "aura,windows-s0ix-v1",
+    "aura,windows-hiber-write-v1",
+    "aura,windows-mtp-disabled",
+    "aura,windows-usb-disabled"
+  };
+  dt_node_t           *Chosen;
+  dt_node_t           *Product;
+  CONST UINT8         *Bytes;
+  CONST CHAR8         *ProductName;
+  UINTN               Length;
+  UINT32              ExplicitFlag;
+  UINTN               Index;
+
+  Chosen = dt_get ("/chosen");
+  if (Chosen != NULL) {
+    Length = 0;
+    Bytes  = dt_prop (Chosen, "aura,windows-wireless-handoff-v2", &Length);
+    if ((Bytes != NULL) && (Length == sizeof (UINT32))) {
+      ExplicitFlag = (UINT32)Bytes[0] |
+                     ((UINT32)Bytes[1] << 8) |
+                     ((UINT32)Bytes[2] << 16) |
+                     ((UINT32)Bytes[3] << 24);
+      if (ExplicitFlag == 1U) {
+        return TRUE;
+      }
+    }
+  }
+
+  //
+  // Check proxy HV identity before standalone /chosen markers because proxy
+  // boots can also populate aura,windows-secboot-v1 / psci-suspend-v1.
+  //
+  Product = dt_get ("/product");
+  if (Product != NULL) {
+    Length      = 0;
+    ProductName = (CONST CHAR8 *)dt_prop (Product, "product-name", &Length);
+    if (NtasiWirelessContainsAscii (ProductName, Length, " hypervisor", 11)) {
+      return TRUE;
+    }
+  }
+
+  if (Chosen != NULL) {
+    for (Index = 0; Index < ARRAY_SIZE (StandaloneHvMarkers); Index++) {
+      Length = 0;
+      if (dt_prop (Chosen, StandaloneHvMarkers[Index], &Length) != NULL) {
+        return FALSE;
+      }
+    }
+  }
+
+  return TRUE;
+}
+
+//
+// Resolve the expected wireless PCIe DART aperture using the same live-ADT
+// rule as AcpiPlatformDxe's NtasiInstallWirelessDartTable().
+//
+STATIC UINT64
+NtasiResolveWirelessDartBase (
+  VOID
+  )
+{
+  dt_node_t  *DartNode;
+  UINT64     AdtBase;
+  UINT64     AdtSize;
+
+  DartNode = dt_get ("/arm-io/dart-apcie0");
+  if (DartNode != NULL) {
+    AdtBase = 0;
+    AdtSize = 0;
+    if ((dt_node_reg (DartNode, 0, &AdtBase, &AdtSize) == 0) &&
+        (AdtBase != 0) && (AdtSize != 0))
+    {
+      return AdtBase;
+    }
+  }
+
+#ifdef APPLE_MEMINIT_WIRELESS_DART_BASE
+  return APPLE_MEMINIT_WIRELESS_DART_BASE;
+#else
+  return NTASI_WIRELESS_HANDOFF_V2_DART_BASE;
 #endif
+}
 
 VOID
 BuildMemoryTypeInformationHob (
@@ -495,26 +741,67 @@ MemoryPeim (
     );
 #endif
 
-#if defined (APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF) && APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF
+  PatchPcdSet64 (PcdAppleWirelessDartPageTableBase, 0);
+  PatchPcdSet32 (PcdAppleWirelessDartPageTableSize, 0);
   {
+    EFI_PHYSICAL_ADDRESS  EarlySystemMemoryBase;
+    EFI_PHYSICAL_ADDRESS  EarlySystemMemorySize;
     EFI_PHYSICAL_ADDRESS  EarlySystemMemoryTop;
     EFI_PHYSICAL_ADDRESS  EarlyWirelessDartBase;
     UINT32                EarlyWirelessDartSize;
 
-    EarlySystemMemoryTop = (EFI_PHYSICAL_ADDRESS)PcdGet64 (PcdSystemMemoryBase) +
-                           (EFI_PHYSICAL_ADDRESS)PcdGet64 (PcdSystemMemorySize);
-    if (NtasiDeriveWirelessReservation (
-          PcdGet64 (PcdSystemMemoryBase),
-          EarlySystemMemoryTop,
-          &EarlyWirelessDartBase,
-          &EarlyWirelessDartSize
-          ))
-    {
-      PatchPcdSet64 (PcdAppleWirelessDartPageTableBase, EarlyWirelessDartBase);
-      PatchPcdSet32 (PcdAppleWirelessDartPageTableSize, EarlyWirelessDartSize);
+    EarlySystemMemoryBase = (EFI_PHYSICAL_ADDRESS)PcdGet64 (PcdSystemMemoryBase);
+    EarlySystemMemorySize = (EFI_PHYSICAL_ADDRESS)PcdGet64 (PcdSystemMemorySize);
+    if (EarlySystemMemoryBase <= MAX_UINT64 - EarlySystemMemorySize) {
+      EarlySystemMemoryTop = EarlySystemMemoryBase + EarlySystemMemorySize;
+      if (NtasiDeriveWirelessReservation (
+            EarlySystemMemoryBase,
+            EarlySystemMemoryTop,
+            &EarlyWirelessDartBase,
+            &EarlyWirelessDartSize
+            ))
+      {
+        UINT64  ExpectedDartBase;
+
+        if (((EarlyWirelessDartBase > MAX_UINT64 - EarlyWirelessDartSize) ||
+             (EarlyWirelessDartBase + EarlyWirelessDartSize > EarlySystemMemoryTop)) &&
+            !NtasiWirelessProbeAllowed ())
+        {
+          DEBUG ((
+            DEBUG_INFO,
+            "MemoryInitPeiLib: wireless: RAM-HIGH probe skipped (standalone HV without wireless handoff marker); wireless withheld\n"
+            ));
+        } else if (NtasiWirelessOverlapsCarveout (EarlyWirelessDartBase, EarlyWirelessDartSize)) {
+          DEBUG ((
+            DEBUG_INFO,
+            "MemoryInitPeiLib: wireless: candidate 0x%lx/+0x%x overlaps ADT carveout/pmap-io-range; wireless withheld\n",
+            EarlyWirelessDartBase,
+            EarlyWirelessDartSize
+            ));
+        } else {
+          ExpectedDartBase = NtasiResolveWirelessDartBase ();
+          if (!NtasiValidateWirelessHandoffV2ForDart (
+                 EarlyWirelessDartBase,
+                 EarlyWirelessDartSize,
+                 EarlySystemMemoryTop,
+                 ExpectedDartBase
+                 ))
+          {
+            DEBUG ((
+              DEBUG_INFO,
+              "MemoryInitPeiLib: wireless: no valid ABI v2 descriptor at derived 0x%lx/+0x%x (dart 0x%lx); wireless withheld\n",
+              EarlyWirelessDartBase,
+              EarlyWirelessDartSize,
+              ExpectedDartBase
+              ));
+          } else {
+            PatchPcdSet64 (PcdAppleWirelessDartPageTableBase, EarlyWirelessDartBase);
+            PatchPcdSet32 (PcdAppleWirelessDartPageTableSize, EarlyWirelessDartSize);
+          }
+        }
+      }
     }
   }
-#endif
 
   BuildVirtualMemoryMap (&MemoryTable);
   ASSERT (PcdGet64 (PcdSystemMemorySize) != 0);
@@ -701,84 +988,57 @@ MemoryPeim (
   }
 #endif
 
-#if defined (APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF) && APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF
   {
     EFI_PHYSICAL_ADDRESS  WirelessDartBase;
     UINT32                WirelessDartSize;
 
     WirelessDartBase = PcdGet64 (PcdAppleWirelessDartPageTableBase);
     WirelessDartSize = PcdGet32 (PcdAppleWirelessDartPageTableSize);
-    if (WirelessDartBase != 0) {
-#ifdef APPLE_MEMINIT_WIRELESS_DART_BASE
-      if (!NtasiValidateWirelessHandoffV2ForDart (
-             WirelessDartBase,
-             WirelessDartSize,
-             SystemMemoryTop,
-             APPLE_MEMINIT_WIRELESS_DART_BASE
-             ))
-#else
-      if (!NtasiValidateWirelessHandoffV2 (
-             WirelessDartBase,
-             WirelessDartSize,
-             SystemMemoryTop
-             ))
-#endif
-      {
-        DEBUG ((
-          DEBUG_ERROR,
-          "MemoryInitPeiLib: wireless: invalid ABI v2 descriptor at derived 0x%lx/+0x%x; wireless withheld\n",
-          WirelessDartBase,
-          WirelessDartSize
-          ));
-        PatchPcdSet64 (PcdAppleWirelessDartPageTableBase, 0);
-        PatchPcdSet32 (PcdAppleWirelessDartPageTableSize, 0);
-      } else {
-        NTASI_WIRELESS_DART_RESERVATION_HOB  Reservation;
+    if ((WirelessDartBase != 0) && (WirelessDartSize != 0)) {
+      NTASI_WIRELESS_DART_RESERVATION_HOB  Reservation;
 
-        BuildResourceDescriptorHob (
-          EFI_RESOURCE_SYSTEM_MEMORY,
-          ResourceAttributes,
-          WirelessDartBase,
-          WirelessDartSize
-          );
-        BuildMemoryAllocationHob (
-          WirelessDartBase,
-          WirelessDartSize,
-          EfiReservedMemoryType
-          );
+      BuildResourceDescriptorHob (
+        EFI_RESOURCE_SYSTEM_MEMORY,
+        ResourceAttributes,
+        WirelessDartBase,
+        WirelessDartSize
+        );
+      BuildMemoryAllocationHob (
+        WirelessDartBase,
+        WirelessDartSize,
+        EfiReservedMemoryType
+        );
+      DEBUG ((
+        DEBUG_INFO,
+        "MemoryInitPeiLib: wireless: authenticated and reserved ABI v2 at 0x%lx (0x%x bytes)\n",
+        WirelessDartBase,
+        WirelessDartSize
+        ));
+
+      Reservation.Signature       = NTASI_WIRELESS_DART_RESERVATION_HOB_SIGNATURE;
+      Reservation.Version         = NTASI_WIRELESS_DART_RESERVATION_HOB_VERSION;
+      Reservation.StructureSize   = sizeof (Reservation);
+      Reservation.ReservationBase = WirelessDartBase;
+      Reservation.ReservationSize = WirelessDartSize;
+      Reservation.GuestMemoryTop  = SystemMemoryTop;
+      if (BuildGuidDataHob (
+            &mNtasiWirelessDartReservationHobGuid,
+            &Reservation,
+            sizeof (Reservation)
+            ) == NULL)
+      {
+        DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: wireless: could not publish reservation HOB; DRT0 withheld\n"));
+      } else {
         DEBUG ((
           DEBUG_INFO,
-          "MemoryInitPeiLib: wireless: authenticated and reserved ABI v2 at 0x%lx (0x%x bytes)\n",
+          "MemoryInitPeiLib: wireless: published reservation HOB 0x%lx/+0x%x (guest_top 0x%lx) for AcpiPlatformDxe\n",
           WirelessDartBase,
-          WirelessDartSize
+          WirelessDartSize,
+          SystemMemoryTop
           ));
-
-        Reservation.Signature       = NTASI_WIRELESS_DART_RESERVATION_HOB_SIGNATURE;
-        Reservation.Version         = NTASI_WIRELESS_DART_RESERVATION_HOB_VERSION;
-        Reservation.StructureSize   = sizeof (Reservation);
-        Reservation.ReservationBase = WirelessDartBase;
-        Reservation.ReservationSize = WirelessDartSize;
-        Reservation.GuestMemoryTop  = SystemMemoryTop;
-        if (BuildGuidDataHob (
-              &mNtasiWirelessDartReservationHobGuid,
-              &Reservation,
-              sizeof (Reservation)
-              ) == NULL)
-        {
-          DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: wireless: could not publish reservation HOB; DRT0 withheld\n"));
-        } else {
-          DEBUG ((
-            DEBUG_INFO,
-            "MemoryInitPeiLib: wireless: published reservation HOB 0x%lx/+0x%x (guest_top 0x%lx) for AcpiPlatformDxe\n",
-            WirelessDartBase,
-            WirelessDartSize,
-            SystemMemoryTop
-            ));
-        }
       }
     }
   }
-#endif
 
   // Reserve per-CPU carveouts where present; skip fused-off or absent /cpus/cpuN nodes.
   for (UINT32 i = 0; i < PcdGet32 (PcdCoreCount); i++) {
@@ -885,7 +1145,6 @@ BuildVirtualMemoryMap (
   APPLE_MEMINIT_EXTRA_VMAP_HOOK (VirtualMemoryTable, &Index, CacheAttributes);
 #endif
 
-#if defined (APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF) && APPLE_MEMINIT_ENABLE_WIRELESS_HANDOFF
   {
     EFI_PHYSICAL_ADDRESS  WirelessDartBase;
     UINT32                WirelessDartSize;
@@ -906,7 +1165,6 @@ BuildVirtualMemoryMap (
       Index++;
     }
   }
-#endif
 
   // System DRAM
   VirtualMemoryTable[Index].PhysicalBase = PcdGet64 (PcdSystemMemoryBase);

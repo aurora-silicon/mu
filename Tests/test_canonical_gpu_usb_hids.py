@@ -61,6 +61,11 @@ EXPECTED_GPUF_BOARDS = {
     "MacBookAirMid2020Pkg": ("AURA8101", b"AURA810F", 16),
 }
 
+EXPECTED_GPUP_BOARDS = {
+    "J813BoardPkg": ("AURA8171", b"AURA817P", 17),
+    "J815BoardPkg": ("AURA8171", b"AURA817P", 17),
+}
+
 
 USB_CANONICAL_HOST_H = r"""
 #ifndef USB_CANONICAL_HOST_H_
@@ -864,6 +869,35 @@ class TestCanonicalGpuUsbHids(unittest.TestCase):
                     )
                     self.assertIn(b"\x89", aml[36:], f"{board}/GPUF.asl AML missing Interrupt descriptor")
 
+            discovered_gpup = sorted((MU_ROOT / "Platform").glob("*/AcpiTables/GPUP.asl"))
+            discovered_gpup_boards = {p.parent.parent.name: p for p in discovered_gpup}
+            self.assertEqual(
+                set(discovered_gpup_boards.keys()),
+                set(EXPECTED_GPUP_BOARDS.keys()),
+                "GPUP.asl board set drifted from EXPECTED_GPUP_BOARDS",
+            )
+            for board, src in sorted(discovered_gpup_boards.items()):
+                legacy_hid, oem_tid, min_qwords = EXPECTED_GPUP_BOARDS[board]
+                with self.subTest(board=f"{board}/GPUP"):
+                    aml, dsl = compile_and_disassemble_gpuf(iasl, src, td)
+                    dsl_nc = re.sub(r"//[^\n]*", "", dsl)
+                    self.assertEqual(aml[:4], b"SSDT")
+                    self.assertEqual(aml[16:24], oem_tid)
+                    self.assertEqual(sum(aml) & 0xFF, 0, f"{board}/GPUP.asl bad checksum")
+                    self.assertIn("Device (GPU0)", dsl_nc)
+                    self.assertIn('Name (_HID, "AURAAGX0")', dsl_nc)
+                    self.assertIn(f'Name (_CID, "{legacy_hid}")', dsl_nc)
+                    self.assertIn("Name (_UID, Zero)", dsl_nc)
+                    self.assertIn("Name (_CCA, One)", dsl_nc)
+                    self.assertIn("Name (_STA, 0x0F)", dsl_nc)
+                    qword_cnt = aml[36:].count(b"\x8a\x2b\x00\x00")
+                    self.assertGreaterEqual(
+                        qword_cnt,
+                        min_qwords,
+                        f"{board}/GPUP.asl AML has {qword_cnt} QWordMemory descriptors (< {min_qwords})",
+                    )
+                    self.assertIn(b"\x89", aml[36:], f"{board}/GPUP.asl AML missing Interrupt descriptor")
+
     def test_u1_u2_u3_usb_publisher_canonical_hids_and_cd3217_e2e(self) -> None:
         unit_src = _flatten_usb_publisher()
         with tempfile.TemporaryDirectory(prefix="aura-usb-canonical-") as tmp:
@@ -919,7 +953,9 @@ def write_receipt(out_dir: Path) -> None:
         "Platform/J516cBoardPkg/AcpiTables/GPUF.asl",
         "Platform/J804BoardPkg/AcpiTables/GPUF.asl",
         "Platform/J813BoardPkg/AcpiTables/GPUF.asl",
+        "Platform/J813BoardPkg/AcpiTables/GPUP.asl",
         "Platform/J815BoardPkg/AcpiTables/GPUF.asl",
+        "Platform/J815BoardPkg/AcpiTables/GPUP.asl",
         "Platform/MacBookAirMid2020Pkg/AcpiTables/GPUF.asl",
         "Silicon/Apple/AppleSiliconPkg/Drivers/AcpiPlatformDxe/AuraUsbAcpiPublisher.c",
         "Tests/test_canonical_gpu_usb_hids.py",
