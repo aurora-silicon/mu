@@ -26,6 +26,7 @@
 #include <Library/ArmHvcLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/AppleDTLib.h>
+#include <AuraT8132Pcie.h>
 #include <Library/AmlLib/AmlLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootServicesTableLib.h>
@@ -1343,6 +1344,7 @@ AcpiPlatformEntryPoint (
   BOOLEAN                        StaticGpuTableSeen;
   BOOLEAN                        StaticGpuTableInstalled;
   BOOLEAN                        Nv2Armed;
+  BOOLEAN                        UseMadtGicV2m;
 
   Instance                 = 0;
   CurrentTable             = NULL;
@@ -1351,6 +1353,7 @@ AcpiPlatformEntryPoint (
   StaticGpuTableSeen       = FALSE;
   StaticGpuTableInstalled  = FALSE;
   Nv2Armed                 = FALSE;
+  UseMadtGicV2m            = FALSE;
 
   DEBUG((DEBUG_ERROR, "%a: AcpiPlatform driver started\n", __FUNCTION__));
 
@@ -1379,7 +1382,10 @@ AcpiPlatformEntryPoint (
   //
   // Read tables from the storage file.
   //
-  Nv2Armed = AuroraNv2IsArmed ();
+  // Standalone T8132 uses the virtual MSI frame even without nested EL2.
+  // Keep the board and SoC tables consistent with the later BDS decision.
+  Nv2Armed      = AuroraNv2IsArmed ();
+  UseMadtGicV2m = Nv2Armed || ((AuraT8132PcieFlags () & AURA_PCIE_STANDALONE) != 0);
   UINT64   LiveCpuUidMask = 0ULL;
   BOOLEAN  HasLiveCpuMask = FALSE;
   {
@@ -1402,16 +1408,14 @@ AcpiPlatformEntryPoint (
                       );
     if (!EFI_ERROR (Status)) {
       //
-      // Under FEAT_NV2 Virtual EL2, Hyper-V (hvaa64.exe) owns the MADT GICv3
-      // controller and Aura emulates GICD/GICR/CPUIF. Suppress board-FV CSRT
-      // (e.g. J514sBoardPkg/AcpiTables/CSRT.aslc) just like SoC-FV CSRT so
-      // Windows does not bind HalExtAppleInterruptController against AIC3.
+      // NV2 and standalone T8132 use the MADT interrupt controller.
+      // Skip board CSRT as well as SoC CSRT so Windows cannot bind AIC3.
       //
-      if (Nv2Armed &&
+      if (UseMadtGicV2m &&
           (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
            SIGNATURE_32 ('C', 'S', 'R', 'T')))
       {
-        DEBUG ((DEBUG_ERROR, "%a: FEAT_NV2 armed -> skipping device CSRT (Hyper-V uses MADT GICv3)\n", __FUNCTION__));
+        DEBUG ((DEBUG_ERROR, "%a: MADT GICv3+GICv2m active -> skipping device CSRT\n", __FUNCTION__));
         gBS->FreePool (CurrentTable);
         Instance++;
         CurrentTable = NULL;
@@ -1555,16 +1559,14 @@ AcpiPlatformEntryPoint (
                       );
     if (!EFI_ERROR (Status)) {
       //
-      // Under FEAT_NV2 Virtual EL2, Hyper-V (hvaa64.exe) owns the MADT GICv3
-      // controller and Aura emulates GICD/GICR/CPUIF. Suppress CSRT so Windows
-      // does not bind HalExtAppleInterruptController (AicHal) against AIC3.
-      // Bare-metal EL1 boots (Nv2Armed == FALSE) keep CSRT unchanged.
+      // When Aura supplies the interrupt controller through MADT, omit
+      // the native AIC3 CSRT just as we did for the board tables.
       //
-      if (Nv2Armed &&
+      if (UseMadtGicV2m &&
           (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
            SIGNATURE_32 ('C', 'S', 'R', 'T')))
       {
-        DEBUG ((DEBUG_ERROR, "%a: FEAT_NV2 armed -> skipping CSRT (Hyper-V uses MADT GICv3)\n", __FUNCTION__));
+        DEBUG ((DEBUG_ERROR, "%a: MADT GICv3+GICv2m active -> skipping CSRT\n", __FUNCTION__));
         gBS->FreePool (CurrentTable);
         Instance++;
         CurrentTable = NULL;
@@ -1589,7 +1591,7 @@ AcpiPlatformEntryPoint (
           EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_SIGNATURE)
       {
         AppleAcpiTrimMadtToAdt ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, &TableSize);
-        if (!Nv2Armed) {
+        if (!UseMadtGicV2m) {
           AppleAcpiStripMadtGicMsiFrames ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, &TableSize);
         }
       } else if (HasLiveCpuMask &&

@@ -54,10 +54,15 @@ typedef struct { UINT32 a; UINT16 b, c; UINT8 d[8]; } EFI_GUID;
 #define SIGNATURE_32(a, b, c, d)   ((UINT32)(a) | ((UINT32)(b) << 8) | ((UINT32)(c) << 16) | ((UINT32)(d) << 24))
 #define EFI_ACPI_1_0_FIXED_ACPI_DESCRIPTION_TABLE_SIGNATURE       SIGNATURE_32 ('F', 'A', 'C', 'P')
 #define EFI_ACPI_6_3_SECONDARY_SYSTEM_DESCRIPTION_TABLE_SIGNATURE SIGNATURE_32 ('S', 'S', 'D', 'T')
+#define EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_SIGNATURE    SIGNATURE_32 ('A', 'P', 'I', 'C')
+#define EFI_ACPI_6_3_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE_STRUCTURE_SIGNATURE \
+                                                                  SIGNATURE_32 ('P', 'P', 'T', 'T')
+#define EFI_ACPI_6_3_GIC_MSI_FRAME                                0x0D
 #define OFFSET_OF(t, m)            offsetof (t, m)
 #define ARRAY_SIZE(a)              (sizeof (a) / sizeof ((a)[0]))
 #define CompareMem(a, b, n)        memcmp ((a), (b), (n))
-#define CopyMem(d, s, n)           memcpy ((d), (s), (n))
+/* EDK II BaseMemoryLib CopyMem is overlap-safe (memmove semantics). */
+#define CopyMem(d, s, n)           memmove ((d), (s), (n))
 #define ZeroMem(d, n)              memset ((d), 0, (n))
 
 #define DEBUG_INIT     0x00000001
@@ -142,6 +147,18 @@ typedef struct {
 } HOST_DXE_SERVICES;
 extern HOST_DXE_SERVICES  *gDS;
 
+typedef struct {
+  UINTN  Arg0;
+  UINTN  Arg1;
+  UINTN  Arg2;
+  UINTN  Arg3;
+  UINTN  Arg4;
+  UINTN  Arg5;
+  UINTN  Arg6;
+  UINTN  Arg7;
+} ARM_HVC_ARGS;
+VOID  ArmCallHvc (IN OUT ARM_HVC_ARGS *Args);
+
 #pragma pack(1)
 typedef struct {
   UINT32 Signature;
@@ -158,6 +175,11 @@ typedef struct {
   UINT32 CreatorId;
   UINT32 CreatorRevision;
 } EFI_ACPI_DESCRIPTION_HEADER;
+typedef struct {
+  EFI_ACPI_DESCRIPTION_HEADER  Header;
+  UINT32                       LocalApicAddress;
+  UINT32                       Flags;
+} EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER;
 /* Header plus the fields up to Flags (offset 112), as ACPI 6.3 lays them out. */
 typedef struct {
   EFI_ACPI_DESCRIPTION_HEADER  Header;
@@ -166,6 +188,10 @@ typedef struct {
 } EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE;
 #define EFI_ACPI_6_3_LOW_POWER_S0_IDLE_CAPABLE  (1u << 21)
 #pragma pack()
+STATIC_ASSERT (
+  sizeof (EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER) == 44,
+  "ACPI 6.3 MADT header must be 44 bytes"
+  );
 
 typedef struct EFI_ACPI_TABLE_PROTOCOL EFI_ACPI_TABLE_PROTOCOL;
 struct EFI_ACPI_TABLE_PROTOCOL {

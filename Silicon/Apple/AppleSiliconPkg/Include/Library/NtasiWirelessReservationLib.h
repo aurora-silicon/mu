@@ -11,10 +11,11 @@
 #include <Uefi/UefiBaseType.h>
 
 /**
-  Derive the wireless DART handoff v2 reservation: the 16 KiB-aligned
-  NTASI_WIRELESS_HANDOFF_V2_RESERVATION_SIZE bytes just below the top of
-  physical memory (boot_args mem_size_actual above the 4 GiB-aligned DRAM
-  base), and only if that lies at least 16 KiB above SystemMemoryTop.
+  Derive the 16 KiB-aligned wireless DART handoff v2 reservation. Aura
+  advertises a mapped window on T8132. Standalone uses a 64 KiB guard
+  at the guest limit to avoid iBoot carveouts. Proxy boots and other
+  platforms place the window at the top of physical RAM.
+  In either case it must fit above the guest with at least 16 KiB to spare.
 
   @param[in]  SystemMemoryBase  Base of the firmware's system memory.
   @param[in]  SystemMemoryTop   Top of the guest's system memory.

@@ -29,8 +29,8 @@
   #
   # Fixed boot-handoff copies inside 42-bit DRAM (0x10000000000+).
   #
-  gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer|0x10220000000
-  gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer|0x10220004000
+  gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer|0x10120000000
+  gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer|0x10120004000
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuIdentifier|"T8132"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuModel|"Apple M4"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosECoreMaxFreqMhz|2890
@@ -44,12 +44,12 @@
 
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier|0x8132
   gAppleSiliconPkgTokenSpaceGuid.PcdInitializeRamdisk|TRUE
-  gAppleSiliconPkgTokenSpaceGuid.PcdSecPhaseStackBase|0x10300000000
+  gAppleSiliconPkgTokenSpaceGuid.PcdSecPhaseStackBase|0x10180000000
 
   # Die-sized maximum: 10 cores (6E + 4P); NtasiMadtTrim prunes fused-off cores.
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount|10|UINT32|0x00004406
   gAppleSiliconPkgTokenSpaceGuid.PcdClusterCount|2|UINT32|0x00004407
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase|0x10100000000
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase|0x10110000000
 
   # Matches Aura hv_vgic.c 42-bit vGICv3 carrier (DIST_BASE_42_BIT / REDIST_BASE_42_BIT).
   gArmTokenSpaceGuid.PcdGicDistributorBase|0x5000000000
