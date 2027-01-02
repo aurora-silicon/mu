@@ -3,14 +3,17 @@
 
 Failure modes verified:
   1. T8142 MacBook Air (j813/j815) defaults missing any Windows capability
-     (aura-windows, n1-bus, g17-gpu, j813-unified-display, j813-gpu-local-pool,
-     j813-audio, storage, battery) or emitting wrong BLD_*_ define spellings.
+     (aura-windows, n1-bus, g17-gpu, j813-unified-display, j813-audio,
+     storage, battery), unexpectedly enabling static j813-gpu-local-pool
+     (which carves 1 GiB out of guest RAM), or emitting wrong BLD_*_ define
+     spellings.
   2. Dual-display conflict on j813/j815 (NTASI_J813_DISPLAY_DEVICE must stay
      FALSE by default when NTASI_J813_UNIFIED_DISPLAY is TRUE).
   3. Silent NTASI_AURA_WINDOWS=FALSE regression on any board whose DSC sets
      DEFINE NTASI_AURA_WINDOWS = TRUE (j704, j804, j714s..j716c, j713, j715,
      j773g, j614s..j616c, j813, j815).
-  4. --without / --with overrides or Tools/features.py CLI failing to toggle
+  4. --without / --with overrides (including explicit opt-in
+     --with j813-gpu-local-pool) or Tools/features.py CLI failing to toggle
      individual T8142 features or the t8142-windows shorthand group.
   5. J813/J815 AUDIO.asl (AURA8157) vs SENS.asl (AURA8156) AOP ownership
      conflict when NTASI_J813_AUDIO is enabled.
@@ -87,11 +90,11 @@ class WindowsInstallerFeaturesContractTest(unittest.TestCase):
                 "n1-bus",
                 "g17-gpu",
                 "j813-unified-display",
-                "j813-gpu-local-pool",
                 "j813-audio",
             },
         )
         self.assertNotIn("j813-display-device", group_members)
+        self.assertNotIn("j813-gpu-local-pool", group_members)
 
     def test_m5_air_defaults_and_no_dual_display_conflict(self):
         for dev in ("j813", "j815"):
@@ -108,12 +111,12 @@ class WindowsInstallerFeaturesContractTest(unittest.TestCase):
                 "n1-bus",
                 "g17-gpu",
                 "j813-unified-display",
-                "j813-gpu-local-pool",
                 "j813-audio",
             ):
                 self.assertIn(feat, on, f"{dev}: expected default feature {feat!r}")
 
             self.assertNotIn("j813-display-device", on, f"{dev}: split display must stay off")
+            self.assertNotIn("j813-gpu-local-pool", on, f"{dev}: static GPU local pool must stay opt-in")
             self.assertEqual(defs["BLD_*_NTASI_ENABLE_ANS"], "TRUE")
             self.assertEqual(defs["BLD_*_NTASI_ANS_PUBLISH_ACPI"], "TRUE")
             self.assertEqual(defs["BLD_*_NTASI_ANS_DXE_BRINGUP"], "TRUE")
@@ -124,12 +127,18 @@ class WindowsInstallerFeaturesContractTest(unittest.TestCase):
             self.assertEqual(defs["BLD_*_NTASI_ENABLE_N1_BUS"], "TRUE")
             self.assertEqual(defs["BLD_*_NTASI_G17_GPU_PROBE"], "TRUE")
             self.assertEqual(defs["BLD_*_NTASI_J813_UNIFIED_DISPLAY"], "TRUE")
-            self.assertEqual(defs["BLD_*_NTASI_J813_GPU_LOCAL_POOL"], "TRUE")
+            self.assertEqual(defs["BLD_*_NTASI_J813_GPU_LOCAL_POOL"], "FALSE")
             self.assertEqual(defs["BLD_*_NTASI_J813_AUDIO"], "TRUE")
             self.assertEqual(defs["BLD_*_NTASI_J813_DISPLAY_DEVICE"], "FALSE")
 
     def test_m5_air_without_and_with_overrides(self):
         for dev in ("j813", "j815"):
+            defs_pool = _defines_map(dev, with_=("j813-gpu-local-pool",))
+            self.assertEqual(defs_pool["BLD_*_NTASI_J813_GPU_LOCAL_POOL"], "TRUE")
+            self.assertEqual(defs_pool["BLD_*_NTASI_J813_UNIFIED_DISPLAY"], "TRUE")
+            self.assertEqual(defs_pool["BLD_*_NTASI_AURA_WINDOWS"], "TRUE")
+            self.assertEqual(defs_pool["BLD_*_NTASI_J813_DISPLAY_DEVICE"], "FALSE")
+
             defs = _defines_map(dev, without=("j813-audio", "j813-gpu-local-pool"))
             self.assertEqual(defs["BLD_*_NTASI_J813_AUDIO"], "FALSE")
             self.assertEqual(defs["BLD_*_NTASI_J813_GPU_LOCAL_POOL"], "FALSE")
@@ -150,10 +159,11 @@ class WindowsInstallerFeaturesContractTest(unittest.TestCase):
             defs_split = _defines_map(
                 dev,
                 with_=("j813-display-device",),
-                without=("j813-unified-display", "j813-gpu-local-pool"),
+                without=("j813-unified-display",),
             )
             self.assertEqual(defs_split["BLD_*_NTASI_J813_DISPLAY_DEVICE"], "TRUE")
             self.assertEqual(defs_split["BLD_*_NTASI_J813_UNIFIED_DISPLAY"], "FALSE")
+            self.assertEqual(defs_split["BLD_*_NTASI_J813_GPU_LOCAL_POOL"], "FALSE")
 
     def test_m5_air_dsc_and_aop_audio_sensor_broker_wiring(self):
         for rel, board in (
@@ -171,6 +181,11 @@ class WindowsInstallerFeaturesContractTest(unittest.TestCase):
                 dsc,
                 r"(?m)^\s*DEFINE\s+NTASI_J813_DISPLAY_DEVICE\s*=\s*FALSE\s*$",
                 f"{rel}: expected DEFINE NTASI_J813_DISPLAY_DEVICE = FALSE",
+            )
+            self.assertRegex(
+                dsc,
+                r"(?m)^\s*DEFINE\s+NTASI_J813_GPU_LOCAL_POOL\s*=\s*FALSE\s*$",
+                f"{rel}: expected DEFINE NTASI_J813_GPU_LOCAL_POOL = FALSE",
             )
             self.assertIn("-DNTASI_J813_AUDIO=1", dsc_all, f"{rel}: missing ASLPP NTASI_J813_AUDIO forwarding")
             self.assertIn("AuraArmExceptionLib/AuraArmExceptionLib.inf", dsc_all, f"{rel}: missing AuraArmExceptionLib")
@@ -338,6 +353,17 @@ class WindowsInstallerFeaturesContractTest(unittest.TestCase):
         off_line = [ln for ln in show.stdout.splitlines() if ln.strip().startswith("off:")][0]
         self.assertIn("j813-audio", off_line)
         self.assertIn("j813-display-device", off_line)
+        self.assertIn("j813-gpu-local-pool", off_line)
+
+        show_pool = subprocess.run(
+            [sys.executable, str(REPO / "Tools/features.py"), "--show", "j813", "j813-gpu-local-pool", ""],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        on_line = [ln for ln in show_pool.stdout.splitlines() if ln.strip().startswith("on:")][0]
+        self.assertIn("j813-gpu-local-pool", on_line)
+        self.assertIn("j813-unified-display", on_line)
 
 
 if __name__ == "__main__":
