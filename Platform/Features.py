@@ -57,13 +57,14 @@ GROUPS = {
     "storage": ("ans", "ans-acpi", "ans-dxe", "ans-block-io", "ans-preserve"),
     # Full T8142 MacBook Air Windows feature set. Deliberately omits
     # j813-display-device (AURA8180) so unified AURA8171 never conflicts with
-    # legacy split display publication.
+    # legacy split display publication, and omits j813-gpu-local-pool so
+    # default builds use dynamic system RAM for the GPU (explicit opt-in via
+    # --with j813-gpu-local-pool).
     "t8142-windows": (
         "aura-windows",
         "n1-bus",
         "g17-gpu",
         "j813-unified-display",
-        "j813-gpu-local-pool",
         "j813-audio",
     ),
 }
@@ -202,7 +203,8 @@ DEVICES = {
         "description": "MacBook Air (M5, 2026)",
         "fd": "J813MACBOOKAIR2026_EFI.fd",
         # Full T8142 Windows image: Aura exception/var-policy, N1 wireless bus,
-        # G17 GPU + unified AURA8171 display + 1 GiB local pool, and AOP audio
+        # G17 GPU + unified AURA8171 display (dynamic RAM; static 1 GiB local
+        # pool is opt-in via --with j813-gpu-local-pool), and AOP audio
         # (AURA8157, brokered AURA8156 sensors; matches aura WINDOWS_AUDIO=1).
         # Legacy split display (j813-display-device / AURA8180) stays off.
         "on": ("storage", "battery", "t8142-windows"),

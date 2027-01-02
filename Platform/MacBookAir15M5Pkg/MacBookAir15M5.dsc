@@ -14,7 +14,8 @@
   DEFINE T8142_SYSTEM_MEMORY_SIZE = 0x800000000
   DEFINE APPLE_PLATFORM_LEGACY_FEATURE_FLAGS = FALSE
   # Platform/Features.py (Tools/mu-build j815) enables the Windows feature set
-  # (storage, battery, t8142-windows) while keeping NTASI_J813_DISPLAY_DEVICE=FALSE.
+  # (storage, battery, t8142-windows) while keeping NTASI_J813_DISPLAY_DEVICE=FALSE
+  # and NTASI_J813_GPU_LOCAL_POOL=FALSE (opt-in via --with j813-gpu-local-pool).
   DEFINE NTASI_ENABLE_N1_BUS          = FALSE
   DEFINE NTASI_AURA_WINDOWS           = TRUE
   DEFINE NTASI_G17_GPU_PROBE          = FALSE
